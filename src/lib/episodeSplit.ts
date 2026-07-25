@@ -1,5 +1,3 @@
-import type { ScriptAnalysis } from "./storyboard";
-
 export interface EpisodeSplitItem {
   episodeNumber: number;
   title: string;
@@ -15,45 +13,52 @@ export interface EpisodeSplitRule {
   id: string;
   name: string;
   pattern: string;
+  template?: string;
   description: string;
   enabled: boolean;
 }
 
-const episodeSplitRulesKey = "episode-split-rules-v1";
+const episodeSplitRulesKey = "episode-split-rules-v2";
+const episodeNumberPattern = "[0-9０-９一二三四五六七八九十百零〇两]+";
 
 export const defaultEpisodeSplitRules: EpisodeSplitRule[] = [
   {
     id: "zh-number-episode",
     name: "第 N 集",
-    pattern: "^\\s*第\\s*([0-9０-９]+)\\s*集(?:\\s+.*)?$",
-    description: "匹配“第12集”“第 12 集 标题”。",
+    template: "第[]集",
+    pattern: episodeTemplateToPattern("第[]集"),
+    description: "匹配“第12集”“第十二集”。",
     enabled: true,
   },
   {
     id: "zh-cn-episode",
-    name: "第 中文数 集",
-    pattern: "^\\s*第\\s*([一二三四五六七八九十百零〇两]+)\\s*集(?:\\s+.*)?$",
-    description: "匹配“第十二集”。",
-    enabled: true,
+    name: "第 N 话",
+    template: "第[]话",
+    pattern: episodeTemplateToPattern("第[]话"),
+    description: "匹配“第12话”“第十二话”。",
+    enabled: false,
   },
   {
-    id: "zh-number-chapter",
-    name: "第 N 话",
-    pattern: "^\\s*第\\s*([0-9０-９]+)\\s*话(?:\\s+.*)?$",
-    description: "匹配“第12话”。",
+    id: "chapter-episode",
+    name: "第 N 章第 N 集",
+    template: "第[]章第[]集",
+    pattern: episodeTemplateToPattern("第[]章第[]集"),
+    description: "匹配“第一章第一集”，取“集”前的数字作为集号。",
     enabled: false,
   },
   {
     id: "ep-number",
     name: "EP N",
-    pattern: "^\\s*EP\\s*([0-9０-９]+)(?:\\s+.*)?$",
+    template: "EP[]",
+    pattern: episodeTemplateToPattern("EP[]"),
     description: "匹配“EP12”。",
     enabled: false,
   },
   {
     id: "e-number",
     name: "E N",
-    pattern: "^\\s*E\\s*([0-9０-９]+)(?:\\s+.*)?$",
+    template: "E[]",
+    pattern: episodeTemplateToPattern("E[]"),
     description: "匹配“E12”。",
     enabled: false,
   },
@@ -76,20 +81,59 @@ export function saveEpisodeSplitRules(rules: EpisodeSplitRule[]) {
 
 export function normalizeEpisodeSplitRules(value: unknown): EpisodeSplitRule[] {
   if (!Array.isArray(value)) return defaultEpisodeSplitRules;
-  const normalized = value
-    .map((rule, index) => {
+  const normalized: EpisodeSplitRule[] = value
+    .map((rule, index): EpisodeSplitRule | null => {
       if (!rule || typeof rule !== "object") return null;
       const item = rule as Partial<EpisodeSplitRule>;
       return {
         id: item.id || `episode-rule-${index + 1}`,
         name: item.name || `规则 ${index + 1}`,
-        pattern: item.pattern || "",
+        template: item.template || "",
+        pattern: item.template ? episodeTemplateToPattern(item.template) : item.pattern || "",
         description: item.description || "",
         enabled: item.enabled !== false,
       };
     })
     .filter((rule): rule is EpisodeSplitRule => Boolean(rule?.pattern));
   return normalized.length ? normalized : defaultEpisodeSplitRules;
+}
+
+export function episodeTemplateToPattern(template: string) {
+  const normalized = template.trim();
+  if (!normalized || !normalized.includes("[]")) return "";
+  const parts = normalized.split("[]");
+  const placeholderCount = parts.length - 1;
+  const episodePlaceholderIndex = findEpisodePlaceholderIndex(parts, placeholderCount);
+  let pattern = "^\\s*";
+  for (let index = 0; index < parts.length; index += 1) {
+    pattern += literalTemplatePartToPattern(parts[index]);
+    if (index < placeholderCount) {
+      pattern += index === episodePlaceholderIndex ? `\\s*(${episodeNumberPattern})\\s*` : `\\s*(?:${episodeNumberPattern})\\s*`;
+    }
+  }
+  return `${pattern}(?:\\s*[:：—-]\\s*.*|\\s+.*)?\\s*$`;
+}
+
+export function countEpisodeTemplateMatches(script: string, template: string) {
+  const pattern = episodeTemplateToPattern(template);
+  if (!pattern) return 0;
+  const regex = new RegExp(pattern, "i");
+  return script.replace(/\r\n?/g, "\n").split("\n").filter((line) => regex.test(line)).length;
+}
+
+function findEpisodePlaceholderIndex(parts: string[], placeholderCount: number) {
+  for (let index = 0; index < placeholderCount; index += 1) {
+    if (/^\s*[集话回]/.test(parts[index + 1] || "")) return index;
+  }
+  return placeholderCount - 1;
+}
+
+function literalTemplatePartToPattern(value: string) {
+  return value
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("\\s*");
 }
 
 export function splitScriptIntoEpisodes(script: string, rulesInput: EpisodeSplitRule[] | string): EpisodeSplitPreviewData {
@@ -122,7 +166,7 @@ export function splitScriptIntoEpisodes(script: string, rulesInput: EpisodeSplit
   if (!starts.length) {
     return {
       episodes: [{ episodeNumber: 1, title: "未识别分集标记", text: normalized }],
-      warnings: ["未识别到分集开始标记，请添加自定义分集规则后重新预览。"],
+      warnings: ["未识别到分集开始标记。请添加并启用自定义分集样式，完成后预览会自动刷新。"],
     };
   }
 
@@ -146,21 +190,7 @@ export function ensureEpisodeHeading(text: string, episodeNumber: number) {
 }
 
 export function formatEpisodeSplitPreview(preview: EpisodeSplitPreviewData) {
-  return preview.episodes.map(normalizeEpisodeForStorage).filter(Boolean).join("\n\n");
-}
-
-export function serializeAnalysisScript(analysis: ScriptAnalysis) {
-  return analysis.episodes
-    .map((episode) => episode.sourceText.trim())
-    .filter(Boolean)
-    .join("\n\n");
-}
-
-export function replaceEpisodeSourceText(analysis: ScriptAnalysis, episodeId: string, nextText: string) {
-  return analysis.episodes
-    .map((episode) => (episode.episodeId === episodeId ? nextText : episode.sourceText).trim())
-    .filter(Boolean)
-    .join("\n\n");
+  return preview.episodes.map(normalizeEpisodeForStorage).filter(Boolean).join("\n");
 }
 
 function buildEpisodeSplitWarnings(episodes: EpisodeSplitItem[]) {
@@ -213,7 +243,11 @@ function normalizeSplitRuleInput(input: EpisodeSplitRule[] | string) {
 
 function mergeEpisodeSplitRules(savedRules: EpisodeSplitRule[]) {
   const savedById = new Map(savedRules.map((rule) => [rule.id, rule]));
-  const mergedDefaults = defaultEpisodeSplitRules.map((rule) => ({ ...rule, ...savedById.get(rule.id), id: rule.id }));
+  const mergedDefaults = defaultEpisodeSplitRules.map((rule) => {
+    const saved = savedById.get(rule.id);
+    const template = saved?.template || rule.template;
+    return { ...rule, ...saved, id: rule.id, template, pattern: template ? episodeTemplateToPattern(template) : saved?.pattern || rule.pattern };
+  });
   const customRules = savedRules.filter((rule) => !defaultEpisodeSplitRules.some((defaultRule) => defaultRule.id === rule.id));
   return [...mergedDefaults, ...customRules];
 }
@@ -243,7 +277,12 @@ function chineseNumberToInt(value: string): number {
 }
 
 function normalizeEpisodeForStorage(episode: EpisodeSplitItem) {
-  const text = episode.text.trim();
+  const text = episode.text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .filter((line) => line.trim())
+    .join("\n")
+    .trim();
   if (!text) return "";
   const lines = text.split("\n");
   const firstLine = lines[0]?.trim() ?? "";

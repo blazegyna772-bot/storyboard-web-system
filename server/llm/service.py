@@ -45,6 +45,8 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
     }
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
+    if request.thinking:
+        payload["thinking"] = request.thinking
 
     try:
         async with httpx.AsyncClient(timeout=120) as client:
@@ -77,7 +79,7 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
         except Exception:
             response_json = None
     append_llm_log({
-        "level": "success" if response.is_success else "error",
+        "level": "info" if response.is_success else "error",
         "stageId": request.stageId,
         "label": label,
         "promptId": request.promptId,
@@ -85,7 +87,7 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
         "baseUrl": base_url,
         "statusCode": response.status_code,
         "durationMs": duration,
-        "message": "LLM 调用完成" if response.is_success else "LLM 调用失败",
+        "message": "LLM 请求成功" if response.is_success else "LLM 请求失败",
         "request": {
             "messageCount": len(request.messages),
             "systemChars": sum(len(item.content) for item in request.messages if item.role == "system"),
@@ -93,6 +95,7 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
             "jsonMode": json_mode,
             "maxTokens": max_tokens,
             "temperature": temperature,
+            "thinking": request.thinking,
         },
         "messages": payload["messages"],
         "responsePreview": text[:1200],

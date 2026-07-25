@@ -635,7 +635,7 @@ function buildPromptTemplateCategories(groups: BackendPromptTemplateGroup[]) {
   const categoryDefs = [
     { id: "story", title: "分镜工作流", match: (stage: string) => stage.startsWith("story_workflow_") },
     { id: "asset", title: "资产提取", match: (stage: string) => stage.startsWith("asset_extract_") },
-    { id: "script", title: "剧本校检", match: (stage: string) => stage === "script_check" || stage === "script_split" },
+    { id: "script", title: "剧本校检", match: (stage: string) => stage === "script_check" },
     { id: "other", title: "其他规则", match: (_stage: string) => true },
   ];
   const used = new Set<string>();

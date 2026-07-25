@@ -1,5 +1,5 @@
 import type { AnalysisOptions } from "./storyboard";
-import type { StoryboardProject } from "./projectStore";
+import type { ProjectStats, StoryboardProject } from "./projectStore";
 import { backendRequest } from "./backendApi";
 
 export interface BackendRoot {
@@ -44,8 +44,24 @@ export function removeBackendRoot(rootPath: string) {
   });
 }
 
-export function listBackendProjects() {
-  return backendRequest<{ projects: StoryboardProject[] }>("/api/projects");
+type BackendProjectSummary = Omit<StoryboardProject, "script" | "analysis"> & {
+  stats: ProjectStats;
+};
+
+export async function listBackendProjects() {
+  const response = await backendRequest<{ projects: BackendProjectSummary[] }>("/api/projects");
+  return {
+    projects: response.projects.map((project) => ({
+      ...project,
+      script: "",
+      analysis: {
+        totalCharacters: project.stats.totalCharacters,
+        options: project.options,
+        episodes: [],
+        warnings: [],
+      },
+    })),
+  };
 }
 
 export function loadBackendProject(projectId: string) {

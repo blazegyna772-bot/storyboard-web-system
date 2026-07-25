@@ -1,5 +1,5 @@
-import { analyzeScript } from "./storyboard";
-import type { AnalysisOptions, EpisodeResult, ScriptAnalysis } from "./storyboard";
+import { buildScriptIndex } from "./storyboard";
+import type { AnalysisOptions, ScriptAnalysis } from "./storyboard";
 
 export interface StoryboardProject {
   projectId: string;
@@ -15,6 +15,14 @@ export interface StoryboardProject {
   script: string;
   options: AnalysisOptions;
   analysis: ScriptAnalysis;
+  stats?: ProjectStats;
+}
+
+export interface ProjectStats {
+  episodeCount: number;
+  assetCount: number;
+  shotCount: number;
+  totalCharacters: number;
 }
 
 export interface ProjectStoreState {
@@ -95,31 +103,7 @@ export function normalizeProject(project: StoryboardProject, fallbackOptions: An
 
 export function normalizeProjectAnalysis(script: string, analysis: ScriptAnalysis | undefined, options: AnalysisOptions): ScriptAnalysis {
   const normalizedOptions = normalizeProjectOptions(options, options);
-  const nextAnalysis = analyzeScript(script, normalizedOptions);
-  if (!Array.isArray(analysis?.episodes) || !analysis.episodes.length) return nextAnalysis;
-  if (script.trim() && nextAnalysis.episodes.length !== analysis.episodes.length) return nextAnalysis;
-  if (script.trim() && analysis.totalCharacters !== script.trim().length) return nextAnalysis;
-  return {
-    ...analysis,
-    totalCharacters: Number.isFinite(Number(analysis.totalCharacters)) ? Number(analysis.totalCharacters) : nextAnalysis.totalCharacters,
-    options: normalizedOptions,
-    episodes: analysis.episodes.map((episode, index) => normalizeEpisodeResult(episode, nextAnalysis.episodes[index])),
-    warnings: Array.isArray(analysis.warnings) ? analysis.warnings : [],
-  };
-}
-
-function normalizeEpisodeResult(episode: Partial<EpisodeResult> | undefined, fallback: EpisodeResult | undefined): EpisodeResult {
-  const sourceText = episode?.sourceText ?? fallback?.sourceText ?? "";
-  return {
-    episodeId: episode?.episodeId || fallback?.episodeId || "EP01",
-    title: episode?.title || fallback?.title || episode?.episodeId || "EP01",
-    logline: episode?.logline || fallback?.logline || "",
-    sourceText,
-    characterCount: Number.isFinite(Number(episode?.characterCount)) ? Number(episode?.characterCount) : sourceText.length,
-    assets: Array.isArray(episode?.assets) ? episode.assets : fallback?.assets ?? [],
-    shots: Array.isArray(episode?.shots) ? episode.shots : fallback?.shots ?? [],
-    prompts: Array.isArray(episode?.prompts) ? episode.prompts : fallback?.prompts ?? [],
-  };
+  return buildScriptIndex(script, normalizedOptions);
 }
 
 function createId(prefix: string) {

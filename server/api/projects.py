@@ -15,6 +15,7 @@ from server.projects.service import (
     read_project,
     remove_root,
     require_active_root,
+    summarize_project,
     get_project_cover_path,
     store_project_cover,
     write_project,
@@ -65,7 +66,7 @@ async def delete_root(body: RootBody):
 async def projects():
     try:
         root = require_active_root()
-        return {"projects": [project.model_dump() for project in list_projects(root)]}
+        return {"projects": [summarize_project(project) for project in list_projects(root)]}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

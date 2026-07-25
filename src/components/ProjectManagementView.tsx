@@ -85,9 +85,10 @@ export function ProjectManagementView({
     return new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime();
   });
   const inspectedProject = projects.find((project) => project.projectId === inspectedProjectId) ?? activeProject;
-  const inspectedEpisodeCount = inspectedProject?.analysis.episodes.length ?? 0;
-  const inspectedAssetCount = inspectedProject?.analysis.episodes.reduce((sum, episode) => sum + episode.assets.length, 0) ?? 0;
-  const inspectedShotCount = inspectedProject?.analysis.episodes.reduce((sum, episode) => sum + episode.shots.length, 0) ?? 0;
+  const inspectedMetrics = inspectedProject ? getProjectMetrics(inspectedProject) : { episodeCount: 0, assetCount: 0, shotCount: 0 };
+  const inspectedEpisodeCount = inspectedMetrics.episodeCount;
+  const inspectedAssetCount = inspectedMetrics.assetCount;
+  const inspectedShotCount = inspectedMetrics.shotCount;
   const inspectedFolderName = inspectedProject?.folderName ?? toSafeFolderName(inspectedProject?.name ?? "未命名项目");
   const inspectedUpdatedAt = inspectedProject ? new Date(inspectedProject.updatedAt).toLocaleString("zh-CN", { hour12: false }) : "-";
   const inspectedCreatedAt = inspectedProject ? new Date(inspectedProject.createdAt || inspectedProject.updatedAt).toLocaleString("zh-CN", { hour12: false }) : "-";
@@ -434,9 +435,7 @@ function ProjectListItem({
   onSetActiveProject: (projectId: string) => void;
   onRequestDeleteProject: (project: StoryboardProject) => void;
 }) {
-  const episodeCount = project.analysis.episodes.length;
-  const assetCount = project.analysis.episodes.reduce((sum, episode) => sum + episode.assets.length, 0);
-  const shotCount = project.analysis.episodes.reduce((sum, episode) => sum + episode.shots.length, 0);
+  const { episodeCount, assetCount, shotCount } = getProjectMetrics(project);
   const folderName = project.folderName ?? toSafeFolderName(project.name);
   const updatedAt = new Date(project.updatedAt).toLocaleString("zh-CN", { hour12: false });
 
@@ -506,6 +505,16 @@ function ProjectListMetric({ icon, value, label }: { icon?: ReactNode; value: st
       <span>{value}</span>
     </div>
   );
+}
+
+function getProjectMetrics(project: StoryboardProject) {
+  if (project.stats) return project.stats;
+  return {
+    episodeCount: project.analysis.episodes.length,
+    assetCount: project.analysis.episodes.reduce((sum, episode) => sum + episode.assets.length, 0),
+    shotCount: project.analysis.episodes.reduce((sum, episode) => sum + episode.shots.length, 0),
+    totalCharacters: project.analysis.totalCharacters,
+  };
 }
 
 export function ProjectNameDialog({

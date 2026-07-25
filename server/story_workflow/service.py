@@ -12,6 +12,7 @@ from server.llm.models import ChatMessage, LlmChatRequest
 from server.llm.service import call_openai_compatible
 from server.projects.service import project_dir, read_project, require_active_root
 from server.rulepacks.service import read_active_prompt_by_path
+from server.script_check.service import read_checked_episode_texts
 from server.storage.json_io import read_json, write_json
 from server.story_workflow.models import (
     RunWorkflowAllBody,
@@ -131,8 +132,10 @@ def now_iso() -> str:
 
 def get_workflow_state(project_id: str) -> WorkflowState:
     root = require_active_root()
-    project = read_project(root, project_id, include_script=True)
-    base = project_dir(root, project) / "artifacts" / WORKFLOW_DIR
+    project = read_project(root, project_id, include_script=False)
+    project_base = project_dir(root, project)
+    episodes = read_checked_episode_texts(project_base)
+    base = project_base / "artifacts" / WORKFLOW_DIR
     artifacts: dict[str, WorkflowArtifact] = {}
     for node in NODES:
         if node.id == "chapter_summary":
@@ -140,7 +143,7 @@ def get_workflow_state(project_id: str) -> WorkflowState:
         artifact = read_workflow_artifact(base, node)
         if artifact:
             artifacts[node.id] = artifact
-    return WorkflowState(projectId=project_id, nodes=NODES, episodes=build_episode_refs(project.script), artifacts=artifacts)
+    return WorkflowState(projectId=project_id, nodes=NODES, episodes=build_episode_refs(episodes), artifacts=artifacts)
 
 
 def get_workflow_artifact(
@@ -171,17 +174,20 @@ async def run_workflow_node(project_id: str, body: RunWorkflowNodeBody) -> Workf
         raise HTTPException(status_code=404, detail="Workflow node not found")
 
     root = require_active_root()
-    project = read_project(root, project_id, include_script=True)
-    base = project_dir(root, project) / "artifacts" / WORKFLOW_DIR
+    project = read_project(root, project_id, include_script=False)
+    project_base = project_dir(root, project)
+    episodes = read_checked_episode_texts(project_base)
+    script = "\n".join(episode["text"] for episode in episodes)
+    base = project_base / "artifacts" / WORKFLOW_DIR
     base.mkdir(parents=True, exist_ok=True)
 
     state = get_workflow_state(project_id)
     context_artifacts = workflow_artifacts_for_context(base, state.artifacts, body.episodeId, body.sceneId)
-    variables = build_node_variables(base, project.script, context_artifacts, body)
+    variables = build_node_variables(base, script, episodes, context_artifacts, body)
     input_summary = summarize_variables_for_log(variables, node)
     chapter_ref = select_chapter_ref(
         context_artifacts,
-        split_project_script(project.script),
+        episodes,
         variables.get("当前集编号", body.episodeId or "EP01"),
         body.chapterId,
     )
@@ -349,8 +355,9 @@ async def run_workflow_all(project_id: str, body: RunWorkflowAllBody) -> list[Wo
 def workflow_chapter_ids(project_id: str) -> list[str]:
     state = get_workflow_state(project_id)
     root = require_active_root()
-    project = read_project(root, project_id, include_script=True)
-    episodes = split_project_script(project.script)
+    project = read_project(root, project_id, include_script=False)
+    project_base = project_dir(root, project)
+    episodes = read_checked_episode_texts(project_base)
     chapter_map = extract_chapter_map(state.artifacts)
     chapter_ids = [normalize_chapter_id(chapter.get("chapter_id")) for chapter in chapter_map if as_dict(chapter)]
     if chapter_ids:
@@ -882,8 +889,13 @@ def read_node_prompt(node: WorkflowNode, execution_mode: str = "separate") -> tu
         raise HTTPException(status_code=500, detail=f"Missing prompt file: {prompt_path}")
 
 
-def build_node_variables(base: Path, script: str, artifacts: dict[str, WorkflowArtifact], body: RunWorkflowNodeBody) -> dict[str, str]:
-    episodes = split_project_script(script)
+def build_node_variables(
+    base: Path,
+    script: str,
+    episodes: list[dict[str, str]],
+    artifacts: dict[str, WorkflowArtifact],
+    body: RunWorkflowNodeBody,
+) -> dict[str, str]:
     selected_episode = select_episode_text(episodes, body.episodeId)
     scenes = split_episode_scenes(selected_episode["text"])
     selected_scene = select_scene_text(scenes, body.sceneId)
@@ -1009,9 +1021,9 @@ def text_present(value: Any) -> bool:
     return True
 
 
-def build_episode_refs(script: str) -> list[WorkflowEpisodeRef]:
+def build_episode_refs(episodes: list[dict[str, str]]) -> list[WorkflowEpisodeRef]:
     refs: list[WorkflowEpisodeRef] = []
-    for episode in split_project_script(script):
+    for episode in episodes:
       scenes = split_episode_scenes(episode["text"])
       refs.append(
           WorkflowEpisodeRef(
@@ -1379,24 +1391,6 @@ def default_max_tokens(node_id: str) -> int:
     if node_id in {"storyboard_design", "video_prompt"}:
         return 10000
     return 8000
-
-
-def split_project_script(script: str) -> list[dict[str, str]]:
-    normalized = script.replace("\r\n", "\n").strip()
-    if not normalized:
-        return [{"episodeId": "EP01", "title": "EP01", "text": ""}]
-    pattern = re.compile(r"(?m)^\s*(?:第\s*([0-9０-９一二三四五六七八九十百零〇两]+)\s*[集话]|EP\s*([0-9０-９]+)|Episode\s*([0-9０-９]+))(?:\s+.*)?$")
-    matches = list(pattern.finditer(normalized))
-    if not matches:
-        return [{"episodeId": "EP01", "title": "EP01", "text": normalized}]
-    episodes: list[dict[str, str]] = []
-    for index, match in enumerate(matches):
-        start = match.start()
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(normalized)
-        raw_number = next((group for group in match.groups() if group), "") or str(index + 1)
-        number = marker_number(raw_number) or index + 1
-        episodes.append({"episodeId": f"EP{number:02d}", "title": match.group(0).strip(), "text": normalized[start:end].strip()})
-    return episodes
 
 
 def split_episode_scenes(text: str) -> list[dict[str, str]]:

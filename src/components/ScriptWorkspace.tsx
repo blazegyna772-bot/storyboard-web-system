@@ -3,60 +3,49 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
-  Download,
   Edit3,
   Eye,
   FileText,
-  Filter,
   ListChecks,
-  LocateFixed,
   Plus,
   RefreshCcw,
   Save,
   Settings2,
+  SkipForward,
   Upload,
   X,
 } from "lucide-react";
 import {
   defaultEpisodeSplitRules,
+  countEpisodeTemplateMatches,
+  episodeTemplateToPattern,
   formatEpisodeSplitPreview,
   normalizeEpisodeSplitRules,
-  replaceEpisodeSourceText,
   splitScriptIntoEpisodes,
   type EpisodeSplitPreviewData,
   type EpisodeSplitRule,
 } from "../lib/episodeSplit";
-import { buildScriptQualityReport, defaultScriptQualityRules, type ScriptIssue, type ScriptQualityRule } from "../lib/scriptQuality";
-import type { EpisodeResult, ScriptAnalysis } from "../lib/storyboard";
+import type { ScriptAnalysis } from "../lib/storyboard";
+import type { ScriptFormatCheckResult } from "../lib/scriptCheckApi";
+import type { ScriptImportResult } from "../lib/scriptImportApi";
 
 type ScriptStage = "split" | "quality";
-type IssueFilter = "all" | ScriptIssue["level"] | "open" | "resolved" | "ignored";
-type IssueStatus = "open" | "resolved" | "ignored";
-type IssueStatusMap = Record<string, IssueStatus>;
 
 const splitStageKeyPrefix = "script-check-stage-v1:";
-const issueStatusKeyPrefix = "script-check-issue-status-v1:";
 
 export function ScriptRuleConfigDialog({
-  rules,
   episodeSplitRules,
-  onChange,
   onEpisodeSplitRulesChange,
   onClose,
+  script = "",
 }: {
-  rules: ScriptQualityRule[];
   episodeSplitRules: EpisodeSplitRule[];
-  onChange: (rules: ScriptQualityRule[]) => void;
   onEpisodeSplitRulesChange: (rules: EpisodeSplitRule[]) => void;
   onClose: () => void;
+  script?: string;
 }) {
-  const [activeRuleTab, setActiveRuleTab] = useState<"episode" | "quality">("episode");
   const [dialogPosition, setDialogPosition] = useState({ x: 0, y: 0 });
   const [dragStart, setDragStart] = useState<{ pointerId: number; x: number; y: number; originX: number; originY: number } | null>(null);
-
-  function updateQualityRule(ruleId: string, patch: Partial<ScriptQualityRule>) {
-    onChange(rules.map((rule) => (rule.id === ruleId ? { ...rule, ...patch } : rule)));
-  }
 
   function updateEpisodeRule(ruleId: string, patch: Partial<EpisodeSplitRule>) {
     onEpisodeSplitRulesChange(episodeSplitRules.map((rule) => (rule.id === ruleId ? { ...rule, ...patch } : rule)));
@@ -68,8 +57,9 @@ export function ScriptRuleConfigDialog({
       {
         id: `episode-custom-${Date.now()}`,
         name: "自定义分集规则",
-        pattern: "^\\s*第\\s*([0-9]+)\\s*集(?:\\s+.*)?$",
-        description: "只填写能稳定识别集号的正则，第一组必须是集号。",
+        template: "第[]章第[]集",
+        pattern: episodeTemplateToPattern("第[]章第[]集"),
+        description: "用 [] 代表数字，程序自动识别阿拉伯数字和中文数字。",
         enabled: true,
       },
     ]);
@@ -100,83 +90,51 @@ export function ScriptRuleConfigDialog({
         <div className="drawer-header draggable-modal-header" onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>
           <div className="panel-title">
             <Edit3 size={18} />
-            <span>{activeRuleTab === "episode" ? "分集规则配置" : "正则校验配置"}</span>
+            <span>分集标记配置</span>
           </div>
           <button onClick={onClose} title="关闭">
             <X size={18} />
           </button>
         </div>
-        <div className="rule-tabs mode-switch">
-          <button className={activeRuleTab === "episode" ? "active" : ""} onClick={() => setActiveRuleTab("episode")}>
-            分集规则
-          </button>
-          <button className={activeRuleTab === "quality" ? "active" : ""} onClick={() => setActiveRuleTab("quality")}>
-            正则校验
-          </button>
-        </div>
         <div className="script-rule-scroll-area">
-          {activeRuleTab === "episode" ? (
-            <RulePanel title="分集规则" summary={`${episodeSplitRules.filter((rule) => rule.enabled).length} / ${episodeSplitRules.length} 启用`}>
-              <div className="script-rule-list">
-                {episodeSplitRules.map((rule, index) => (
-                  <article key={rule.id} className="script-rule-item episode-rule-config-card">
-                    <RuleIndex index={index + 1} enabled={rule.enabled} />
-                    <label className="rule-enabled" title="启用">
-                      <input type="checkbox" checked={rule.enabled} onChange={(event) => updateEpisodeRule(rule.id, { enabled: event.target.checked })} />
-                    </label>
-                    <label title="规则名">
-                      <input value={rule.name} onChange={(event) => updateEpisodeRule(rule.id, { name: event.target.value })} />
-                    </label>
-                    <label className="rule-description" title="正则表达式">
-                      <textarea value={rule.pattern} onChange={(event) => updateEpisodeRule(rule.id, { pattern: event.target.value })} spellCheck={false} />
-                    </label>
-                  </article>
-                ))}
-              </div>
-            </RulePanel>
-          ) : (
-            <RulePanel title="正则校验规则" summary={`${rules.filter((rule) => rule.enabled).length} / ${rules.length} 启用`}>
-              <div className="script-rule-list">
-                {rules.map((rule, index) => (
-                  <article key={rule.id} className="script-rule-item">
-                    <RuleIndex index={index + 1} enabled={rule.enabled} />
-                    <label className="rule-enabled" title="启用">
-                      <input type="checkbox" checked={rule.enabled} onChange={(event) => updateQualityRule(rule.id, { enabled: event.target.checked })} />
-                    </label>
-                    <label title="规则名">
-                      <input value={rule.name} onChange={(event) => updateQualityRule(rule.id, { name: event.target.value })} />
-                    </label>
-                    <label title="等级">
-                      <select value={rule.level} onChange={(event) => updateQualityRule(rule.id, { level: event.target.value as ScriptQualityRule["level"] })}>
-                        <option value="错误">错误</option>
-                        <option value="警告">警告</option>
-                        <option value="提示">提示</option>
-                      </select>
-                    </label>
-                  </article>
-                ))}
-              </div>
-            </RulePanel>
-          )}
+          <RulePanel title="分集标记样式" summary={`${episodeSplitRules.filter((rule) => rule.enabled).length} / ${episodeSplitRules.length} 启用`}>
+            <div className="script-rule-template-help">直接填写剧本中看到的标记样式，用 <code>[]</code> 代表可变数字，例如 <code>第[]章第[]集</code>。</div>
+            <div className="script-rule-list">
+              {episodeSplitRules.map((rule, index) => (
+                <article key={rule.id} className="script-rule-item episode-rule-config-card">
+                  <RuleIndex index={index + 1} enabled={rule.enabled} />
+                  <label className="rule-enabled" title="启用">
+                    <input type="checkbox" checked={rule.enabled} onChange={(event) => updateEpisodeRule(rule.id, { enabled: event.target.checked })} />
+                  </label>
+                  <label title="规则名">
+                    <input value={rule.name} onChange={(event) => updateEpisodeRule(rule.id, { name: event.target.value })} />
+                  </label>
+                  <label className="rule-description" title="分集标记样式">
+                    <textarea
+                      value={rule.template ?? ""}
+                      placeholder="例如：第[]章第[]集"
+                      onChange={(event) => {
+                        const template = event.target.value;
+                        updateEpisodeRule(rule.id, { template, pattern: episodeTemplateToPattern(template) });
+                      }}
+                      spellCheck={false}
+                    />
+                    <small>{rule.template ? `当前全文匹配 ${countEpisodeTemplateMatches(script, rule.template)} 处` : "请填写包含 [] 的分集标记。"}</small>
+                  </label>
+                </article>
+              ))}
+            </div>
+          </RulePanel>
         </div>
         <div className="modal-actions">
-          {activeRuleTab === "episode" ? (
-            <>
-              <button onClick={addEpisodeRule}>
-                <Plus size={16} />
-                添加规则
-              </button>
-              <button onClick={() => onEpisodeSplitRulesChange(defaultEpisodeSplitRules)}>
-                <RefreshCcw size={16} />
-                读取默认
-              </button>
-            </>
-          ) : (
-            <button onClick={() => onChange(defaultScriptQualityRules)}>
-              <RefreshCcw size={16} />
-              读取默认
-            </button>
-          )}
+          <button onClick={addEpisodeRule}>
+            <Plus size={16} />
+            添加样式
+          </button>
+          <button onClick={() => onEpisodeSplitRulesChange(defaultEpisodeSplitRules)}>
+            <RefreshCcw size={16} />
+            读取默认
+          </button>
           <button className="primary-button" onClick={onClose}>
             <CheckCircle2 size={16} />
             完成
@@ -190,90 +148,71 @@ export function ScriptRuleConfigDialog({
 export function ScriptWorkspace({
   projectId,
   script,
-  report,
   analysis,
-  rules,
   episodeSplitRules,
-  onScriptChange,
   onEpisodeFileUpload,
   onBatchEpisodeUpload,
+  onConvertScriptFile,
   onRunScriptCheck,
+  onAdoptScriptCheck,
+  onSkipScriptCheck,
+  onLoadScriptCheck,
+  onSaveFormattedEpisode,
+  onPendingDecisionChange,
   onOpenRuleConfig,
   onEpisodeSplitRulesChange,
   onConfirmSplitScript,
-  onSaveManualScript,
-  onApplyCleanedScript,
 }: {
   projectId: string;
   script: string;
-  report: ReturnType<typeof buildScriptQualityReport>;
   analysis: ScriptAnalysis;
-  rules: ScriptQualityRule[];
   episodeSplitRules: EpisodeSplitRule[];
-  onScriptChange: (value: string) => void;
   onEpisodeFileUpload: (file: File | undefined, mode: "append" | "replace", episodeNumber: number) => Promise<void>;
   onBatchEpisodeUpload: (files: FileList | null) => Promise<void>;
-  onRunScriptCheck: () => void;
+  onConvertScriptFile: (file: File) => Promise<ScriptImportResult>;
+  onRunScriptCheck: () => Promise<ScriptFormatCheckResult>;
+  onAdoptScriptCheck: (episodes: Array<{ episodeId: string; script: string }>, promptId: string) => Promise<ScriptFormatCheckResult>;
+  onSkipScriptCheck: () => Promise<ScriptFormatCheckResult>;
+  onLoadScriptCheck: () => Promise<ScriptFormatCheckResult | null>;
+  onSaveFormattedEpisode: (episodeId: string, script: string) => Promise<ScriptFormatCheckResult>;
+  onPendingDecisionChange: (pending: boolean) => void;
   onOpenRuleConfig: () => void;
   onEpisodeSplitRulesChange: (rules: EpisodeSplitRule[]) => void;
-  onConfirmSplitScript: (nextScript: string) => void;
-  onSaveManualScript: () => void;
-  onApplyCleanedScript: () => void;
+  onConfirmSplitScript: (nextScript: string) => Promise<void>;
 }) {
   const storageSuffix = projectId || "local";
   const [stage, setStage] = useState<ScriptStage>(() => loadStage(storageSuffix));
   const [episodeImportMode, setEpisodeImportMode] = useState<"append" | "replace" | "batch">("append");
   const [episodeNumberDraft, setEpisodeNumberDraft] = useState(1);
-  const [selectedScriptEpisodeId, setSelectedScriptEpisodeId] = useState(analysis.episodes[0]?.episodeId ?? "EP01");
-  const [activeIssueLine, setActiveIssueLine] = useState<number | null>(null);
-  const [issueFilter, setIssueFilter] = useState<IssueFilter>("all");
-  const [issueStatuses, setIssueStatuses] = useState<IssueStatusMap>(() => loadIssueStatuses(storageSuffix));
   const [splitSource, setSplitSource] = useState(script);
   const [splitFileName, setSplitFileName] = useState(script ? "当前项目剧本" : "");
   const [selectedSplitIndex, setSelectedSplitIndex] = useState(0);
-  const selectedEpisode = analysis.episodes.find((episode) => episode.episodeId === selectedScriptEpisodeId) ?? analysis.episodes[0];
-  const episodeReports = useMemo(
-    () =>
-      analysis.episodes.map((episode, episodeIndex) => ({
-        episode,
-        episodeIndex,
-        report: buildScriptQualityReport(episode.sourceText, rules),
-      })),
-    [analysis.episodes, rules],
-  );
-  const selectedReport = episodeReports.find((item) => item.episode.episodeId === selectedEpisode?.episodeId)?.report ?? buildScriptQualityReport(selectedEpisode?.sourceText ?? "", rules);
-  const allIssueEntries = useMemo(
-    () =>
-      episodeReports.flatMap(({ episode, episodeIndex, report }) =>
-        report.issues.map((issue) => ({
-          episodeId: episode.episodeId,
-          episodeIndex,
-          issue,
-        })),
-      ),
-    [episodeReports],
-  );
-  const selectedIssueCounts = countIssueLevels(selectedReport.issues);
-  const selectedIssueScope = selectedEpisode?.episodeId ?? "";
-  const resolvedCount = selectedReport.issues.filter((issue) => getIssueStatus(issueStatuses, issue, selectedIssueScope) === "resolved").length;
-  const ignoredCount = selectedReport.issues.filter((issue) => getIssueStatus(issueStatuses, issue, selectedIssueScope) === "ignored").length;
-  const openCount = selectedReport.issues.length - resolvedCount - ignoredCount;
-  const checkedEpisodeCount = episodeReports.filter((item) => item.report.issues.length === 0).length;
-  const selectedEpisodeIndex = Math.max(0, analysis.episodes.findIndex((episode) => episode.episodeId === selectedEpisode?.episodeId));
+  const [formatCheckResult, setFormatCheckResult] = useState<ScriptFormatCheckResult | null>(null);
+  const [qualityEpisodeId, setQualityEpisodeId] = useState("EP01");
+  const [formattedDrafts, setFormattedDrafts] = useState<Record<string, string>>({});
+  const [runningFormatAction, setRunningFormatAction] = useState<"adopt" | "check" | "skip" | "">("");
+  const [isLoadingFormatCheck, setIsLoadingFormatCheck] = useState(false);
+  const [isSavingFormatDraft, setIsSavingFormatDraft] = useState(false);
+  const [isConfirmingSplit, setIsConfirmingSplit] = useState(false);
+  const [formatCheckError, setFormatCheckError] = useState("");
   const splitPreview = useMemo(() => splitScriptIntoEpisodes(splitSource, episodeSplitRules), [splitSource, episodeSplitRules]);
   const activeSplitEpisode = splitPreview.episodes[selectedSplitIndex] ?? splitPreview.episodes[0];
-  const selectedIssueIndex = useMemo(() => {
-    if (!allIssueEntries.length || !selectedEpisode) return -1;
-    const exactIndex = allIssueEntries.findIndex((entry) => entry.episodeId === selectedEpisode.episodeId && entry.issue.line === activeIssueLine);
-    if (exactIndex >= 0) return exactIndex;
-    return allIssueEntries.findIndex((entry) => entry.episodeId === selectedEpisode.episodeId);
-  }, [allIssueEntries, activeIssueLine, selectedEpisode]);
 
   useEffect(() => {
     setStage(loadStage(storageSuffix));
-    setIssueStatuses(loadIssueStatuses(storageSuffix));
     setSplitSource(script);
     setSplitFileName(script ? "当前项目剧本" : "");
+    setFormatCheckResult(null);
+    setFormattedDrafts({});
+    setFormatCheckError("");
+    setIsLoadingFormatCheck(true);
+    void onLoadScriptCheck()
+      .then((result) => {
+        applyFormatResult(result);
+        if (!result) setStage("split");
+      })
+      .catch((error) => setFormatCheckError(error instanceof Error ? error.message : "读取校检稿失败。"))
+      .finally(() => setIsLoadingFormatCheck(false));
   }, [storageSuffix]);
 
   useEffect(() => {
@@ -281,41 +220,49 @@ export function ScriptWorkspace({
   }, [stage, storageSuffix]);
 
   useEffect(() => {
-    window.localStorage.setItem(issueStatusKeyPrefix + storageSuffix, JSON.stringify(issueStatuses));
-  }, [issueStatuses, storageSuffix]);
-
-  useEffect(() => {
-    if (!analysis.episodes.some((episode) => episode.episodeId === selectedScriptEpisodeId)) {
-      setSelectedScriptEpisodeId(analysis.episodes[0]?.episodeId ?? "EP01");
-    }
-  }, [analysis.episodes, selectedScriptEpisodeId]);
-
-  useEffect(() => {
     if (selectedSplitIndex >= splitPreview.episodes.length) {
       setSelectedSplitIndex(Math.max(0, splitPreview.episodes.length - 1));
     }
   }, [selectedSplitIndex, splitPreview.episodes.length]);
 
-  function updateSelectedEpisodeScript(value: string) {
-    if (!selectedEpisode) return;
-    onScriptChange(replaceEpisodeSourceText(analysis, selectedEpisode.episodeId, value));
-    setActiveIssueLine(null);
-  }
+  useEffect(() => {
+    onPendingDecisionChange(Boolean(runningFormatAction) || Boolean(formatCheckResult && !formatCheckResult.savedAt));
+  }, [formatCheckResult, onPendingDecisionChange, runningFormatAction]);
 
   async function importWholeScript(file: File | undefined) {
     if (!file) return;
-    const text = await file.text();
-    setSplitFileName(file.name);
-    setSplitSource(text);
-    setSelectedSplitIndex(0);
-    setStage("split");
+    setFormatCheckError("");
+    try {
+      const imported = await onConvertScriptFile(file);
+      setSplitFileName(imported.filename);
+      setSplitSource(imported.text);
+      setSelectedSplitIndex(0);
+      setStage("split");
+    } catch (error) {
+      setFormatCheckError(error instanceof Error ? error.message : "剧本文件转换失败。");
+    }
   }
 
-  function confirmCurrentSplit() {
+  async function confirmCurrentSplit(nextStep: "skip" | "check") {
     if (!splitPreview.episodes.length) return;
-    onConfirmSplitScript(formatEpisodeSplitPreview(splitPreview));
-    setSplitFileName("当前项目剧本");
-    setStage("quality");
+    setIsConfirmingSplit(true);
+    try {
+      await onConfirmSplitScript(formatEpisodeSplitPreview(splitPreview));
+      setSplitFileName("当前项目剧本");
+      setFormatCheckResult(null);
+      setFormattedDrafts({});
+      setFormatCheckError("");
+      if (nextStep === "skip") {
+        applyFormatResult(await onSkipScriptCheck());
+      } else {
+        setStage("quality");
+        await runScriptCheck();
+      }
+    } catch (error) {
+      setFormatCheckError(error instanceof Error ? error.message : "分集确认失败。");
+    } finally {
+      setIsConfirmingSplit(false);
+    }
   }
 
   function updateSplitEpisodeText(index: number, value: string) {
@@ -323,47 +270,70 @@ export function ScriptWorkspace({
     setSplitSource(formatEpisodeSplitPreview({ episodes: nextEpisodes, warnings: [] }));
   }
 
-  function runScriptCheck() {
-    onRunScriptCheck();
+  async function runScriptCheck() {
     setStage("quality");
-  }
-
-  function navigateIssue(direction: "previous" | "next") {
-    if (!allIssueEntries.length) return;
-    let nextIndex = selectedIssueIndex;
-    if (nextIndex < 0) {
-      nextIndex = direction === "next" ? 0 : allIssueEntries.length - 1;
-    } else {
-      nextIndex = direction === "next" ? Math.min(nextIndex + 1, allIssueEntries.length - 1) : Math.max(nextIndex - 1, 0);
+    setRunningFormatAction("check");
+    setFormatCheckError("");
+    try {
+      applyFormatResult(await onRunScriptCheck());
+    } catch (error) {
+      setFormatCheckResult(null);
+      setFormatCheckError(error instanceof Error ? error.message : "校检失败。");
+    } finally {
+      setRunningFormatAction("");
     }
-    const nextIssue = allIssueEntries[nextIndex];
-    if (!nextIssue) return;
-    setIssueFilter("all");
-    setSelectedScriptEpisodeId(nextIssue.episodeId);
-    setActiveIssueLine(nextIssue.issue.line);
-    setStage("quality");
   }
 
-  function updateIssueStatus(issue: ScriptIssue, status: IssueStatus) {
-    setIssueStatuses((current) => ({ ...current, [issueKey(issue, selectedIssueScope)]: status }));
+  async function skipScriptCheck() {
+    setRunningFormatAction("skip");
+    setFormatCheckError("");
+    try {
+      applyFormatResult(await onSkipScriptCheck());
+    } catch (error) {
+      setFormatCheckError(error instanceof Error ? error.message : "跳过校检失败。");
+    } finally {
+      setRunningFormatAction("");
+    }
   }
 
-  function resetIssueStatuses() {
-    setIssueStatuses({});
+  async function adoptScriptCheck() {
+    if (!formatCheckResult) return;
+    setRunningFormatAction("adopt");
+    setFormatCheckError("");
+    try {
+      applyFormatResult(await onAdoptScriptCheck(
+        formatCheckResult.episodes.map((episode) => ({
+          episodeId: episode.episodeId,
+          script: formattedDrafts[episode.episodeId] ?? episode.formattedScript,
+        })),
+        formatCheckResult.promptId,
+      ));
+    } catch (error) {
+      setFormatCheckError(error instanceof Error ? error.message : "采用校检稿失败。");
+    } finally {
+      setRunningFormatAction("");
+    }
   }
 
-  function exportIssues() {
-    const rows = selectedReport.issues.map((issue) => ({
-      episodeId: selectedEpisode?.episodeId ?? "",
-      line: issue.line,
-      level: issue.level,
-      category: issue.category,
-      ruleId: issue.ruleId,
-      status: getIssueStatus(issueStatuses, issue, selectedIssueScope),
-      message: issue.message,
-      excerpt: issue.excerpt,
-    }));
-    downloadText(`script_issues_${selectedEpisode?.episodeId ?? "EP"}.json`, JSON.stringify(rows, null, 2));
+  function applyFormatResult(result: ScriptFormatCheckResult | null) {
+    setFormatCheckResult(result);
+    setFormattedDrafts(Object.fromEntries((result?.episodes ?? []).map((episode) => [episode.episodeId, episode.formattedScript])));
+    const firstEpisodeId = result?.episodes[0]?.episodeId;
+    if (firstEpisodeId) setQualityEpisodeId((current) => result.episodes.some((episode) => episode.episodeId === current) ? current : firstEpisodeId);
+  }
+
+  async function saveFormattedEpisode() {
+    const episodeId = qualityEpisodeId || formatCheckResult?.episodes[0]?.episodeId;
+    if (!episodeId || !formatCheckResult) return;
+    setIsSavingFormatDraft(true);
+    setFormatCheckError("");
+    try {
+      applyFormatResult(await onSaveFormattedEpisode(episodeId, formattedDrafts[episodeId] ?? ""));
+    } catch (error) {
+      setFormatCheckError(error instanceof Error ? error.message : "手动保存校检稿失败。");
+    } finally {
+      setIsSavingFormatDraft(false);
+    }
   }
 
   function openSplitStageFromProjectScript() {
@@ -387,28 +357,24 @@ export function ScriptWorkspace({
           <label className="file-button">
             <Upload size={16} />
             导入全集
-            <input type="file" accept=".txt,.md" onChange={(event) => void importWholeScript(event.target.files?.[0])} />
+            <input type="file" accept=".txt,.md,.docx,.doc" onChange={(event) => void importWholeScript(event.target.files?.[0])} />
           </label>
           <button onClick={openSplitStageFromProjectScript}>
             <Eye size={16} />
             分集确认
           </button>
-          <button className="primary-button" onClick={runScriptCheck}>
-            <CheckCircle2 size={16} />
-            执行校检
-          </button>
-          <button onClick={onSaveManualScript}>
-            <Save size={16} />
-            保存人工编辑稿
-          </button>
-          <button onClick={onApplyCleanedScript}>
-            <Check size={16} />
-            应用规则清洗稿
-          </button>
         </div>
       </div>
 
-      <StageStepper stage={stage} onStageChange={setStage} />
+      <StageStepper
+        stage={stage}
+        onStageChange={(nextStage) => {
+          if (nextStage === "split" || formatCheckResult) setStage(nextStage);
+        }}
+        qualityEnabled={Boolean(formatCheckResult)}
+      />
+
+      {stage === "split" && formatCheckError && <div className="format-check-error">{formatCheckError}</div>}
 
       {stage === "split" ? (
         <SplitStageView
@@ -428,79 +394,260 @@ export function ScriptWorkspace({
           onEpisodeNumberChange={setEpisodeNumberDraft}
           onEpisodeFileUpload={onEpisodeFileUpload}
           onBatchEpisodeUpload={onBatchEpisodeUpload}
-          onConfirm={confirmCurrentSplit}
+          onConfirm={(nextStep) => void confirmCurrentSplit(nextStep)}
+          isConfirming={isConfirmingSplit}
           activeEpisode={activeSplitEpisode}
         />
       ) : (
-        <>
-          <section className="script-check-summary panel">
-            <div className="script-file-summary">
-              <FileText size={32} />
-              <div>
-                <strong>当前剧本</strong>
-                <span>{analysis.episodes.length} 集 / {report.stats.characters.toLocaleString()} 字</span>
-              </div>
-            </div>
-            <Metric icon={<ListChecks size={18} />} label="总集数" value={analysis.episodes.length} />
-            <Metric icon={<CheckCircle2 size={18} />} label="无问题集" value={checkedEpisodeCount} />
-            <Metric icon={<AlertTriangle size={18} />} label="错误" value={selectedIssueCounts.errors} />
-            <Metric icon={<AlertTriangle size={18} />} label="警告" value={selectedIssueCounts.warnings} />
-            <Metric icon={<Settings2 size={18} />} label="启用规则" value={rules.filter((rule) => rule.enabled).length} />
-          </section>
-
-          <div className="script-workbench-grid">
-            <EpisodeListPanel
-              episodes={analysis.episodes}
-              selectedEpisodeId={selectedEpisode?.episodeId ?? ""}
-              rules={rules}
-              onSelect={(episodeId) => {
-                setSelectedScriptEpisodeId(episodeId);
-                setActiveIssueLine(null);
-              }}
-            />
-            <section className="script-current-panel panel">
-              <div className="script-current-title">
-                <div>
-                  <span>当前剧本</span>
-                  <strong>第{selectedEpisodeIndex + 1}集</strong>
-                </div>
-                <div className="script-current-tags">
-                  <span>{selectedEpisode?.episodeId ?? "无"}</span>
-                  <span>{(selectedEpisode?.sourceText.length ?? 0).toLocaleString()} 字</span>
-                  <span>{openCount} 个问题</span>
-                </div>
-              </div>
-              <ScriptSourceEditor
-                value={selectedEpisode?.sourceText ?? ""}
-                onChange={updateSelectedEpisodeScript}
-                activeLine={activeIssueLine}
-                issueLines={selectedReport.issues.map((issue) => issue.line)}
-              />
-            </section>
-            <ScriptQualityView
-              report={selectedReport}
-              episodeId={selectedEpisode?.episodeId ?? ""}
-              activeIssueLine={activeIssueLine}
-              issueFilter={issueFilter}
-              issueStatuses={issueStatuses}
-              issueStatusScope={selectedIssueScope}
-              issueCounts={{ ...selectedIssueCounts, open: openCount, resolved: resolvedCount, ignored: ignoredCount }}
-              onFilterChange={setIssueFilter}
-              onSelectIssueLine={setActiveIssueLine}
-              onIssueStatusChange={updateIssueStatus}
-              onResetStatuses={resetIssueStatuses}
-              onExportIssues={exportIssues}
-              onNavigateIssue={navigateIssue}
-              issueNavigation={{ currentIndex: selectedIssueIndex, total: allIssueEntries.length }}
-            />
-          </div>
-        </>
+        <FormatCheckWorkspace
+          script={script}
+          analysis={analysis}
+          result={formatCheckResult}
+          error={formatCheckError}
+          isRunning={Boolean(runningFormatAction)}
+          isLoading={isLoadingFormatCheck}
+          isSaving={isSavingFormatDraft}
+          selectedEpisodeId={qualityEpisodeId}
+          formattedDrafts={formattedDrafts}
+          onSelectEpisode={setQualityEpisodeId}
+          onDraftChange={(episodeId, value) => setFormattedDrafts((current) => ({ ...current, [episodeId]: value }))}
+          onSaveDraft={() => void saveFormattedEpisode()}
+          onIgnoreResult={() => void skipScriptCheck()}
+          onAdoptResult={() => void adoptScriptCheck()}
+          onRetry={() => void runScriptCheck()}
+        />
       )}
     </section>
   );
 }
 
-function StageStepper({ stage, onStageChange }: { stage: ScriptStage; onStageChange: (stage: ScriptStage) => void }) {
+function FormatCheckWorkspace({
+  script,
+  analysis,
+  result,
+  error,
+  isRunning,
+  isLoading,
+  isSaving,
+  selectedEpisodeId,
+  formattedDrafts,
+  onSelectEpisode,
+  onDraftChange,
+  onSaveDraft,
+  onIgnoreResult,
+  onAdoptResult,
+  onRetry,
+}: {
+  script: string;
+  analysis: ScriptAnalysis;
+  result: ScriptFormatCheckResult | null;
+  error: string;
+  isRunning: boolean;
+  isLoading: boolean;
+  isSaving: boolean;
+  selectedEpisodeId: string;
+  formattedDrafts: Record<string, string>;
+  onSelectEpisode: (episodeId: string) => void;
+  onDraftChange: (episodeId: string, value: string) => void;
+  onSaveDraft: () => void;
+  onIgnoreResult: () => void;
+  onAdoptResult: () => void;
+  onRetry: () => void;
+}) {
+  const sourceEpisodes = result?.episodes ?? analysis.episodes.map((episode) => ({
+    episodeId: episode.episodeId,
+    title: episode.title,
+    status: "pending" as const,
+    originalScript: episode.sourceText,
+    formattedScript: "",
+    manuallyEdited: false,
+  }));
+  const selected = sourceEpisodes.find((episode) => episode.episodeId === selectedEpisodeId) ?? sourceEpisodes[0];
+  const draft = selected && result ? formattedDrafts[selected.episodeId] ?? selected.formattedScript : "";
+  const changedLines = selected && result ? buildChangedLineNumbers(selected.originalScript, draft) : { original: [], formatted: [] };
+  const isCommitted = Boolean(result?.savedAt);
+  const isPendingResult = Boolean(result && !isCommitted);
+  const usesOriginalSource = Boolean(isCommitted && result?.sourceMode === "original");
+  const checkSkipped = Boolean(isCommitted && result && !result.checkPerformed && result.sourceMode === "original");
+  const manuallyEstablished = Boolean(isCommitted && result && !result.checkPerformed && result.sourceMode === "formatted");
+  const hasUnsavedChanges = Boolean(selected && result && isCommitted && draft !== selected.formattedScript);
+  const changedEpisodeCount = result?.episodes.filter((episode) => episode.status === "fail").length ?? 0;
+  const statusLabel = isLoading
+    ? "读取中"
+    : isRunning
+      ? "处理中"
+      : isPendingResult
+        ? "待确认"
+      : checkSkipped
+        ? "已跳过校验"
+        : manuallyEstablished
+          ? "已人工修改"
+        : usesOriginalSource
+          ? "已校验，沿用原稿"
+          : result?.status === "pass"
+            ? "通过"
+            : result?.status === "fail"
+              ? "不通过"
+              : "尚未校检";
+  const statusDetail = checkSkipped
+    ? `${result?.episodes.length ?? 0} 集原始分集稿已复制为后续真源，未调用 LLM。`
+    : manuallyEstablished
+      ? "未调用 LLM；当前真源包含人工保存的修改。"
+    : isPendingResult
+      ? `LLM 校检已完成，${changedEpisodeCount} 集有改动；当前结果只在页面内存中，尚未写入真源。`
+    : usesOriginalSource
+      ? "后续使用原始分集稿。"
+      : result
+        ? `${result.episodes.length} 集校检稿已作为后续真源，${changedEpisodeCount} 集有改动。`
+        : error
+          ? "校检未完成，可重试或返回分集页选择跳过。"
+          : "请先在分集确认页选择跳过校检或进入校检。";
+
+  return (
+    <section className="format-check-workspace">
+      <div className="format-check-feedback">
+        <div className="format-check-status-bar panel">
+          <div>
+            <strong className={checkSkipped || usesOriginalSource || result?.status === "pass" ? "pass" : result?.status === "fail" ? "fail" : ""}>
+              {statusLabel}
+            </strong>
+            <span>{statusDetail}</span>
+          </div>
+          <div className="format-check-decision-actions">
+            {isPendingResult && (
+              <>
+                <button onClick={onIgnoreResult} disabled={isRunning} title="忽略当前校检结果，复制原始分集稿为后续真源">
+                  <SkipForward size={15} />
+                  忽略结果，沿用分集稿
+                </button>
+                <button className="primary-button" onClick={onAdoptResult} disabled={isRunning} title="将当前页面中的全部校检稿写入后续真源">
+                  <CheckCircle2 size={15} />
+                  采用校检稿
+                </button>
+              </>
+            )}
+            {error && !result && !isRunning && (
+              <button onClick={onRetry}>
+                <RefreshCcw size={15} />
+                重试校检
+              </button>
+            )}
+            {result?.savedAt && <small>保存于 {formatSavedTime(result.savedAt)}</small>}
+          </div>
+        </div>
+        {error && <div className="format-check-error">{error}</div>}
+      </div>
+      <div className="format-check-episode-grid">
+        <aside className="panel format-check-episode-list" aria-label="校检分集导航">
+          <div className="panel-title"><ListChecks size={18} /><span>分集</span><strong>{sourceEpisodes.length}</strong></div>
+          <div className="split-episode-list">
+            {sourceEpisodes.map((episode) => (
+              <button key={episode.episodeId} className={episode.episodeId === selected?.episodeId ? "active" : ""} onClick={() => onSelectEpisode(episode.episodeId)}>
+                <strong>{episode.episodeId.replace(/^EP0?/, "第")}集</strong>
+                <span>{episode.title}</span>
+                <em className={`format-episode-status ${episode.status}`}>
+                  {checkSkipped ? "已跳过" : isPendingResult && episode.status === "pass" ? "通过" : isPendingResult ? "待确认" : usesOriginalSource && episode.status === "fail" ? "未采用" : episode.status === "pass" ? "通过" : episode.manuallyEdited ? "已编辑" : "有改动"}
+                </em>
+              </button>
+            ))}
+          </div>
+        </aside>
+        <section className="panel format-script-column format-original-column">
+          <div className="script-current-title">
+            <div><span>原文</span><strong>{selected?.title ?? "未选择"}</strong></div>
+            <div className="script-current-tags"><span>只读</span><span>{(selected?.originalScript.length ?? 0).toLocaleString()} 字</span></div>
+          </div>
+          <ScriptLineEditor value={selected?.originalScript ?? script} issueLines={changedLines.original} />
+        </section>
+        <section className="panel format-script-column format-draft-column">
+          <div className="script-current-title">
+            <div>
+              <span>{isPendingResult ? "校检结果" : "后续真源"}</span>
+              <strong>{result ? isPendingResult ? "待确认" : hasUnsavedChanges ? "有未保存修改" : usesOriginalSource ? "沿用分集稿" : "已落盘" : "等待执行"}</strong>
+            </div>
+            <div className="script-current-tags">
+              {result && <span>{draft.length.toLocaleString()} 字</span>}
+              {isCommitted && (
+                <button onClick={onSaveDraft} disabled={!hasUnsavedChanges || isSaving} title="保存当前集校检稿">
+                  <Save size={15} />
+                  {isSaving ? "保存中" : "手动保存"}
+                </button>
+              )}
+            </div>
+          </div>
+          {result && selected ? (
+            <ScriptLineEditor value={draft} onChange={(value) => onDraftChange(selected.episodeId, value)} issueLines={changedLines.formatted} />
+          ) : (
+            <div className="format-draft-placeholder"><FileText size={30} /><span>执行校检后在此生成校检稿。</span></div>
+          )}
+        </section>
+      </div>
+    </section>
+  );
+}
+
+function formatSavedTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
+}
+
+function buildChangedLineNumbers(originalText: string, formattedText: string) {
+  const original = originalText.split("\n");
+  const formatted = formattedText.split("\n");
+  if (original.length * formatted.length > 250_000) return buildChangedLineRange(original, formatted);
+  const table = Array.from({ length: original.length + 1 }, () => new Uint16Array(formatted.length + 1));
+  for (let left = original.length - 1; left >= 0; left -= 1) {
+    for (let right = formatted.length - 1; right >= 0; right -= 1) {
+      table[left][right] = original[left] === formatted[right]
+        ? table[left + 1][right + 1] + 1
+        : Math.max(table[left + 1][right], table[left][right + 1]);
+    }
+  }
+  const originalChanged: number[] = [];
+  const formattedChanged: number[] = [];
+  let left = 0;
+  let right = 0;
+  while (left < original.length && right < formatted.length) {
+    if (original[left] === formatted[right]) {
+      left += 1;
+      right += 1;
+    } else if (table[left + 1][right] >= table[left][right + 1]) {
+      originalChanged.push(left + 1);
+      left += 1;
+    } else {
+      formattedChanged.push(right + 1);
+      right += 1;
+    }
+  }
+  while (left < original.length) originalChanged.push(++left);
+  while (right < formatted.length) formattedChanged.push(++right);
+  return { original: originalChanged, formatted: formattedChanged };
+}
+
+function buildChangedLineRange(original: string[], formatted: string[]) {
+  let prefix = 0;
+  while (prefix < original.length && prefix < formatted.length && original[prefix] === formatted[prefix]) prefix += 1;
+  let originalEnd = original.length - 1;
+  let formattedEnd = formatted.length - 1;
+  while (originalEnd >= prefix && formattedEnd >= prefix && original[originalEnd] === formatted[formattedEnd]) {
+    originalEnd -= 1;
+    formattedEnd -= 1;
+  }
+  return {
+    original: Array.from({ length: Math.max(0, originalEnd - prefix + 1) }, (_, index) => prefix + index + 1),
+    formatted: Array.from({ length: Math.max(0, formattedEnd - prefix + 1) }, (_, index) => prefix + index + 1),
+  };
+}
+
+function StageStepper({
+  stage,
+  onStageChange,
+  qualityEnabled,
+}: {
+  stage: ScriptStage;
+  onStageChange: (stage: ScriptStage) => void;
+  qualityEnabled: boolean;
+}) {
   return (
     <div className="script-stepper">
       <button className={`script-step ${stage === "split" ? "current" : "completed"}`} onClick={() => onStageChange("split")}>
@@ -512,12 +659,16 @@ function StageStepper({ stage, onStageChange }: { stage: ScriptStage; onStageCha
           </div>
         </div>
       </button>
-      <button className={`script-step ${stage === "quality" ? "current" : ""}`} onClick={() => onStageChange("quality")}>
+      <button
+        className={`script-step ${stage === "quality" ? "current" : ""} ${!qualityEnabled && stage !== "quality" ? "disabled" : ""}`}
+        onClick={() => onStageChange("quality")}
+        disabled={!qualityEnabled && stage !== "quality"}
+      >
         <div className="script-step-inner">
           <strong>2</strong>
           <div>
             <span>正式校检</span>
-            <small>按稳定规则检查格式问题</small>
+            <small>逐集对照，校检稿可人工修正</small>
           </div>
         </div>
       </button>
@@ -544,6 +695,7 @@ function SplitStageView({
   onEpisodeFileUpload,
   onBatchEpisodeUpload,
   onConfirm,
+  isConfirming,
 }: {
   fileName: string;
   sourceText: string;
@@ -562,7 +714,8 @@ function SplitStageView({
   onEpisodeNumberChange: (value: number) => void;
   onEpisodeFileUpload: (file: File | undefined, mode: "append" | "replace", episodeNumber: number) => Promise<void>;
   onBatchEpisodeUpload: (files: FileList | null) => Promise<void>;
-  onConfirm: () => void;
+  onConfirm: (nextStep: "skip" | "check") => void;
+  isConfirming: boolean;
 }) {
   const enabledRuleCount = episodeSplitRules.filter((rule) => rule.enabled).length;
   return (
@@ -572,7 +725,7 @@ function SplitStageView({
           <FileText size={34} />
           <div>
             <strong>{fileName || "未导入全集剧本"}</strong>
-            <span>{sourceText ? `${sourceText.length.toLocaleString()} 字` : "可导入 .txt / .md，或直接粘贴文本"}</span>
+            <span>{sourceText ? `${sourceText.length.toLocaleString()} 字` : "可导入 .txt / .md / .docx，或直接粘贴文本"}</span>
           </div>
         </div>
         <Metric icon={<ListChecks size={18} />} label="已识别" value={preview.episodes.length} />
@@ -581,12 +734,18 @@ function SplitStageView({
         <label className="file-button">
           <Upload size={16} />
           重新导入
-          <input type="file" accept=".txt,.md" onChange={(event) => void onImportWhole(event.target.files?.[0])} />
+          <input type="file" accept=".txt,.md,.docx,.doc" onChange={(event) => void onImportWhole(event.target.files?.[0])} />
         </label>
-        <button className="primary-button" onClick={onConfirm} disabled={!preview.episodes.length}>
-          <CheckCircle2 size={16} />
-          确认分集
-        </button>
+        <div className="split-confirm-actions">
+          <button onClick={() => onConfirm("skip")} disabled={!preview.episodes.length || isConfirming} title="确认分集后不调用 LLM，直接建立后续真源">
+            <SkipForward size={16} />
+            {isConfirming ? "处理中" : "确认并跳过校检"}
+          </button>
+          <button className="primary-button" onClick={() => onConfirm("check")} disabled={!preview.episodes.length || isConfirming} title="确认分集后进入校检页并自动调用 LLM">
+            <CheckCircle2 size={16} />
+            {isConfirming ? "处理中" : "确认并进入校检"}
+          </button>
+        </div>
       </section>
       <div className="split-workbench-grid">
         <section className="panel split-list-panel">
@@ -647,7 +806,7 @@ function SplitStageView({
               选择文件
               <input
                 type="file"
-                accept=".txt,.md"
+                accept=".txt,.md,.docx,.doc"
                 multiple={episodeImportMode === "batch"}
                 onChange={(event) => {
                   episodeImportMode === "batch"
@@ -701,6 +860,19 @@ function ScriptLineEditor({
     if (!activeLine) return;
     rowRefs.current[activeLine]?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [activeLine]);
+
+  if (lines.length > 500) {
+    return (
+      <textarea
+        className="script-large-textarea"
+        aria-label="剧本编辑区"
+        value={value}
+        readOnly={!onChange}
+        spellCheck={false}
+        onChange={(event) => onChange?.(event.target.value)}
+      />
+    );
+  }
 
   function commitLines(nextLines: string[]) {
     onChange?.(nextLines.join("\n"));
@@ -861,148 +1033,6 @@ function ScriptLineInput({
   );
 }
 
-function EpisodeListPanel({
-  episodes,
-  selectedEpisodeId,
-  rules,
-  onSelect,
-}: {
-  episodes: EpisodeResult[];
-  selectedEpisodeId: string;
-  rules: ScriptQualityRule[];
-  onSelect: (episodeId: string) => void;
-}) {
-  return (
-    <section className="panel script-episode-panel">
-      <div className="panel-title">
-        <ListChecks size={18} />
-        <span>分集列表</span>
-        <strong>共 {episodes.length} 集</strong>
-      </div>
-      <aside className="episode-rail panel" aria-label="分集导航">
-        {episodes.map((episode) => {
-          const issues = buildScriptQualityReport(episode.sourceText, rules).issues;
-          const hasIssues = issues.length > 0;
-          return (
-            <button key={episode.episodeId} className={[episode.episodeId === selectedEpisodeId ? "active" : "", hasIssues ? "has-issue" : ""].filter(Boolean).join(" ")} title={`${episode.title} / ${episode.characterCount.toLocaleString()} 字`} onClick={() => onSelect(episode.episodeId)}>
-              <strong>{episode.episodeId.replace(/^EP0?/, "第")}集</strong>
-              <span>{episode.characterCount.toLocaleString()} 字</span>
-            </button>
-          );
-        })}
-        {!episodes.length && <div className="empty-state">暂无分集。</div>}
-      </aside>
-    </section>
-  );
-}
-
-function ScriptQualityView({
-  report,
-  episodeId,
-  activeIssueLine,
-  issueFilter,
-  issueStatuses,
-  issueStatusScope,
-  issueCounts,
-  onFilterChange,
-  onSelectIssueLine,
-  onIssueStatusChange,
-  onResetStatuses,
-  onExportIssues,
-  onNavigateIssue,
-  issueNavigation,
-}: {
-  report: ReturnType<typeof buildScriptQualityReport>;
-  episodeId: string;
-  activeIssueLine: number | null;
-  issueFilter: IssueFilter;
-  issueStatuses: IssueStatusMap;
-  issueStatusScope: string;
-  issueCounts: { errors: number; warnings: number; hints: number; open: number; resolved: number; ignored: number };
-  onFilterChange: (filter: IssueFilter) => void;
-  onSelectIssueLine: (line: number) => void;
-  onIssueStatusChange: (issue: ScriptIssue, status: IssueStatus) => void;
-  onResetStatuses: () => void;
-  onExportIssues: () => void;
-  onNavigateIssue: (direction: "previous" | "next") => void;
-  issueNavigation: { currentIndex: number; total: number };
-}) {
-  const filteredIssues = report.issues.filter((issue) => {
-    const status = getIssueStatus(issueStatuses, issue, issueStatusScope);
-    if (issueFilter === "all") return true;
-    if (issueFilter === "open" || issueFilter === "resolved" || issueFilter === "ignored") return status === issueFilter;
-    return issue.level === issueFilter;
-  });
-
-  return (
-    <section className="panel script-issue-panel">
-      <div className="panel-title">
-        <AlertTriangle size={18} />
-        <span>问题列表</span>
-        <strong>{filteredIssues.length}</strong>
-      </div>
-      <div className="script-issue-tabs">
-        <FilterButton label="全部" count={report.issues.length} active={issueFilter === "all"} onClick={() => onFilterChange("all")} />
-        <FilterButton label="错误" count={issueCounts.errors} active={issueFilter === "错误"} onClick={() => onFilterChange("错误")} />
-        <FilterButton label="警告" count={issueCounts.warnings} active={issueFilter === "警告"} onClick={() => onFilterChange("警告")} />
-        <FilterButton label="提示" count={issueCounts.hints} active={issueFilter === "提示"} onClick={() => onFilterChange("提示")} />
-        <FilterButton label="未处理" count={issueCounts.open} active={issueFilter === "open"} onClick={() => onFilterChange("open")} />
-      </div>
-      <div className="script-issue-nav">
-        <button onClick={() => onNavigateIssue("previous")} disabled={!issueNavigation.total}>
-          上一条
-        </button>
-        <span>
-          {issueNavigation.total ? `${Math.max(issueNavigation.currentIndex + 1, 1)} / ${issueNavigation.total}` : "0 / 0"}
-        </span>
-        <button onClick={() => onNavigateIssue("next")} disabled={!issueNavigation.total}>
-          下一条
-        </button>
-      </div>
-      <div className="issue-list">
-        {filteredIssues.length === 0 ? (
-          <div className="empty-state">当前筛选下没有问题。</div>
-        ) : (
-          filteredIssues.map((issue) => {
-            const status = getIssueStatus(issueStatuses, issue, issueStatusScope);
-            return (
-              <article key={issue.id} className={activeIssueLine === issue.line ? `issue-item active ${status}` : `issue-item ${status}`}>
-                <header>
-                  <strong>{issue.category}</strong>
-                  <span>{issue.level}</span>
-                </header>
-                <p>{issue.message}</p>
-                <small>
-                  {episodeId} / 第 {issue.line} 行：{issue.excerpt}
-                </small>
-                <footer>
-                  <button onClick={() => onSelectIssueLine(issue.line)}>
-                    <LocateFixed size={14} />
-                    定位
-                  </button>
-                  <button onClick={() => onIssueStatusChange(issue, status === "ignored" ? "open" : "ignored")}>
-                    {status === "ignored" ? "取消忽略" : "忽略"}
-                  </button>
-                  <button onClick={() => onIssueStatusChange(issue, status === "resolved" ? "open" : "resolved")}>
-                    {status === "resolved" ? "重开" : "已处理"}
-                  </button>
-                </footer>
-              </article>
-            );
-          })
-        )}
-      </div>
-      <div className="script-issue-actions">
-        <button onClick={onExportIssues}>
-          <Download size={15} />
-          导出问题
-        </button>
-        <button onClick={onResetStatuses}>重置状态</button>
-      </div>
-    </section>
-  );
-}
-
 function RuleQuickList({ rules, onChange }: { rules: EpisodeSplitRule[]; onChange: (rules: EpisodeSplitRule[]) => void }) {
   return (
     <div className="split-rule-quick-list">
@@ -1038,14 +1068,6 @@ function RuleIndex({ index, enabled }: { index: number; enabled: boolean }) {
   return <span className={enabled ? "rule-index enabled" : "rule-index"}>{index}</span>;
 }
 
-function FilterButton({ label, count, active, onClick }: { label: string; count: number; active: boolean; onClick: () => void }) {
-  return (
-    <button className={active ? "active" : ""} onClick={onClick}>
-      {label} {count}
-    </button>
-  );
-}
-
 function Metric({ icon, label, value }: { icon: ReactNode; label: string; value: number }) {
   return (
     <div className="metric">
@@ -1056,43 +1078,6 @@ function Metric({ icon, label, value }: { icon: ReactNode; label: string; value:
   );
 }
 
-function countIssueLevels(issues: ScriptIssue[]) {
-  return {
-    errors: issues.filter((issue) => issue.level === "错误").length,
-    warnings: issues.filter((issue) => issue.level === "警告").length,
-    hints: issues.filter((issue) => issue.level === "提示").length,
-  };
-}
-
-function issueKey(issue: ScriptIssue, scope = "") {
-  return `${scope}:${issue.ruleId}:${issue.line}:${issue.excerpt}`;
-}
-
-function getIssueStatus(statuses: IssueStatusMap, issue: ScriptIssue, scope = ""): IssueStatus {
-  return statuses[issueKey(issue, scope)] ?? "open";
-}
-
 function loadStage(projectId: string): ScriptStage {
-  return window.localStorage.getItem(splitStageKeyPrefix + projectId) === "split" ? "split" : "quality";
-}
-
-function loadIssueStatuses(projectId: string): IssueStatusMap {
-  const raw = window.localStorage.getItem(issueStatusKeyPrefix + projectId);
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === "object" ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function downloadText(filename: string, text: string) {
-  const blob = new Blob([text], { type: "application/json;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
+  return window.localStorage.getItem(splitStageKeyPrefix + projectId) === "quality" ? "quality" : "split";
 }

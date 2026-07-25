@@ -2,7 +2,7 @@
 
 | 需求 | 当前设计 | 当前代码 | 状态 | 备注 |
 |---|---|---|---|---|
-| R-001 剧本源头确认 | 剧本校验页 + 分集确认 | `src/lib/scriptQuality.ts`, `ScriptWorkspace` | 部分完成 | 已有前端轻校检和分集确认；缺人工确认 diff |
+| R-001 剧本源头确认 | 剧本校验页 + 分集确认 | `server/script_import/*`, `server/script_check/*`, `server/story_workflow/service.py`, `server/assets/service.py`, `src/lib/scriptImportApi.ts`, `src/lib/scriptCheckApi.ts`, `ScriptWorkspace` | 已完成 | 支持 TXT/Markdown/Word 自动转换；分集阶段选择跳过或自动校检；校检结果人工确认后才落盘；统一真源路径 |
 | R-002 长文本处理 | 后端工作流长文本策略 | 未实现 | 未完成 | 需要任务队列、分块和节点级输入摘要 |
 | R-003 资产真源 | 资产审阅页 | `server/assets/*`, `src/lib/assetApi.ts`, `AssetReviewView` | 部分完成 | 已有 records/true_sources、候选图和真源图；资产抽取后续再优化 |
 | R-004 资产生图工作台 | 资产审阅页生图操作区 | `server/image_providers/*`, `server/assets/service.py`, `AssetCardList` | 部分完成 | 已接本地后端生图、导入、候选、列为真源；视频阶段衔接后续补 |
@@ -26,6 +26,7 @@
 | R-022 资产生图 | 图片 providerpack、候选图、真源图 | `providerpacks/`, `server/image_providers/*`, `server/assets/service.py` | 部分完成 | 已接 Geeknow 聚合站配置和候选/真源目录 |
 | R-023 竖屏短剧 LLM 分层工作流 | 分镜工作流分层需求设计与工程骨架 | `docs/vertical-short-drama-workflow.md`, `server/story_workflow/*`, `rulepacks/default/story_workflow_*/prompt.md` | 部分完成 | 全剧统筹拆为剧情地图、角色概要、信息连续性；章节概要负责标题/梗概；测试项目 `测试0011` 已跑完分镜工作流 |
 | R-024 一级页面重构 | 剧本统筹/资产审阅/分镜统筹/视频生成页面边界 | `docs/product-design.md`, `docs/ui-layout.md`, `docs/decisions.md`, `src/main.tsx` | 部分完成 | 辅助信息一级页取消；剧本统筹/分镜统筹/视频生成已可查看节点状态、运行和保存产物 |
+| R-025 项目文件存储边界 | 项目索引与流程产物分离 | `server/projects/service.py`, `src/lib/storyboard.ts`, `src/lib/projectStore.ts` | 已完成 | `project.json` 不再写入正文或 analysis；导入和分集确认只建立轻量分集索引 |
 
 ## 下一步追踪目标
 

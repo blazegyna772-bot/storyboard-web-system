@@ -187,6 +187,8 @@ export function AppNav({
   onToggleCollapse,
   onToggleLogs,
   logIssueCount,
+  isScriptTruthReady,
+  hasPendingScriptCheck,
 }: {
   activePage: string;
   isCollapsed: boolean;
@@ -194,6 +196,8 @@ export function AppNav({
   onToggleCollapse: () => void;
   onToggleLogs: () => void;
   logIssueCount: number;
+  isScriptTruthReady: boolean;
+  hasPendingScriptCheck: boolean;
 }) {
   const items = [
     { id: "projects", label: "项目管理", icon: <FolderKanban size={18} /> },
@@ -213,17 +217,22 @@ export function AppNav({
         {!isCollapsed && <span>收起</span>}
       </button>
       <div className="nav-list">
-        {items.map((item) => (
-          <button
-            key={item.id}
-            className={activePage === item.id ? "active" : ""}
-            onClick={() => setActivePage(item.id)}
-            title={item.label}
-          >
-            {item.icon}
-            {!isCollapsed && <span>{item.label}</span>}
-          </button>
-        ))}
+        {items.map((item) => {
+          const requiresScriptTruth = ["planning", "assets", "storyboard", "video"].includes(item.id);
+          const isLocked = (requiresScriptTruth && !isScriptTruthReady) || (hasPendingScriptCheck && item.id !== "script");
+          return (
+            <button
+              key={item.id}
+              className={activePage === item.id ? "active" : ""}
+              onClick={() => setActivePage(item.id)}
+              title={isLocked ? hasPendingScriptCheck ? "请先采用或忽略当前校检结果" : "请先在剧本校检中确认后续真源" : item.label}
+              disabled={isLocked}
+            >
+              {item.icon}
+              {!isCollapsed && <span>{item.label}</span>}
+            </button>
+          );
+        })}
       </div>
       <div className="nav-footer-actions">
         <button className="nav-log-toggle" onClick={onToggleLogs} title="展开执行反馈">

@@ -29,6 +29,8 @@
 server/
   api/              # HTTP API 路由
   projects/         # 项目根目录、项目扫描、创建、删除、保存
+  script_import/    # TXT / Markdown / Word 剧本文字提取
+  script_check/     # LLM 局部替换、保真校验、校检稿持久化与读取
   settings/         # 全局配置和 API Key
   rulepacks/        # Markdown Prompt / 规则包扫描
   story_workflow/   # 竖屏短剧分镜工作流
@@ -46,6 +48,29 @@ server/
 - 前端不写死 Prompt 内容。
 - 后端从 rulepack/providerpack/settings 中读取配置。
 - 每个新能力优先判断是否应作为节点、规则包或适配器接入。
+
+## 剧本真源链
+
+```text
+导入全集
+  -> script_import 转换 .txt / .md / .docx 为纯文本
+  -> 分集确认
+  -> input/episodes/*.txt                       # 原始分集稿，仅供重新校检
+  -> [确认并跳过校检] 不调用 LLM，复制原始分集稿
+     [确认并进入校检] 自动调用 LLM，结果只保存在前端内存
+       -> [忽略结果] 复制原始分集稿
+          [采用校检稿] 将人工审阅后的全部分集稿落盘
+  -> artifacts/script_check/episodes/*.txt      # 后续唯一剧本真源
+  -> 剧本统筹 / 资产提取 / 分镜统筹 / 视频提示词
+```
+
+- `server/script_check/service.py` 负责读取原始分集稿、生成并校验局部替换、落盘校检稿。
+- `server/script_import/service.py` 负责文本编码识别、Markdown 结构清理和 Word 段落/表格提取，不修改剧本内容。
+- 下游统一通过 `read_checked_script_text()` 或 `read_checked_episode_texts()` 读取校检稿。
+- 校检执行与真源落盘分离；人工确认前后续流程锁定，确认后不因单集手动修改再次锁定。
+- 真源确认后可按集反复手动保存；程序不强制任何下游重跑。
+- 校检稿缺失、原始分集稿变化或保真校验失败时，下游必须阻断，不允许回退读取 `project.script` 或 `input/episodes/*.txt`。
+- `project.json` 只保存项目元数据和轻量索引，不保存任何阶段的剧本正文。
 
 ## 竖屏短剧默认工作流
 

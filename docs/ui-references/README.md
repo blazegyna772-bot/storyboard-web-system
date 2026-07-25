@@ -11,7 +11,7 @@
 ## 剧本校检页
 
 - `script-check-flow-reference-01.png`：分集规则配置参考，重点看右侧规则配置面板。
-- `script-check-flow-reference-02.png`：正则校验配置参考，重点看右侧规则配置面板。
+- `script-check-flow-reference-02.png`：旧版规则配置界面存档，不作为当前校检逻辑依据。
 - `script-check-flow-reference-03.png`：剧本校检工作区参考，重点看正式校检阶段、统计条、分集列表、当前剧本、问题列表。
 - `script-check-flow-reference-04.png`：导入与分集确认参考，重点看文件信息条、分集列表、当前集预览、右侧分集检查处理。
 

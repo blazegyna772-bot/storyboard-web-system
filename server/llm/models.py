@@ -21,10 +21,10 @@ class LlmChatRequest(BaseModel):
     stageId: str | None = None
     label: str | None = None
     promptId: str | None = None
+    thinking: dict[str, Any] | None = None
     messages: list[ChatMessage] = Field(default_factory=list)
 
 
 class LlmChatError(BaseModel):
     error: str
     detail: Any | None = None
-

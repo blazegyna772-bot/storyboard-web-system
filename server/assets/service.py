@@ -15,6 +15,7 @@ from server.image_providers.service import generate_image_bytes
 from server.logs.image_tasks import upsert_image_task
 from server.projects.service import list_projects, project_dir
 from server.rulepacks.service import read_prompt
+from server.script_check.service import read_checked_episode_texts, read_checked_script_text
 from server.storage.json_io import read_json, write_json
 from server.llm.models import ChatMessage, LlmChatRequest
 from server.llm.service import call_openai_compatible
@@ -360,7 +361,7 @@ async def extract_prop_records(root_path: Path, project_id: str) -> AssetReviewB
 
 async def extract_chapter_asset_records(root_path: Path, project_id: str) -> AssetReviewBundle:
     base = get_project_base(root_path, project_id)
-    episodes = read_project_episode_texts(base)
+    episodes = read_checked_episode_texts(base)
     if not any(episode["text"].strip() for episode in episodes):
         raise ValueError("当前项目没有可用于资产提取的剧本")
     chapter_refs = asset_chapter_refs(base, episodes)
@@ -417,7 +418,7 @@ async def extract_asset_records(root_path: Path, project_id: str, kind: str) -> 
     if not config:
         raise ValueError("Unsupported asset kind")
     base = get_project_base(root_path, project_id)
-    script = read_project_script_text(base)
+    script = read_checked_script_text(base)
     if not script.strip():
         raise ValueError("当前项目没有可用于资产提取的剧本")
     prompt_detail = read_prompt(config["prompt"])
@@ -520,35 +521,6 @@ def build_asset_id(prefix: str, base_name: str, name: str, index: int) -> str:
     raw = base_name or name or str(index + 1)
     slug = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]+", "", raw).upper()
     return f"{prefix}-{slug or index + 1}-{index + 1:02d}"
-
-
-def read_project_script_text(base: Path) -> str:
-    episodes_dir = base / "input" / "episodes"
-    episode_files = sorted(episodes_dir.glob("*.txt"), key=lambda item: item.name)
-    if episode_files:
-        texts = []
-        for file in episode_files:
-            text = file.read_text(encoding="utf-8").strip()
-            if text:
-                texts.append(text)
-        return "\n\n".join(texts)
-    return ""
-
-
-def read_project_episode_texts(base: Path) -> list[dict[str, str]]:
-    episodes_dir = base / "input" / "episodes"
-    episode_files = sorted(episodes_dir.glob("*.txt"), key=lambda item: item.name)
-    episodes: list[dict[str, str]] = []
-    for index, file in enumerate(episode_files):
-        text = file.read_text(encoding="utf-8").strip()
-        if not text:
-            continue
-        number = marker_number(file.stem) or index + 1
-        episodes.append({"episodeId": f"EP{number:02d}", "title": file.stem, "text": text})
-    if episodes:
-        return episodes
-    script = read_project_script_text(base)
-    return [{"episodeId": "EP01", "title": "EP01", "text": script}]
 
 
 def asset_chapter_refs(base: Path, episodes: list[dict[str, str]]) -> list[dict[str, Any]]:

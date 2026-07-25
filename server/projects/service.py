@@ -128,6 +128,11 @@ def project_dir(root_path: Path, project: StoryboardProject) -> Path:
     return root_path / safe_folder_name(project.folderName or project.name)
 
 
+def normalize_episode_text(value: str) -> str:
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n")
+    return "\n".join(line for line in normalized.split("\n") if line.strip()).strip("\n")
+
+
 def write_project(root_path: Path, project: StoryboardProject) -> StoryboardProject:
     folder_name = safe_folder_name(project.folderName or project.name)
     project.folderName = folder_name
@@ -144,7 +149,7 @@ def write_project(root_path: Path, project: StoryboardProject) -> StoryboardProj
     # Keep episode text separate from project metadata, so large scripts are not read for lists.
     episodes = project.analysis.get("episodes") if isinstance(project.analysis, dict) else None
     episode_texts = [
-        (str(episode.get("episodeId") or "EP01"), str(episode.get("sourceText") or ""))
+        (str(episode.get("episodeId") or "EP01"), normalize_episode_text(str(episode.get("sourceText") or "")))
         for episode in episodes or []
         if isinstance(episode, dict)
     ]
@@ -158,14 +163,10 @@ def write_project(root_path: Path, project: StoryboardProject) -> StoryboardProj
     elif has_project_script:
         for old_file in episodes_dir.glob("*.txt"):
             old_file.unlink()
-        (episodes_dir / "EP01.txt").write_text(project.script, encoding="utf-8")
-    elif any(episodes_dir.glob("*.txt")):
-        existing_manifest = read_json(base / "project.json", None)
-        if isinstance(existing_manifest, dict) and isinstance(existing_manifest.get("analysis"), dict):
-            project.analysis = existing_manifest["analysis"]
-
-    manifest = project.model_dump()
-    manifest["script"] = ""
+        (episodes_dir / "EP01.txt").write_text(normalize_episode_text(project.script), encoding="utf-8")
+    project.stats = build_project_stats(base)
+    manifest = project.model_dump(exclude={"script", "analysis"})
+    manifest["storageVersion"] = 2
     write_json(base / "project.json", manifest)
     return project
 
@@ -174,7 +175,7 @@ def read_project_script(base: Path) -> str:
     episodes_dir = base / "input" / "episodes"
     episode_files = sorted(episodes_dir.glob("*.txt"), key=lambda p: p.name)
     if episode_files:
-        return "\n\n".join(text for text in (f.read_text(encoding="utf-8").strip() for f in episode_files) if text)
+        return "\n".join(text for text in (normalize_episode_text(f.read_text(encoding="utf-8")) for f in episode_files) if text)
     return ""
 
 
@@ -183,6 +184,7 @@ def read_project_by_folder(root_path: Path, folder_name: str, include_script: bo
     manifest = read_json(base / "project.json", None)
     if not isinstance(manifest, dict):
         return None
+    manifest = migrate_legacy_project_manifest(base, manifest)
     manifest["script"] = read_project_script(base) if include_script else ""
     manifest["rootName"] = root_path.name
     manifest.setdefault("projectId", manifest.get("project_id"))
@@ -194,7 +196,8 @@ def read_project_by_folder(root_path: Path, folder_name: str, include_script: bo
     manifest.setdefault("owner", "")
     manifest.setdefault("status", "制作中")
     manifest.setdefault("coverImage", "")
-    manifest.setdefault("analysis", empty_analysis(manifest.get("options")))
+    manifest["analysis"] = empty_analysis(manifest.get("options"))
+    manifest["stats"] = build_project_stats(base)
     manifest.setdefault("options", {})
     return StoryboardProject(**manifest)
 
@@ -211,6 +214,67 @@ def list_projects(root_path: Path) -> list[StoryboardProject]:
         if project:
             projects.append(project)
     return sorted(projects, key=lambda p: p.updatedAt, reverse=True)
+
+
+def summarize_project(project: StoryboardProject) -> dict[str, Any]:
+    summary = project.model_dump(exclude={"script", "analysis"})
+    return summary
+
+
+def migrate_legacy_project_manifest(base: Path, manifest: dict[str, Any]) -> dict[str, Any]:
+    if int(manifest.get("storageVersion") or 0) >= 2 and "analysis" not in manifest and "script" not in manifest:
+        return manifest
+
+    episodes_dir = base / "input" / "episodes"
+    episode_files = list(episodes_dir.glob("*.txt")) if episodes_dir.exists() else []
+    if not episode_files:
+        analysis = manifest.get("analysis") if isinstance(manifest.get("analysis"), dict) else {}
+        episodes = analysis.get("episodes") if isinstance(analysis.get("episodes"), list) else []
+        episode_texts = [
+            (str(episode.get("episodeId") or f"EP{index + 1:02d}"), str(episode.get("sourceText") or ""))
+            for index, episode in enumerate(episodes)
+            if isinstance(episode, dict) and str(episode.get("sourceText") or "").strip()
+        ]
+        script = str(manifest.get("script") or "")
+        if episode_texts or script.strip():
+            episodes_dir.mkdir(parents=True, exist_ok=True)
+            if episode_texts:
+                for episode_id, source_text in episode_texts:
+                    (episodes_dir / f"{episode_id}.txt").write_text(normalize_episode_text(source_text), encoding="utf-8")
+            else:
+                (episodes_dir / "EP01.txt").write_text(normalize_episode_text(script), encoding="utf-8")
+
+    migrated = {key: value for key, value in manifest.items() if key not in {"analysis", "script"}}
+    migrated["storageVersion"] = 2
+    migrated["stats"] = build_project_stats(base)
+    write_json(base / "project.json", migrated)
+    return migrated
+
+
+def build_project_stats(base: Path) -> dict[str, int]:
+    episode_files = sorted((base / "input" / "episodes").glob("*.txt"))
+    episode_texts = [path.read_text(encoding="utf-8").strip() for path in episode_files]
+    total_characters = len("\n".join(text for text in episode_texts if text))
+    asset_count = 0
+    for kind in ("characters", "scenes", "props"):
+        rows = read_json(base / "true_sources" / f"{kind}.json", [])
+        asset_count += len(rows) if isinstance(rows, list) else 0
+
+    shot_count = 0
+    storyboard_dir = base / "artifacts" / "story_workflow" / "storyboard_design"
+    for path in storyboard_dir.glob("*.json") if storyboard_dir.exists() else []:
+        if path.name.endswith(".meta.json"):
+            continue
+        artifact = read_json(path, {})
+        blocks = artifact.get("video_blocks") if isinstance(artifact, dict) else None
+        shot_count += len(blocks) if isinstance(blocks, list) else 0
+
+    return {
+        "episodeCount": len(episode_files),
+        "assetCount": asset_count,
+        "shotCount": shot_count,
+        "totalCharacters": total_characters,
+    }
 
 
 def read_project(root_path: Path, project_id: str, include_script: bool) -> StoryboardProject:

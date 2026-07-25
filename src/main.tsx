@@ -37,7 +37,6 @@ import {
   ensureEpisodeHeading,
   loadEpisodeSplitRules,
   saveEpisodeSplitRules,
-  serializeAnalysisScript,
   splitScriptIntoEpisodes,
   type EpisodeSplitRule,
 } from "./lib/episodeSplit";
@@ -114,9 +113,16 @@ import {
   updateProjectSnapshot,
 } from "./lib/projectStore";
 import type { ProjectStoreState, StoryboardProject } from "./lib/projectStore";
-import { buildScriptQualityReport, defaultScriptQualityRules, loadScriptQualityRules, saveScriptQualityRules } from "./lib/scriptQuality";
-import type { ScriptQualityRule } from "./lib/scriptQuality";
-import { analyzeScript } from "./lib/storyboard";
+import {
+  adoptProjectScriptFormat,
+  loadProjectScriptFormatCheck,
+  runProjectScriptFormatCheck,
+  saveProjectScriptFormatDraft,
+  useProjectSourceAsScriptTruth,
+  type ScriptFormatCheckResult,
+} from "./lib/scriptCheckApi";
+import { convertScriptFile, type ScriptImportResult } from "./lib/scriptImportApi";
+import { buildScriptIndex } from "./lib/storyboard";
 import type { AnalysisOptions, EpisodeResult, ScriptAnalysis } from "./lib/storyboard";
 import { loadLlmExecutorConfig, normalizeLlmConfig, saveLlmExecutorConfig } from "./lib/llmConfig";
 import { loadImageGenerationConfig, normalizeImageConfig, saveImageGenerationConfig } from "./lib/imageConfig";
@@ -156,7 +162,6 @@ function App() {
   const [isCreateProjectDialogOpen, setIsCreateProjectDialogOpen] = useState(false);
   const [projectPendingDelete, setProjectPendingDelete] = useState<StoryboardProject | null>(null);
   const [rootPendingRemove, setRootPendingRemove] = useState<BackendRoot | null>(null);
-  const [scriptQualityRules, setScriptQualityRules] = useState<ScriptQualityRule[]>(() => loadScriptQualityRules());
   const [episodeSplitRules, setEpisodeSplitRules] = useState<EpisodeSplitRule[]>(() => loadEpisodeSplitRules());
   const [isScriptRuleDialogOpen, setIsScriptRuleDialogOpen] = useState(false);
   const emptyProject = useMemo(
@@ -165,7 +170,7 @@ function App() {
         name: "未选择项目",
         script: "",
         options: fallbackOptions,
-        analysis: analyzeScript("", fallbackOptions),
+        analysis: buildScriptIndex("", fallbackOptions),
       }),
     [],
   );
@@ -179,6 +184,8 @@ function App() {
   const [selectedEpisodeId, setSelectedEpisodeId] = useLocalState("selected-episode", "EP01");
   const [storyboardExecutionModeRaw, setStoryboardExecutionMode] = useLocalState("storyboard-execution-mode", "integrated");
   const [analysis, setAnalysis] = useState<ScriptAnalysis>(() => activeProject.analysis);
+  const [isScriptTruthReady, setIsScriptTruthReady] = useState<boolean | null>(null);
+  const [hasPendingScriptCheck, setHasPendingScriptCheck] = useState(false);
   const [hasDraftChanges, setHasDraftChanges] = useState(false);
   const [lastGeneratedAt, setLastGeneratedAt] = useState(() => new Date().toLocaleTimeString("zh-CN", { hour12: false }));
   const [toast, setToast] = useState("");
@@ -193,12 +200,10 @@ function App() {
   const [imageConfig, setImageConfig] = useState<ImageGenerationConfig>(() => loadImageGenerationConfig());
   const [devLogs, setDevLogs] = useState<DevLogEntry[]>(() => [
     createDevLog("pipeline", "info", "开发日志台已启动", "当前记录后端 LLM、资产生成和工作流节点运行状态。"),
-    createDevLog("stage:01", "success", "剧本校验规则可用", "scriptQualityReport 已在前端实时计算。"),
+    createDevLog("stage:01", "success", "剧本校检流程可用", "格式化校检仅在人工执行时调用 LLM。"),
     createDevLog("stage:02", "info", "生产流程可用", "当前流程：剧本统筹、资产审阅、分镜统筹、视频生成。"),
   ]);
   const devLogIssueCount = devLogs.filter((log) => log.level === "warning" || log.level === "error").length;
-  const scriptQuality = useMemo(() => buildScriptQualityReport(script, scriptQualityRules), [script, scriptQualityRules]);
-  const currentScriptText = useMemo(() => serializeAnalysisScript(analysis), [analysis]);
 
   const options: AnalysisOptions = useMemo(
     () => ({
@@ -245,6 +250,32 @@ function App() {
   useEffect(() => {
     if (activePage === "context") setActivePage("planning");
   }, [activePage, setActivePage]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsScriptTruthReady(null);
+    setHasPendingScriptCheck(false);
+    if (!activeProject.projectId) {
+      setIsScriptTruthReady(false);
+      return () => { cancelled = true; };
+    }
+    void loadProjectScriptFormatCheck(activeProject.projectId)
+      .then((result) => {
+        if (!cancelled) setIsScriptTruthReady(Boolean(result));
+      })
+      .catch(() => {
+        if (!cancelled) setIsScriptTruthReady(false);
+      });
+    return () => { cancelled = true; };
+  }, [activeProject.projectId]);
+
+  useEffect(() => {
+    if (isScriptTruthReady !== false) return;
+    if (["planning", "assets", "storyboard", "video"].includes(activePage)) {
+      setActivePage("script");
+      showToast("请先确认剧本真源");
+    }
+  }, [activePage, isScriptTruthReady, setActivePage]);
 
   useEffect(() => {
     if (!backendImageTasks.some((task) => task.status === "running")) return;
@@ -361,7 +392,7 @@ function App() {
       if (!normalizedProjects.length) {
         setProjectStore({ activeProjectId: "", projects: [] });
         setScript("");
-        setAnalysis(analyzeScript("", fallbackOptions));
+        setAnalysis(buildScriptIndex("", fallbackOptions));
         appendLog("project-root", "info", "根目录暂无项目", activeRoot.rootName);
         return;
       }
@@ -432,7 +463,7 @@ function App() {
       applyProject(nextActive);
     } else {
       setScript("");
-      setAnalysis(analyzeScript("", fallbackOptions));
+      setAnalysis(buildScriptIndex("", fallbackOptions));
       setHasDraftChanges(false);
     }
     setProjectPendingDelete(null);
@@ -751,20 +782,31 @@ function App() {
 
   async function handleFilesUpload(files: FileList | null) {
     if (!files?.length) return;
-    const texts = await Promise.all(Array.from(files).map(async (file) => ({ name: file.name, text: await file.text() })));
-    const merged = texts.map((item, index) => ensureEpisodeHeading(item.text, index + 1)).filter(Boolean).join("\n\n");
-    applyScriptToProject(merged, false, "分集剧本已导入");
-    appendLog("input", "info", "分集剧本已导入", `${texts.length} 个文件，${merged.length.toLocaleString()} 字。`);
+    try {
+      const converted: ScriptImportResult[] = [];
+      for (const file of Array.from(files)) converted.push(await handleConvertScriptFile(file));
+      const merged = converted.map((item, index) => ensureEpisodeHeading(item.text, index + 1)).filter(Boolean).join("\n");
+      await applyScriptToProject(merged, false, "分集剧本已导入");
+      appendLog("input", "info", "分集剧本已导入", `${converted.length} 个文件，${merged.length.toLocaleString()} 字。`);
+    } catch {
+      return;
+    }
   }
 
   async function handleEpisodeFileUpload(file: File | undefined, mode: "append" | "replace", episodeNumber: number) {
     if (!file) return;
-    const text = await file.text();
+    let imported: ScriptImportResult;
+    try {
+      imported = await handleConvertScriptFile(file);
+    } catch {
+      return;
+    }
+    const text = imported.text;
     const episodeNumberSafe = Math.max(1, Math.floor(episodeNumber || 1));
     const currentPreview = splitScriptIntoEpisodes(script, episodeSplitRules);
     const nextEpisodeText = ensureEpisodeHeading(text, mode === "append" ? currentPreview.episodes.length + 1 : episodeNumberSafe);
     if (mode === "append") {
-      applyScriptToProject([script.trim(), nextEpisodeText].filter(Boolean).join("\n\n"), false, "单集已追加");
+      await applyScriptToProject([script.trim(), nextEpisodeText].filter(Boolean).join("\n"), false, "单集已追加");
       appendLog("input", "info", "单集已追加", `${file.name} -> 第 ${currentPreview.episodes.length + 1} 集。`);
       return;
     }
@@ -779,22 +821,34 @@ function App() {
       title: `第${episodeNumberSafe}集`,
       text: nextEpisodeText,
     };
-    applyScriptToProject(nextEpisodes.map((episode) => episode.text.trim()).filter(Boolean).join("\n\n"), false, "单集已替换");
+    await applyScriptToProject(nextEpisodes.map((episode) => episode.text.trim()).filter(Boolean).join("\n"), false, "单集已替换");
     appendLog("input", "info", "单集已替换", `${file.name} -> 第 ${episodeNumberSafe} 集。`);
   }
 
-  function updateScript(value: string) {
-    const nextAnalysis = analyzeScript(value, options);
-    setScript(value);
-    setAnalysis(nextAnalysis);
-    setHasDraftChanges(true);
+  async function handleConvertScriptFile(file: File): Promise<ScriptImportResult> {
+    try {
+      const result = await convertScriptFile(file);
+      appendLog(
+        "input",
+        "success",
+        "剧本文件已转为纯文本",
+        `${result.filename} / ${result.sourceFormat.toUpperCase()} / ${result.characterCount.toLocaleString()} 字${result.warnings.length ? ` / ${result.warnings.join("；")}` : ""}`,
+      );
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "文件转换失败。";
+      appendLog("input", "error", "剧本文件转换失败", `${file.name} / ${message}`);
+      showToast(message);
+      throw error;
+    }
   }
 
-  function applyScriptToProject(nextScript: string, shouldPersist: boolean, message: string) {
-    const nextAnalysis = analyzeScript(nextScript, options);
+  async function applyScriptToProject(nextScript: string, shouldPersist: boolean, message: string) {
+    const nextAnalysis = buildScriptIndex(nextScript, options);
     setScript(nextScript);
     setAnalysis(nextAnalysis);
     setSelectedEpisodeId(nextAnalysis.episodes[0]?.episodeId ?? "EP01");
+    setIsScriptTruthReady(false);
     updateActiveProject((project) =>
       updateProjectSnapshot(project, {
         projectId: project.projectId,
@@ -814,21 +868,14 @@ function App() {
         options,
         analysis: nextAnalysis,
       });
-      void saveBackendProject({ ...savedProject, rootName: projectRoot.rootName }).then(
-        () => appendLog("project-files", "success", "分集剧本已写入后端项目文件夹", `${projectRoot.rootName}/${savedProject.folderName || toSafeFolderName(savedProject.name)}/input/episodes`),
-        (error) => appendLog("project-files", "warning", "分集剧本写入后端失败", error instanceof Error ? error.message : "未知错误"),
-      );
+      try {
+        await saveBackendProject({ ...savedProject, rootName: projectRoot.rootName });
+        appendLog("project-files", "success", "分集剧本已写入后端项目文件夹", `${projectRoot.rootName}/${savedProject.folderName || toSafeFolderName(savedProject.name)}/input/episodes`);
+      } catch (error) {
+        appendLog("project-files", "warning", "分集剧本写入后端失败", error instanceof Error ? error.message : "未知错误");
+        throw error;
+      }
     }
-  }
-
-  function saveCurrentScriptToProject(nextScript: string, message: string) {
-    const sourceScript = nextScript.trim() || currentScriptText;
-    if (!sourceScript.trim()) {
-      appendLog("input", "error", "剧本为空，未保存", "当前项目没有可写入的分集正文。");
-      showToast("剧本为空，未保存");
-      return;
-    }
-    applyScriptToProject(sourceScript, true, message);
   }
 
   function updateOption(update: () => void) {
@@ -864,26 +911,77 @@ function App() {
     appendLog("project-options", "info", "项目基本参数已更新", `${nextOptions.contentType} / ${nextOptions.aspectRatio}`);
   }
 
-  function updateScriptQualityRules(rules: ScriptQualityRule[]) {
-    setScriptQualityRules(rules);
-    saveScriptQualityRules(rules);
-    appendLog("script-check", "info", "校检规则已更新", `${rules.filter((rule) => rule.enabled).length} 条启用。`);
-  }
-
   function updateEpisodeSplitRules(rules: EpisodeSplitRule[]) {
     setEpisodeSplitRules(rules);
     saveEpisodeSplitRules(rules);
     appendLog("script-check", "info", "分集规则已更新", `${rules.filter((rule) => rule.enabled).length} 条启用。`);
   }
 
-  function handleRunScriptCheck() {
-    appendLog(
-      "script-check",
-      scriptQuality.issues.some((issue) => issue.level === "错误") ? "error" : scriptQuality.issues.length ? "warning" : "success",
-      "剧本校检已执行",
-      `${scriptQuality.stats.lines} 行 / ${scriptQuality.stats.characters.toLocaleString()} 字 / ${scriptQuality.issues.length} 个问题。`,
-    );
-    showToast(`校检完成：${scriptQuality.issues.length} 个问题`);
+  async function handleRunScriptCheck(): Promise<ScriptFormatCheckResult> {
+    appendLog("script-check", "info", "开始剧本格式化校检", `${script.length.toLocaleString()} 字，一次校检任务；每个分批仅调用一次 LLM。`);
+    try {
+      const result = await runProjectScriptFormatCheck(activeProject.projectId);
+      appendLog(
+        "script-check",
+        result.status === "pass" ? "success" : "warning",
+        result.status === "pass" ? "剧本格式化校检通过" : "剧本格式化校检不通过",
+        result.status === "pass" ? "未发现必须修改的内容，等待人工确认真源。" : `${result.episodes.filter((episode) => episode.status === "fail").length} 集有改动，等待人工确认真源。`,
+      );
+      showToast(result.status === "pass" ? "校检完成，等待确认" : `校检完成：${result.edits.length} 处改动`);
+      void refreshBackendStatus();
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "未知错误";
+      appendLog("script-check", "error", "剧本格式化校检失败", message);
+      showToast("校检失败");
+      void refreshBackendStatus();
+      throw error;
+    }
+  }
+
+  async function handleAdoptScriptCheck(episodes: Array<{ episodeId: string; script: string }>, promptId: string): Promise<ScriptFormatCheckResult> {
+    try {
+      const result = await adoptProjectScriptFormat(activeProject.projectId, episodes, promptId);
+      setIsScriptTruthReady(true);
+      appendLog("script-check", "success", "校检稿已确认为剧本真源", `${result.episodes.length} 集已写入统一真源目录。`);
+      showToast("校检稿已采用");
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "未知错误";
+      appendLog("script-check", "error", "采用校检稿失败", message);
+      showToast("采用校检稿失败");
+      throw error;
+    }
+  }
+
+  async function handleSkipScriptCheck(): Promise<ScriptFormatCheckResult> {
+    try {
+      const result = await useProjectSourceAsScriptTruth(activeProject.projectId);
+      setIsScriptTruthReady(true);
+      appendLog("script-check", "success", "已跳过剧本格式化校检", `${result.episodes.length} 集原始分集稿已复制为后续真源，未调用 LLM。`);
+      showToast("已跳过校检并沿用原稿");
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "未知错误";
+      appendLog("script-check", "error", "跳过校检失败", message);
+      showToast("跳过校检失败");
+      throw error;
+    }
+  }
+
+  function handleLoadScriptCheck() {
+    return loadProjectScriptFormatCheck(activeProject.projectId).then((result) => {
+      setIsScriptTruthReady(Boolean(result));
+      return result;
+    });
+  }
+
+  async function handleSaveFormattedEpisode(episodeId: string, nextScript: string) {
+    const result = await saveProjectScriptFormatDraft(activeProject.projectId, episodeId, nextScript);
+    setIsScriptTruthReady(true);
+    appendLog("script-check", "success", "人工校检稿已保存", `${episodeId} 已更新，原始分集稿未改动。`);
+    showToast("校检稿已保存");
+    return result;
   }
 
   function appendLog(source: string, level: DevLogLevel, message: string, detail?: string) {
@@ -1069,6 +1167,8 @@ function App() {
             onToggleCollapse={() => setIsNavCollapsed(isCollapsed ? "false" : "true")}
             onToggleLogs={() => setIsLogCollapsed(isLogCollapsed === "true" ? "false" : "true")}
             logIssueCount={devLogIssueCount}
+            isScriptTruthReady={isScriptTruthReady === true}
+            hasPendingScriptCheck={hasPendingScriptCheck}
           />
         </aside>
 
@@ -1109,27 +1209,22 @@ function App() {
             <ScriptWorkspace
               projectId={activeProject.projectId}
               script={script}
-              report={scriptQuality}
               analysis={analysis}
-              onScriptChange={updateScript}
               onEpisodeFileUpload={handleEpisodeFileUpload}
               onBatchEpisodeUpload={handleFilesUpload}
+              onConvertScriptFile={handleConvertScriptFile}
               onRunScriptCheck={handleRunScriptCheck}
-              rules={scriptQualityRules}
+              onAdoptScriptCheck={handleAdoptScriptCheck}
+              onSkipScriptCheck={handleSkipScriptCheck}
+              onLoadScriptCheck={handleLoadScriptCheck}
+              onSaveFormattedEpisode={handleSaveFormattedEpisode}
+              onPendingDecisionChange={setHasPendingScriptCheck}
               episodeSplitRules={episodeSplitRules}
               onOpenRuleConfig={() => setIsScriptRuleDialogOpen(true)}
               onEpisodeSplitRulesChange={updateEpisodeSplitRules}
-              onConfirmSplitScript={(nextScript) => {
-                applyScriptToProject(nextScript, true, "合集分集已确认并保存");
+              onConfirmSplitScript={async (nextScript) => {
+                await applyScriptToProject(nextScript, true, "合集分集已确认并保存");
                 showToast("分集已确认并保存");
-              }}
-              onSaveManualScript={() => {
-                saveCurrentScriptToProject(script, "人工编辑稿已保存");
-                showToast("人工编辑稿已保存");
-              }}
-              onApplyCleanedScript={() => {
-                saveCurrentScriptToProject(scriptQuality.cleanedScript, "规则清洗稿已应用并保存");
-                showToast("规则清洗稿已应用并保存");
               }}
             />
           )}
@@ -1265,9 +1360,8 @@ function App() {
       )}
       {isScriptRuleDialogOpen && (
         <ScriptRuleConfigDialog
-          rules={scriptQualityRules}
           episodeSplitRules={episodeSplitRules}
-          onChange={updateScriptQualityRules}
+          script={script}
           onEpisodeSplitRulesChange={updateEpisodeSplitRules}
           onClose={() => setIsScriptRuleDialogOpen(false)}
         />
