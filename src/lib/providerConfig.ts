@@ -2,7 +2,7 @@ export type LlmProviderMode = "openai-compatible";
 
 export interface LlmExecutorConfig {
   mode: LlmProviderMode;
-  provider: "deepseek" | "openai-compatible";
+  provider: string;
   model: string;
   baseUrl?: string;
   apiKey?: string;

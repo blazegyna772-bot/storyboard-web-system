@@ -2,15 +2,62 @@ from __future__ import annotations
 
 from server.core.config import APP_SETTINGS_FILE
 from server.image_providers.registry import get_model_catalog, get_provider_catalog
-from server.settings.models import AppSettings, AppSettingsPublic, GeneralSettings, ImageSettings, ImageSettingsPublic, LlmSettings, LlmSettingsPublic
+from server.llm_providers.registry import get_llm_provider_catalog, list_llm_provider_catalogs
+from server.settings.models import AppSettings, AppSettingsPublic, GeneralSettings, ImageSettings, ImageSettingsPublic, LlmProviderProfile, LlmSettings, LlmSettingsPublic
 from server.storage.json_io import read_json, write_json
+
+
+def default_llm_profile(provider_id: str) -> LlmProviderProfile:
+    provider = get_llm_provider_catalog(provider_id)
+    if not provider:
+        return LlmProviderProfile()
+    return LlmProviderProfile(
+        model=str(provider.get("defaultModel") or ""),
+        baseUrl=str((provider.get("baseUrls") or [{}])[0].get("url") or "") if provider.get("baseUrls") else "",
+    )
+
+
+def normalize_llm_profile(provider_id: str, data: dict | None) -> LlmProviderProfile:
+    provider = get_llm_provider_catalog(provider_id)
+    profile = LlmProviderProfile(**(data or {}))
+    if provider:
+        base_urls = [str(item.get("url") or "") for item in provider.get("baseUrls", []) if item.get("url")]
+        if not provider.get("allowCustomBaseUrl") and base_urls:
+            profile.baseUrl = profile.baseUrl if profile.baseUrl in base_urls else base_urls[0]
+        profile.baseUrl = profile.baseUrl.strip()
+        models = [str(item.get("id") or "") for item in provider.get("models", []) if item.get("id")]
+        default_model = str(provider.get("defaultModel") or (models[0] if models else ""))
+        if not profile.model or (not provider.get("allowCustomModel") and models and profile.model not in models):
+            profile.model = default_model
+    profile.temperature = max(0.0, min(float(profile.temperature), 2.0))
+    profile.apiKey = profile.apiKey.strip()
+    return profile
 
 
 def normalize_llm_settings(data: dict | None) -> LlmSettings:
     incoming = data or {}
-    settings = LlmSettings(**incoming)
-    settings.hasApiKey = bool(settings.apiKey.strip())
-    return settings
+    provider_ids = {provider["id"] for provider in list_llm_provider_catalogs()}
+    provider_id = str(incoming.get("provider") or "deepseek")
+    if provider_ids and provider_id not in provider_ids:
+        provider_id = "deepseek" if "deepseek" in provider_ids else sorted(provider_ids)[0]
+    raw_profiles = incoming.get("profiles") if isinstance(incoming.get("profiles"), dict) else {}
+    profiles: dict[str, LlmProviderProfile] = {}
+    for stored_provider, stored_profile in raw_profiles.items():
+        if stored_provider in provider_ids and isinstance(stored_profile, dict):
+            profiles[stored_provider] = normalize_llm_profile(stored_provider, stored_profile)
+
+    active_base = profiles.get(provider_id, default_llm_profile(provider_id)).model_dump()
+    for field in ("model", "baseUrl", "apiKey", "temperature", "jsonMode"):
+        if field in incoming:
+            active_base[field] = incoming[field]
+    active_profile = normalize_llm_profile(provider_id, active_base)
+    profiles[provider_id] = active_profile
+    return LlmSettings(
+        provider=provider_id,
+        **active_profile.model_dump(),
+        hasApiKey=bool(active_profile.apiKey),
+        profiles=profiles,
+    )
 
 
 def normalize_image_settings(data: dict | None) -> ImageSettings:
@@ -69,13 +116,52 @@ def write_settings(settings: AppSettings) -> None:
 
 def save_llm_settings(data: dict) -> AppSettingsPublic:
     current = get_settings()
-    incoming = {**current.llm.model_dump(), **data}
-    if "apiKey" not in data and current.llm.apiKey:
-        incoming["apiKey"] = current.llm.apiKey
-    llm = normalize_llm_settings(incoming)
+    provider_id = str(data.get("provider") or current.llm.provider)
+    profiles = {provider: profile.model_dump() for provider, profile in current.llm.profiles.items()}
+    active = profiles.get(provider_id, default_llm_profile(provider_id).model_dump())
+    for field in ("model", "baseUrl", "temperature", "jsonMode"):
+        if field in data:
+            active[field] = data[field]
+    submitted_key = str(data.get("apiKey") or "")
+    if submitted_key and submitted_key != "******":
+        active["apiKey"] = submitted_key
+    profiles[provider_id] = active
+    llm = normalize_llm_settings({"provider": provider_id, "profiles": profiles})
     next_settings = AppSettings(general=current.general, llm=llm, image=current.image)
     write_settings(next_settings)
     return public_settings(next_settings)
+
+
+def preview_llm_settings(data: dict) -> tuple[str, LlmProviderProfile]:
+    current = get_settings().llm
+    provider_id = str(data.get("provider") or current.provider)
+    base = current.profiles.get(provider_id, default_llm_profile(provider_id)).model_dump()
+    for field in ("model", "baseUrl", "temperature", "jsonMode"):
+        if field in data:
+            base[field] = data[field]
+    submitted_key = str(data.get("apiKey") or "")
+    if submitted_key and submitted_key != "******":
+        base["apiKey"] = submitted_key
+    return provider_id, normalize_llm_profile(provider_id, base)
+
+
+def public_llm_provider_catalogs() -> list[dict]:
+    current = get_settings().llm
+    providers = []
+    for catalog in list_llm_provider_catalogs():
+        provider_id = str(catalog["id"])
+        profile = current.profiles.get(provider_id, default_llm_profile(provider_id))
+        providers.append({
+            **catalog,
+            "hasApiKey": bool(profile.apiKey),
+            "config": {
+                "model": profile.model,
+                "baseUrl": profile.baseUrl,
+                "temperature": profile.temperature,
+                "jsonMode": profile.jsonMode,
+            },
+        })
+    return providers
 
 
 def save_image_settings(data: dict) -> AppSettingsPublic:
@@ -124,8 +210,11 @@ def public_settings(settings: AppSettings | None = None) -> AppSettingsPublic:
     )
 
 
-def get_llm_api_key() -> str:
-    return get_settings().llm.apiKey
+def get_llm_api_key(provider_id: str | None = None) -> str:
+    settings = get_settings().llm
+    target_provider = provider_id or settings.provider
+    profile = settings.profiles.get(target_provider)
+    return profile.apiKey if profile else ""
 
 
 def get_image_api_key() -> str:

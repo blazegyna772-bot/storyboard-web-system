@@ -82,6 +82,7 @@ import {
   getBackendLlmLog,
   getBackendHealth,
   getBackendSettings,
+  listBackendLlmProviders,
   listBackendImageProviders,
   listBackendImageLogs,
   listBackendImageTasks,
@@ -100,6 +101,7 @@ import {
   type BackendImageLog,
   type BackendImageTask,
   type ImageProviderCatalog,
+  type LlmProviderCatalog,
   type BackendLlmLog,
   type BackendRulepack,
   type BackendPromptLibrary,
@@ -222,6 +224,7 @@ function App() {
   const [generalConfig, setGeneralConfig] = useState<BackendSettings["general"]>({ imageConcurrency: 2 });
   const [backendRulepacks, setBackendRulepacks] = useState<BackendRulepack[]>([]);
   const [backendPromptLibrary, setBackendPromptLibrary] = useState<BackendPromptLibrary>({ groups: [] });
+  const [backendLlmProviders, setBackendLlmProviders] = useState<LlmProviderCatalog[]>([]);
   const [backendImageProviders, setBackendImageProviders] = useState<ImageProviderCatalog[]>([]);
   const [backendLlmLogs, setBackendLlmLogs] = useState<BackendLlmLog[]>([]);
   const [backendImageLogs, setBackendImageLogs] = useState<BackendImageLog[]>([]);
@@ -992,11 +995,12 @@ function App() {
 
   async function refreshBackendStatus() {
     try {
-      const [health, settings, rulepacks, promptLibraryResult, imageProviders, logs, imageLogs, imageTasks] = await Promise.all([
+      const [health, settings, rulepacks, promptLibraryResult, llmProviders, imageProviders, logs, imageLogs, imageTasks] = await Promise.all([
         getBackendHealth(),
         getBackendSettings(),
         listBackendRulepacks(),
         loadBackendPromptLibrary(),
+        listBackendLlmProviders(),
         listBackendImageProviders(),
         listBackendLlmLogs(80),
         listBackendImageLogs(120),
@@ -1006,6 +1010,7 @@ function App() {
       setGeneralConfig(settings.general);
       setBackendRulepacks(rulepacks.rulepacks);
       setBackendPromptLibrary(promptLibraryResult);
+      setBackendLlmProviders(llmProviders.providers);
       setBackendImageProviders(imageProviders.providers);
       setBackendLlmLogs(logs.logs);
       setBackendImageLogs(imageLogs.logs);
@@ -1015,7 +1020,7 @@ function App() {
       setLlmConfig((current) =>
         normalizeLlmConfig({
           ...current,
-          provider: settings.llm.provider === "deepseek" ? "deepseek" : "openai-compatible",
+          provider: settings.llm.provider,
           model: settings.llm.model,
           baseUrl: settings.llm.baseUrl,
           hasApiKey: settings.llm.hasApiKey,
@@ -1314,6 +1319,7 @@ function App() {
               backendLlmLogs={backendLlmLogs}
               backendLlmLogDetail={backendLlmLogDetail}
               backendLlmHasApiKey={backendLlmHasApiKey}
+              llmProviders={backendLlmProviders}
               generalConfig={generalConfig}
               imageConfig={imageConfig}
               imageProviders={backendImageProviders}

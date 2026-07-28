@@ -1,0 +1,122 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from server.settings.service import (
+    get_settings,
+    preview_llm_settings,
+    public_llm_provider_catalogs,
+    save_llm_settings,
+)
+
+
+class LlmSettingsServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.settings_file = Path(self.temp_dir.name) / "settings.json"
+        self.settings_patch = patch("server.settings.service.APP_SETTINGS_FILE", self.settings_file)
+        self.settings_patch.start()
+
+    def tearDown(self):
+        self.settings_patch.stop()
+        self.temp_dir.cleanup()
+
+    def write_settings(self, llm: dict) -> None:
+        self.settings_file.write_text(
+            json.dumps({"general": {}, "llm": llm, "image": {}}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
+    def test_legacy_deepseek_config_migrates_into_provider_profile(self):
+        self.write_settings({
+            "provider": "deepseek",
+            "model": "deepseek-v4-flash",
+            "baseUrl": "https://api.deepseek.com",
+            "apiKey": "deepseek-secret",
+            "temperature": 0.4,
+            "jsonMode": False,
+        })
+
+        llm = get_settings().llm
+
+        self.assertEqual(llm.provider, "deepseek")
+        self.assertEqual(llm.model, "deepseek-v4-flash")
+        self.assertEqual(llm.profiles["deepseek"].apiKey, "deepseek-secret")
+        self.assertEqual(llm.profiles["deepseek"].temperature, 0.4)
+        self.assertFalse(llm.profiles["deepseek"].jsonMode)
+
+    def test_switching_provider_keeps_each_provider_key_and_config(self):
+        self.write_settings({
+            "provider": "deepseek",
+            "model": "deepseek-chat",
+            "baseUrl": "https://api.deepseek.com",
+            "apiKey": "deepseek-secret",
+        })
+
+        save_llm_settings({
+            "provider": "openai-compatible",
+            "model": "third-party-model",
+            "baseUrl": "https://third-party.example/v1",
+            "apiKey": "third-party-secret",
+            "temperature": 0.7,
+            "jsonMode": True,
+        })
+        custom = get_settings().llm
+
+        self.assertEqual(custom.provider, "openai-compatible")
+        self.assertEqual(custom.apiKey, "third-party-secret")
+        self.assertEqual(custom.profiles["deepseek"].apiKey, "deepseek-secret")
+        self.assertEqual(custom.profiles["openai-compatible"].model, "third-party-model")
+
+        save_llm_settings({"provider": "deepseek"})
+        restored = get_settings().llm
+
+        self.assertEqual(restored.provider, "deepseek")
+        self.assertEqual(restored.apiKey, "deepseek-secret")
+        self.assertEqual(restored.model, "deepseek-chat")
+        self.assertEqual(restored.profiles["openai-compatible"].apiKey, "third-party-secret")
+
+    def test_preview_uses_selected_provider_key_without_changing_active_provider(self):
+        self.write_settings({
+            "provider": "deepseek",
+            "profiles": {
+                "deepseek": {
+                    "model": "deepseek-chat",
+                    "baseUrl": "https://api.deepseek.com",
+                    "apiKey": "deepseek-secret",
+                },
+                "openai-compatible": {
+                    "model": "third-party-model",
+                    "baseUrl": "https://third-party.example/v1",
+                    "apiKey": "third-party-secret",
+                },
+            },
+        })
+
+        provider_id, profile = preview_llm_settings({"provider": "openai-compatible"})
+
+        self.assertEqual(provider_id, "openai-compatible")
+        self.assertEqual(profile.apiKey, "third-party-secret")
+        self.assertEqual(profile.model, "third-party-model")
+        self.assertEqual(get_settings().llm.provider, "deepseek")
+
+    def test_public_provider_catalog_never_exposes_keys(self):
+        self.write_settings({
+            "provider": "deepseek",
+            "apiKey": "deepseek-secret",
+        })
+
+        catalogs = public_llm_provider_catalogs()
+        deepseek = next(item for item in catalogs if item["id"] == "deepseek")
+
+        self.assertTrue(deepseek["hasApiKey"])
+        self.assertNotIn("apiKey", deepseek)
+        self.assertNotIn("apiKey", deepseek["config"])
+
+
+if __name__ == "__main__":
+    unittest.main()

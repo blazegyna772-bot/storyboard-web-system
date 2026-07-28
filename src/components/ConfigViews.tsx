@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ClipboardList, Edit3, Eye, Image, Layers3, Play, RefreshCcw, Save, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { ImageApiHealthPanel, RunHealthPanel } from "./HealthPanels";
 import { getBackendPromptDescription, getBackendPromptTitle } from "../lib/promptStageCopy";
-import { getBackendImageApiKey, getBackendLlmApiKey, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog } from "../lib/backendStatusApi";
+import { getBackendImageApiKey, getBackendLlmApiKey, testBackendLlmSettings, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type LlmProviderCatalog } from "../lib/backendStatusApi";
 import { normalizeImageConfig } from "../lib/imageConfig";
 import { normalizeLlmConfig } from "../lib/llmConfig";
 import type { ImageGenerationConfig, LlmExecutorConfig } from "../lib/providerConfig";
@@ -226,6 +226,7 @@ export function PipelineConfigView({
   backendLlmLogs,
   backendLlmLogDetail,
   backendLlmHasApiKey,
+  llmProviders,
   generalConfig,
   imageConfig,
   imageProviders,
@@ -248,6 +249,7 @@ export function PipelineConfigView({
   backendLlmLogs: BackendLlmLog[];
   backendLlmLogDetail: BackendLlmLog | null;
   backendLlmHasApiKey: boolean;
+  llmProviders: LlmProviderCatalog[];
   generalConfig: BackendSettings["general"];
   imageConfig: ImageGenerationConfig;
   imageProviders: ImageProviderCatalog[];
@@ -308,7 +310,7 @@ export function PipelineConfigView({
 
       {activeConfigTab === "llm" && (
         <section className="settings-layout" role="tabpanel">
-          <LlmConfigForm config={llmConfig} backendHasApiKey={backendLlmHasApiKey} onChange={onLlmConfigChange} />
+          <LlmConfigForm config={llmConfig} providers={llmProviders} backendHasApiKey={backendLlmHasApiKey} onChange={onLlmConfigChange} />
           <RunHealthPanel config={llmConfig} backendHealth={backendHealth} onRefresh={onRefreshBackendStatus} />
           <LlmLogPanel
             logs={backendLlmLogs}
@@ -852,10 +854,12 @@ function BasicConfigForm({
 
 function LlmConfigForm({
   config,
+  providers,
   backendHasApiKey,
   onChange,
 }: {
   config: LlmExecutorConfig;
+  providers: LlmProviderCatalog[];
   backendHasApiKey: boolean;
   onChange: (config: LlmExecutorConfig) => void;
 }) {
@@ -863,47 +867,77 @@ function LlmConfigForm({
   const [message, setMessage] = useState("");
   const [isKeyVisible, setIsKeyVisible] = useState(false);
   const [isLoadingKey, setIsLoadingKey] = useState(false);
+  const [isTesting, setIsTesting] = useState(false);
+  const activeProvider = providers.find((provider) => provider.id === draft.provider) ?? providers[0];
+  const activeHasApiKey = activeProvider?.hasApiKey ?? backendHasApiKey;
   useEffect(() => {
     setDraft({ ...config, apiKey: backendHasApiKey ? "******" : "" });
     setIsKeyVisible(false);
   }, [config, backendHasApiKey]);
 
   function update(next: Partial<LlmExecutorConfig>) {
-    setDraft((current) => normalizeLlmConfig({ ...current, hasApiKey: backendHasApiKey, ...next }));
+    setDraft((current) => {
+      const providerId = next.provider ?? current.provider;
+      const provider = providers.find((item) => item.id === providerId);
+      if (next.provider && provider) {
+        return normalizeLlmConfig({
+          ...current,
+          ...provider.config,
+          provider: provider.id,
+          apiKey: provider.hasApiKey ? "******" : "",
+          hasApiKey: provider.hasApiKey,
+        });
+      }
+      return normalizeLlmConfig({ ...current, hasApiKey: provider?.hasApiKey ?? current.hasApiKey, ...next });
+    });
     setMessage("");
+    setIsKeyVisible(false);
   }
 
   function saveConfig() {
     const apiKey = draft.apiKey === "******" ? "" : draft.apiKey;
-    onChange(normalizeLlmConfig({ ...draft, apiKey, hasApiKey: backendHasApiKey || Boolean(apiKey?.trim()) }));
+    onChange(normalizeLlmConfig({ ...draft, apiKey, hasApiKey: activeHasApiKey || Boolean(apiKey?.trim()) }));
     setMessage("配置已保存");
     if (apiKey?.trim()) setIsKeyVisible(false);
   }
 
-  function testConfig() {
+  async function testConfig() {
     const apiKey = draft.apiKey === "******" ? "" : draft.apiKey;
-    const normalized = normalizeLlmConfig({ ...draft, apiKey, hasApiKey: backendHasApiKey });
+    const normalized = normalizeLlmConfig({ ...draft, apiKey, hasApiKey: activeHasApiKey || Boolean(apiKey?.trim()) });
     if (!normalized.apiKey?.trim() && !normalized.hasApiKey) {
       setMessage("缺少 API Key，不能测试真实接口。");
       return;
     }
-    setMessage("配置格式通过；保存后由后端代理执行真实调用。");
+    if (!normalized.baseUrl?.trim() || !normalized.model.trim()) {
+      setMessage("Base URL 和模型不能为空。");
+      return;
+    }
+    setIsTesting(true);
+    setMessage("正在测试真实接口……");
+    try {
+      const result = await testBackendLlmSettings(normalized);
+      setMessage(`连接成功：${result.provider} / ${result.model}${result.response ? ` · ${result.response}` : ""}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? `连接失败：${error.message}` : "连接失败");
+    } finally {
+      setIsTesting(false);
+    }
   }
 
   async function toggleKeyVisible() {
     if (isKeyVisible) {
-      setDraft((current) => ({ ...current, apiKey: backendHasApiKey ? "******" : "" }));
+      setDraft((current) => ({ ...current, apiKey: activeHasApiKey ? "******" : "" }));
       setIsKeyVisible(false);
       return;
     }
-    if (!backendHasApiKey) {
+    if (!activeHasApiKey) {
       setIsKeyVisible(true);
       return;
     }
     setIsLoadingKey(true);
     setMessage("");
     try {
-      const result = await getBackendLlmApiKey();
+      const result = await getBackendLlmApiKey(draft.provider);
       setDraft((current) => ({ ...current, apiKey: result.apiKey }));
       setIsKeyVisible(true);
     } catch (error) {
@@ -917,17 +951,38 @@ function LlmConfigForm({
     <article className="panel config-editor-panel">
       <div className="panel-title">
         <Sparkles size={18} />
-        <span>DeepSeek 配置</span>
-        <strong>{backendHasApiKey || draft.apiKey?.trim() ? "Key 已填" : "未填 Key"}</strong>
+        <span>文本供应商配置</span>
+        <strong>{activeHasApiKey || draft.apiKey?.trim() ? "Key 已填" : "未填 Key"}</strong>
       </div>
       <div className="llm-config-form">
         <label>
-          Model
-          <input value={draft.model} onChange={(event) => update({ model: event.target.value })} placeholder="deepseek-chat" />
+          供应商
+          <select value={draft.provider} onChange={(event) => update({ provider: event.target.value })}>
+            {providers.map((provider) => (
+              <option value={provider.id} key={provider.id}>{provider.name}</option>
+            ))}
+          </select>
         </label>
         <label>
           Base URL
-          <input value={draft.baseUrl ?? ""} onChange={(event) => update({ baseUrl: event.target.value })} placeholder="https://api.deepseek.com" />
+          <input
+            list="llm-base-url-options"
+            value={draft.baseUrl ?? ""}
+            onChange={(event) => update({ baseUrl: event.target.value })}
+            placeholder="https://example.com/v1"
+            readOnly={Boolean(activeProvider && !activeProvider.allowCustomBaseUrl && activeProvider.baseUrls.length === 1)}
+          />
+          <datalist id="llm-base-url-options">
+            {activeProvider?.baseUrls.map((item) => <option value={item.url} key={item.url}>{item.label}</option>)}
+          </datalist>
+          <small>第三方 OpenAI-compatible 地址通常需要包含 `/v1`。</small>
+        </label>
+        <label>
+          Model
+          <input list="llm-model-options" value={draft.model} onChange={(event) => update({ model: event.target.value })} placeholder="模型 ID" />
+          <datalist id="llm-model-options">
+            {activeProvider?.models.map((model) => <option value={model.id} key={model.id}>{model.label}</option>)}
+          </datalist>
         </label>
         <label>
           API Key
@@ -936,14 +991,14 @@ function LlmConfigForm({
               type={isKeyVisible ? "text" : "password"}
               value={draft.apiKey ?? ""}
               onChange={(event) => update({ apiKey: event.target.value })}
-              placeholder={backendHasApiKey ? "******" : "保存到本地后端设置"}
+              placeholder={activeHasApiKey ? "******" : "保存到本机后端设置"}
             />
             <button type="button" title={isKeyVisible ? "隐藏 Key" : "显示 Key"} onClick={() => void toggleKeyVisible()} disabled={isLoadingKey}>
               <Eye size={16} />
             </button>
           </div>
-          <small className={backendHasApiKey ? "field-status success" : "field-status warning"}>
-            {backendHasApiKey ? "后端已保存。默认用 ****** 代替；点击眼睛可显示，修改后保存会覆盖旧 Key。" : "尚未保存 Key。填写后点保存配置。"}
+          <small className={activeHasApiKey ? "field-status success" : "field-status warning"}>
+            {activeHasApiKey ? "当前供应商的 Key 已单独保存；切换供应商不会覆盖。" : "当前供应商尚未保存 Key。"}
           </small>
         </label>
         <label>
@@ -962,14 +1017,19 @@ function LlmConfigForm({
           JSON Output
         </label>
       </div>
+      <div className="provider-model-note">
+        <span>{activeProvider?.name ?? draft.provider}</span>
+        <span>协议：{activeProvider?.protocol ?? "openai-chat-completions"}</span>
+        <span>{activeProvider?.description ?? "供应商配置来自后端 providerpack"}</span>
+      </div>
       <div className="config-actions">
         <button className="primary-button" onClick={saveConfig}>
           <Save size={16} />
           保存配置
         </button>
-        <button onClick={testConfig}>
+        <button onClick={() => void testConfig()} disabled={isTesting}>
           <Play size={16} />
-          测试配置
+          {isTesting ? "测试中" : "测试连接"}
         </button>
         {message && <span>{message}</span>}
       </div>

@@ -14,6 +14,7 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
     import httpx
 
     settings = get_settings().llm
+    provider = request.provider or settings.provider
     base_url = (request.baseUrl or settings.baseUrl or "https://api.deepseek.com").rstrip("/")
     api_key = request.apiKey or settings.apiKey
     model = request.model or settings.model
@@ -28,6 +29,7 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
             "level": "error",
             "stageId": request.stageId,
             "label": label,
+            "provider": provider,
             "model": model,
             "baseUrl": base_url,
             "durationMs": 0,
@@ -62,6 +64,7 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
             "stageId": request.stageId,
             "label": label,
             "promptId": request.promptId,
+            "provider": provider,
             "model": model,
             "baseUrl": base_url,
             "durationMs": duration,
@@ -83,6 +86,7 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
         "stageId": request.stageId,
         "label": label,
         "promptId": request.promptId,
+        "provider": provider,
         "model": model,
         "baseUrl": base_url,
         "statusCode": response.status_code,

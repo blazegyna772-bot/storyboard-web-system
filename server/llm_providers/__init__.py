@@ -1,0 +1,1 @@
+"""LLM provider catalog registry."""

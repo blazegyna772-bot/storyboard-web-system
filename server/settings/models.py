@@ -1,16 +1,20 @@
 from __future__ import annotations
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
-class LlmSettings(BaseModel):
-    provider: str = "deepseek"
-    model: str = "deepseek-chat"
-    baseUrl: str = "https://api.deepseek.com"
+class LlmProviderProfile(BaseModel):
+    model: str = ""
+    baseUrl: str = ""
     apiKey: str = ""
-    hasApiKey: bool = False
     temperature: float = 0.2
     jsonMode: bool = True
+
+
+class LlmSettings(LlmProviderProfile):
+    provider: str = "deepseek"
+    hasApiKey: bool = False
+    profiles: dict[str, LlmProviderProfile] = Field(default_factory=dict)
 
 
 class LlmSettingsPublic(BaseModel):

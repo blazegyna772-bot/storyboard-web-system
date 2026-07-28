@@ -49,6 +49,38 @@ export interface ImageProviderCatalog {
   fields: ImageProviderField[];
 }
 
+export interface LlmProviderModel {
+  id: string;
+  label: string;
+}
+
+export interface LlmProviderCatalog {
+  id: string;
+  name: string;
+  description: string;
+  protocol: "openai-chat-completions" | string;
+  baseUrls: Array<{ label: string; url: string }>;
+  models: LlmProviderModel[];
+  defaultModel: string;
+  allowCustomBaseUrl: boolean;
+  allowCustomModel: boolean;
+  hasApiKey: boolean;
+  config: {
+    model: string;
+    baseUrl: string;
+    temperature: number;
+    jsonMode: boolean;
+  };
+}
+
+export interface LlmConnectionTestResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  baseUrl: string;
+  response: string;
+}
+
 export interface BackendRulepackPrompt {
   id: string;
   name: string;
@@ -104,6 +136,7 @@ export interface BackendLlmLog {
   stageId?: string;
   label?: string;
   promptId?: string;
+  provider?: string;
   model?: string;
   baseUrl?: string;
   statusCode?: number;
@@ -172,9 +205,24 @@ export function getBackendSettings() {
 }
 
 export function saveBackendLlmSettings(config: LlmExecutorConfig) {
+  const { apiKey, ...rest } = config;
+  const body = apiKey?.trim() && apiKey !== "******" ? { ...rest, apiKey } : rest;
   return backendRequest<BackendSettings>("/api/settings/llm", {
     method: "PUT",
-    body: JSON.stringify(config),
+    body: JSON.stringify(body),
+  });
+}
+
+export function listBackendLlmProviders() {
+  return backendRequest<{ providers: LlmProviderCatalog[] }>("/api/settings/llm-providers");
+}
+
+export function testBackendLlmSettings(config: LlmExecutorConfig) {
+  const { apiKey, ...rest } = config;
+  const body = apiKey?.trim() && apiKey !== "******" ? { ...rest, apiKey } : rest;
+  return backendRequest<LlmConnectionTestResult>("/api/settings/llm/test", {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 }
 
@@ -202,8 +250,9 @@ export function getBackendImageApiKey() {
   return backendRequest<{ apiKey: string }>("/api/settings/image/key");
 }
 
-export function getBackendLlmApiKey() {
-  return backendRequest<{ apiKey: string }>("/api/settings/llm/key");
+export function getBackendLlmApiKey(provider?: string) {
+  const query = provider ? `?provider=${encodeURIComponent(provider)}` : "";
+  return backendRequest<{ apiKey: string }>(`/api/settings/llm/key${query}`);
 }
 
 export function listBackendRulepacks() {
