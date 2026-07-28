@@ -3,6 +3,7 @@
   "name": "DeepSeek",
   "description": "DeepSeek 官方 OpenAI-compatible 文本接口。",
   "protocol": "openai-chat-completions",
+  "builtin": true,
   "baseUrls": [
     { "label": "官方接口", "url": "https://api.deepseek.com" }
   ],

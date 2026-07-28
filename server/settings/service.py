@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from uuid import uuid4
+
 from server.core.config import APP_SETTINGS_FILE
 from server.image_providers.registry import get_model_catalog, get_provider_catalog
-from server.llm_providers.registry import get_llm_provider_catalog, list_llm_provider_catalogs
+from server.llm_providers.registry import SUPPORTED_LLM_PROTOCOLS, get_llm_provider_catalog, list_llm_provider_catalogs
 from server.settings.models import AppSettings, AppSettingsPublic, GeneralSettings, ImageSettings, ImageSettingsPublic, LlmProviderProfile, LlmSettings, LlmSettingsPublic
 from server.storage.json_io import read_json, write_json
 
@@ -10,17 +12,28 @@ from server.storage.json_io import read_json, write_json
 def default_llm_profile(provider_id: str) -> LlmProviderProfile:
     provider = get_llm_provider_catalog(provider_id)
     if not provider:
-        return LlmProviderProfile()
+        return LlmProviderProfile(name=provider_id)
     return LlmProviderProfile(
+        name=str(provider.get("name") or provider_id),
+        protocol=str(provider.get("protocol") or "openai-chat-completions"),
+        builtin=bool(provider.get("builtin")),
+        templateId=provider_id,
         model=str(provider.get("defaultModel") or ""),
         baseUrl=str((provider.get("baseUrls") or [{}])[0].get("url") or "") if provider.get("baseUrls") else "",
     )
 
 
 def normalize_llm_profile(provider_id: str, data: dict | None) -> LlmProviderProfile:
-    provider = get_llm_provider_catalog(provider_id)
-    profile = LlmProviderProfile(**(data or {}))
+    incoming = data or {}
+    direct_provider = get_llm_provider_catalog(provider_id)
+    template_id = str(incoming.get("templateId") or (provider_id if direct_provider else ""))
+    provider = get_llm_provider_catalog(template_id) if template_id else direct_provider
+    profile = LlmProviderProfile(**incoming)
     if provider:
+        profile.name = profile.name.strip() or str(provider.get("name") or provider_id)
+        profile.protocol = str(profile.protocol or provider.get("protocol") or "openai-chat-completions")
+        profile.builtin = bool(provider.get("builtin")) and provider_id == provider.get("id")
+        profile.templateId = str(provider.get("id") or template_id)
         base_urls = [str(item.get("url") or "") for item in provider.get("baseUrls", []) if item.get("url")]
         if not provider.get("allowCustomBaseUrl") and base_urls:
             profile.baseUrl = profile.baseUrl if profile.baseUrl in base_urls else base_urls[0]
@@ -29,6 +42,13 @@ def normalize_llm_profile(provider_id: str, data: dict | None) -> LlmProviderPro
         default_model = str(provider.get("defaultModel") or (models[0] if models else ""))
         if not profile.model or (not provider.get("allowCustomModel") and models and profile.model not in models):
             profile.model = default_model
+    else:
+        profile.name = profile.name.strip() or provider_id
+        profile.builtin = False
+    if profile.protocol not in SUPPORTED_LLM_PROTOCOLS:
+        profile.protocol = "openai-chat-completions"
+    profile.model = profile.model.strip()
+    profile.baseUrl = profile.baseUrl.strip()
     profile.temperature = max(0.0, min(float(profile.temperature), 2.0))
     profile.apiKey = profile.apiKey.strip()
     return profile
@@ -36,18 +56,25 @@ def normalize_llm_profile(provider_id: str, data: dict | None) -> LlmProviderPro
 
 def normalize_llm_settings(data: dict | None) -> LlmSettings:
     incoming = data or {}
-    provider_ids = {provider["id"] for provider in list_llm_provider_catalogs()}
-    provider_id = str(incoming.get("provider") or "deepseek")
-    if provider_ids and provider_id not in provider_ids:
-        provider_id = "deepseek" if "deepseek" in provider_ids else sorted(provider_ids)[0]
     raw_profiles = incoming.get("profiles") if isinstance(incoming.get("profiles"), dict) else {}
     profiles: dict[str, LlmProviderProfile] = {}
     for stored_provider, stored_profile in raw_profiles.items():
-        if stored_provider in provider_ids and isinstance(stored_profile, dict):
+        if isinstance(stored_profile, dict):
             profiles[stored_provider] = normalize_llm_profile(stored_provider, stored_profile)
 
+    for catalog in list_llm_provider_catalogs():
+        provider_id = str(catalog["id"])
+        if catalog.get("builtin") and provider_id not in profiles:
+            profiles[provider_id] = default_llm_profile(provider_id)
+
+    provider_id = str(incoming.get("provider") or "deepseek")
+    if provider_id not in profiles and get_llm_provider_catalog(provider_id):
+        profiles[provider_id] = default_llm_profile(provider_id)
+    if provider_id not in profiles:
+        provider_id = "deepseek" if "deepseek" in profiles else next(iter(profiles), "deepseek")
+
     active_base = profiles.get(provider_id, default_llm_profile(provider_id)).model_dump()
-    for field in ("model", "baseUrl", "apiKey", "temperature", "jsonMode"):
+    for field in ("name", "protocol", "builtin", "templateId", "model", "baseUrl", "apiKey", "temperature", "jsonMode"):
         if field in incoming:
             active_base[field] = incoming[field]
     active_profile = normalize_llm_profile(provider_id, active_base)
@@ -118,10 +145,18 @@ def save_llm_settings(data: dict) -> AppSettingsPublic:
     current = get_settings()
     provider_id = str(data.get("provider") or current.llm.provider)
     profiles = {provider: profile.model_dump() for provider, profile in current.llm.profiles.items()}
-    active = profiles.get(provider_id, default_llm_profile(provider_id).model_dump())
-    for field in ("model", "baseUrl", "temperature", "jsonMode"):
+    if provider_id not in profiles:
+        if get_llm_provider_catalog(provider_id):
+            profiles[provider_id] = default_llm_profile(provider_id).model_dump()
+        else:
+            raise ValueError("文本供应商不存在")
+    active = profiles[provider_id]
+    editable_fields = ("model", "baseUrl", "temperature", "jsonMode") if active.get("builtin") else ("name", "protocol", "model", "baseUrl", "temperature", "jsonMode")
+    for field in editable_fields:
         if field in data:
             active[field] = data[field]
+    if not active.get("builtin") and "protocol" in data:
+        active["templateId"] = "openai-responses" if data["protocol"] == "openai-responses" else "openai-compatible"
     submitted_key = str(data.get("apiKey") or "")
     if submitted_key and submitted_key != "******":
         active["apiKey"] = submitted_key
@@ -132,13 +167,59 @@ def save_llm_settings(data: dict) -> AppSettingsPublic:
     return public_settings(next_settings)
 
 
+def create_llm_provider(data: dict | None = None) -> AppSettingsPublic:
+    current = get_settings()
+    incoming = data or {}
+    protocol = str(incoming.get("protocol") or "openai-chat-completions")
+    if protocol not in SUPPORTED_LLM_PROTOCOLS:
+        raise ValueError("不支持的文本接口类型")
+    template_id = "openai-responses" if protocol == "openai-responses" else "openai-compatible"
+    provider_id = f"llm-{uuid4().hex[:12]}"
+    profile = default_llm_profile(template_id).model_dump()
+    profile.update({
+        "name": str(incoming.get("name") or "新供应商"),
+        "protocol": protocol,
+        "builtin": False,
+        "templateId": template_id,
+        "model": str(incoming.get("model") or profile.get("model") or ""),
+        "baseUrl": str(incoming.get("baseUrl") or profile.get("baseUrl") or ""),
+    })
+    profiles = {provider: stored.model_dump() for provider, stored in current.llm.profiles.items()}
+    profiles[provider_id] = normalize_llm_profile(provider_id, profile).model_dump()
+    llm = normalize_llm_settings({"provider": provider_id, "profiles": profiles})
+    next_settings = AppSettings(general=current.general, llm=llm, image=current.image)
+    write_settings(next_settings)
+    return public_settings(next_settings)
+
+
+def delete_llm_provider(provider_id: str) -> AppSettingsPublic:
+    current = get_settings()
+    profile = current.llm.profiles.get(provider_id)
+    if not profile:
+        raise ValueError("文本供应商不存在")
+    if profile.builtin:
+        raise ValueError("内置供应商不能删除")
+    profiles = {provider: stored.model_dump() for provider, stored in current.llm.profiles.items() if provider != provider_id}
+    next_provider = current.llm.provider if current.llm.provider in profiles else ("deepseek" if "deepseek" in profiles else next(iter(profiles), ""))
+    if not next_provider:
+        raise ValueError("至少需要保留一个文本供应商")
+    llm = normalize_llm_settings({"provider": next_provider, "profiles": profiles})
+    next_settings = AppSettings(general=current.general, llm=llm, image=current.image)
+    write_settings(next_settings)
+    return public_settings(next_settings)
+
+
 def preview_llm_settings(data: dict) -> tuple[str, LlmProviderProfile]:
     current = get_settings().llm
     provider_id = str(data.get("provider") or current.provider)
-    base = current.profiles.get(provider_id, default_llm_profile(provider_id)).model_dump()
-    for field in ("model", "baseUrl", "temperature", "jsonMode"):
+    if provider_id not in current.profiles:
+        raise ValueError("文本供应商不存在")
+    base = current.profiles[provider_id].model_dump()
+    for field in ("name", "protocol", "model", "baseUrl", "temperature", "jsonMode"):
         if field in data:
             base[field] = data[field]
+    if "protocol" in data and not base.get("builtin"):
+        base["templateId"] = "openai-responses" if data["protocol"] == "openai-responses" else "openai-compatible"
     submitted_key = str(data.get("apiKey") or "")
     if submitted_key and submitted_key != "******":
         base["apiKey"] = submitted_key
@@ -148,13 +229,24 @@ def preview_llm_settings(data: dict) -> tuple[str, LlmProviderProfile]:
 def public_llm_provider_catalogs() -> list[dict]:
     current = get_settings().llm
     providers = []
-    for catalog in list_llm_provider_catalogs():
-        provider_id = str(catalog["id"])
-        profile = current.profiles.get(provider_id, default_llm_profile(provider_id))
+    for provider_id, profile in current.profiles.items():
+        catalog = get_llm_provider_catalog(profile.templateId or provider_id) or {}
         providers.append({
             **catalog,
+            "id": provider_id,
+            "name": profile.name,
+            "description": str(catalog.get("description") or "用户自定义文本供应商。"),
+            "protocol": profile.protocol,
+            "builtin": profile.builtin,
+            "baseUrls": catalog.get("baseUrls") or [],
+            "models": catalog.get("models") or [],
+            "defaultModel": str(catalog.get("defaultModel") or ""),
+            "allowCustomBaseUrl": bool(catalog.get("allowCustomBaseUrl", True)),
+            "allowCustomModel": bool(catalog.get("allowCustomModel", True)),
             "hasApiKey": bool(profile.apiKey),
             "config": {
+                "name": profile.name,
+                "protocol": profile.protocol,
                 "model": profile.model,
                 "baseUrl": profile.baseUrl,
                 "temperature": profile.temperature,
@@ -189,6 +281,8 @@ def public_settings(settings: AppSettings | None = None) -> AppSettingsPublic:
         general=current.general,
         llm=LlmSettingsPublic(
             provider=current.llm.provider,
+            name=current.llm.name,
+            protocol=current.llm.protocol,
             model=current.llm.model,
             baseUrl=current.llm.baseUrl,
             hasApiKey=current.llm.hasApiKey,

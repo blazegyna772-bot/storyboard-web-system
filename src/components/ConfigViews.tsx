@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, ClipboardList, Edit3, Eye, Image, Layers3, Play, RefreshCcw, Save, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
+import { CheckCircle2, ClipboardList, Edit3, Eye, Image, Layers3, Play, Plus, RefreshCcw, Save, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { ImageApiHealthPanel, RunHealthPanel } from "./HealthPanels";
 import { getBackendPromptDescription, getBackendPromptTitle } from "../lib/promptStageCopy";
 import { getBackendImageApiKey, getBackendLlmApiKey, testBackendLlmSettings, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type LlmProviderCatalog } from "../lib/backendStatusApi";
@@ -237,6 +237,8 @@ export function PipelineConfigView({
   onCloseBackendLlmLog,
   onGeneralConfigChange,
   onLlmConfigChange,
+  onCreateLlmProvider,
+  onDeleteLlmProvider,
   onImageConfigChange,
   onCreatePromptVersion,
   onUpdatePromptVersion,
@@ -259,7 +261,9 @@ export function PipelineConfigView({
   onInspectBackendLlmLog: (logId: string) => void;
   onCloseBackendLlmLog: () => void;
   onGeneralConfigChange: (config: BackendSettings["general"]) => void;
-  onLlmConfigChange: (config: LlmExecutorConfig) => void;
+  onLlmConfigChange: (config: LlmExecutorConfig) => Promise<void>;
+  onCreateLlmProvider: () => Promise<void>;
+  onDeleteLlmProvider: (providerId: string) => Promise<void>;
   onImageConfigChange: (config: ImageGenerationConfig) => void;
   onCreatePromptVersion: (input: { promptId: string; sourceVersionId?: string; name?: string; description?: string; content?: string }) => void;
   onUpdatePromptVersion: (versionId: string, input: { name?: string; description?: string; content?: string }) => void;
@@ -310,7 +314,14 @@ export function PipelineConfigView({
 
       {activeConfigTab === "llm" && (
         <section className="settings-layout" role="tabpanel">
-          <LlmConfigForm config={llmConfig} providers={llmProviders} backendHasApiKey={backendLlmHasApiKey} onChange={onLlmConfigChange} />
+          <LlmConfigForm
+            config={llmConfig}
+            providers={llmProviders}
+            backendHasApiKey={backendLlmHasApiKey}
+            onChange={onLlmConfigChange}
+            onCreateProvider={onCreateLlmProvider}
+            onDeleteProvider={onDeleteLlmProvider}
+          />
           <RunHealthPanel config={llmConfig} backendHealth={backendHealth} onRefresh={onRefreshBackendStatus} />
           <LlmLogPanel
             logs={backendLlmLogs}
@@ -577,7 +588,7 @@ function LlmLogPanel({
               {log.durationMs !== undefined && <span>{log.durationMs}ms</span>}
             </div>
             <p>{log.message}</p>
-            <small>{log.model} / {log.baseUrl}</small>
+            <small>{log.provider || "provider"} / {log.protocol || "openai-chat-completions"} / {log.model} / {log.baseUrl}</small>
             {log.request && <small>输入：system {log.request.systemChars ?? 0} 字，user {log.request.userChars ?? 0} 字</small>}
             {log.responseChars !== undefined && <small>输出：{log.responseChars} 字</small>}
             <button onClick={() => onInspectLog(log.id)}>
@@ -609,6 +620,8 @@ function BackendLlmLogDialog({ log, onClose }: { log: BackendLlmLog; onClose: ()
           </button>
         </div>
         <div className="llm-log-meta">
+          <span>{log.provider}</span>
+          <span>{log.protocol}</span>
           <span>{log.model}</span>
           <span>{log.promptId}</span>
           <span>{log.statusCode ? `HTTP ${log.statusCode}` : log.level}</span>
@@ -857,17 +870,23 @@ function LlmConfigForm({
   providers,
   backendHasApiKey,
   onChange,
+  onCreateProvider,
+  onDeleteProvider,
 }: {
   config: LlmExecutorConfig;
   providers: LlmProviderCatalog[];
   backendHasApiKey: boolean;
-  onChange: (config: LlmExecutorConfig) => void;
+  onChange: (config: LlmExecutorConfig) => Promise<void>;
+  onCreateProvider: () => Promise<void>;
+  onDeleteProvider: (providerId: string) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(config);
   const [message, setMessage] = useState("");
   const [isKeyVisible, setIsKeyVisible] = useState(false);
   const [isLoadingKey, setIsLoadingKey] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [isManaging, setIsManaging] = useState(false);
+  const [deleteArmedProvider, setDeleteArmedProvider] = useState("");
   const activeProvider = providers.find((provider) => provider.id === draft.provider) ?? providers[0];
   const activeHasApiKey = activeProvider?.hasApiKey ?? backendHasApiKey;
   useEffect(() => {
@@ -892,13 +911,22 @@ function LlmConfigForm({
     });
     setMessage("");
     setIsKeyVisible(false);
+    if (next.provider) setDeleteArmedProvider("");
   }
 
-  function saveConfig() {
+  async function saveConfig() {
     const apiKey = draft.apiKey === "******" ? "" : draft.apiKey;
-    onChange(normalizeLlmConfig({ ...draft, apiKey, hasApiKey: activeHasApiKey || Boolean(apiKey?.trim()) }));
-    setMessage("配置已保存");
-    if (apiKey?.trim()) setIsKeyVisible(false);
+    setIsManaging(true);
+    setMessage("正在保存配置……");
+    try {
+      await onChange(normalizeLlmConfig({ ...draft, apiKey, hasApiKey: activeHasApiKey || Boolean(apiKey?.trim()) }));
+      setMessage("配置已保存");
+      if (apiKey?.trim()) setIsKeyVisible(false);
+    } catch (error) {
+      setMessage(error instanceof Error ? `保存失败：${error.message}` : "保存失败");
+    } finally {
+      setIsManaging(false);
+    }
   }
 
   async function testConfig() {
@@ -947,6 +975,39 @@ function LlmConfigForm({
     }
   }
 
+  async function createProvider() {
+    setIsManaging(true);
+    setMessage("");
+    try {
+      await onCreateProvider();
+      setMessage("已新增供应商，请填写名称和接口配置后保存。");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "新增供应商失败");
+    } finally {
+      setIsManaging(false);
+    }
+  }
+
+  async function deleteProvider() {
+    if (!activeProvider || activeProvider.builtin) return;
+    if (deleteArmedProvider !== activeProvider.id) {
+      setDeleteArmedProvider(activeProvider.id);
+      setMessage(`再次点击删除按钮，确认删除“${activeProvider.name}”。`);
+      return;
+    }
+    setIsManaging(true);
+    setMessage("");
+    try {
+      await onDeleteProvider(activeProvider.id);
+      setDeleteArmedProvider("");
+      setMessage("供应商已删除。");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "删除供应商失败");
+    } finally {
+      setIsManaging(false);
+    }
+  }
+
   return (
     <article className="panel config-editor-panel">
       <div className="panel-title">
@@ -957,13 +1018,39 @@ function LlmConfigForm({
       <div className="llm-config-form">
         <label>
           供应商
-          <select value={draft.provider} onChange={(event) => update({ provider: event.target.value })}>
-            {providers.map((provider) => (
-              <option value={provider.id} key={provider.id}>{provider.name}</option>
-            ))}
-          </select>
+          <div className="provider-select-row">
+            <select value={draft.provider} onChange={(event) => update({ provider: event.target.value })}>
+              {providers.map((provider) => (
+                <option value={provider.id} key={provider.id}>{provider.name}</option>
+              ))}
+            </select>
+            <button type="button" title="新增供应商" onClick={() => void createProvider()} disabled={isManaging}>
+              <Plus size={16} />
+            </button>
+            <button
+              type="button"
+              className={deleteArmedProvider === activeProvider?.id ? "delete-armed" : ""}
+              title={deleteArmedProvider === activeProvider?.id ? "再次点击确认删除" : "删除当前供应商"}
+              aria-label={deleteArmedProvider === activeProvider?.id ? "确认删除当前供应商" : "删除当前供应商"}
+              onClick={() => void deleteProvider()}
+              disabled={isManaging || activeProvider?.builtin}
+            >
+              <Trash2 size={16} />
+            </button>
+          </div>
         </label>
         <label>
+          配置名称
+          <input value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="例如：兔子 Coding" readOnly={activeProvider?.builtin} />
+        </label>
+        <label>
+          接口类型
+          <select value={draft.protocol} onChange={(event) => update({ protocol: event.target.value as LlmExecutorConfig["protocol"] })} disabled={activeProvider?.builtin}>
+            <option value="openai-chat-completions">OpenAI Chat Completions</option>
+            <option value="openai-responses">OpenAI Responses</option>
+          </select>
+        </label>
+        <label className="wide-field">
           Base URL
           <input
             list="llm-base-url-options"
@@ -975,7 +1062,7 @@ function LlmConfigForm({
           <datalist id="llm-base-url-options">
             {activeProvider?.baseUrls.map((item) => <option value={item.url} key={item.url}>{item.label}</option>)}
           </datalist>
-          <small>第三方 OpenAI-compatible 地址通常需要包含 `/v1`。</small>
+          <small>按供应商文档填写基础地址；程序会按接口类型追加 `/chat/completions` 或 `/responses`。</small>
         </label>
         <label>
           Model
@@ -984,7 +1071,7 @@ function LlmConfigForm({
             {activeProvider?.models.map((model) => <option value={model.id} key={model.id}>{model.label}</option>)}
           </datalist>
         </label>
-        <label>
+        <label className="wide-field">
           API Key
           <div className="key-input-row">
             <input
@@ -1019,15 +1106,15 @@ function LlmConfigForm({
       </div>
       <div className="provider-model-note">
         <span>{activeProvider?.name ?? draft.provider}</span>
-        <span>协议：{activeProvider?.protocol ?? "openai-chat-completions"}</span>
+        <span>协议：{draft.protocol}</span>
         <span>{activeProvider?.description ?? "供应商配置来自后端 providerpack"}</span>
       </div>
       <div className="config-actions">
-        <button className="primary-button" onClick={saveConfig}>
+        <button className="primary-button" onClick={() => void saveConfig()} disabled={isManaging}>
           <Save size={16} />
           保存配置
         </button>
-        <button onClick={() => void testConfig()} disabled={isTesting}>
+        <button onClick={() => void testConfig()} disabled={isTesting || isManaging}>
           <Play size={16} />
           {isTesting ? "测试中" : "测试连接"}
         </button>

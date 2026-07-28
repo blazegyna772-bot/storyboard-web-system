@@ -206,8 +206,10 @@ P0 阶段先实现 localStorage 本地项目、多项目和版本摘要。
 
 ## D-018 文本模型供应商由 providerpack 动态加载
 
-流程配置的文本 API 不再写死单个 DeepSeek 配置。后端扫描 `providerpacks/llm/*.json`，前端按目录展示供应商、Base URL 和模型预设；第三方 OpenAI-compatible 线路可填写自定义 Base URL 与模型。
+流程配置的文本 API 不再写死单个 DeepSeek 配置。后端扫描 `providerpacks/llm/*.json` 提供协议模板，用户可新增任意多个供应商实例，并分别命名和管理。
 
-- 每个供应商单独保存模型参数和 API Key，切换供应商不互相覆盖。
+- 当前支持 OpenAI Chat Completions 和 OpenAI Responses 两种接口类型，后端统一归一化为现有管线可读取的文本结果。
+- 每个供应商单独保存名称、接口类型、Base URL、模型参数和 API Key，切换供应商不互相覆盖。
+- DeepSeek 作为不可删除的内置预设；用户供应商支持新增、编辑、二次确认删除和真实连接测试。
 - API Key 只写入本机后端设置，不进入 providerpack、项目文件或 Git。
 - “测试连接”使用当前表单配置发起最小真实请求，并在 LLM 日志中记录供应商、模型、地址和结果。

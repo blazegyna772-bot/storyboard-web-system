@@ -4,6 +4,10 @@ from pydantic import BaseModel, Field
 
 
 class LlmProviderProfile(BaseModel):
+    name: str = ""
+    protocol: str = "openai-chat-completions"
+    builtin: bool = False
+    templateId: str = ""
     model: str = ""
     baseUrl: str = ""
     apiKey: str = ""
@@ -19,6 +23,8 @@ class LlmSettings(LlmProviderProfile):
 
 class LlmSettingsPublic(BaseModel):
     provider: str = "deepseek"
+    name: str = "DeepSeek"
+    protocol: str = "openai-chat-completions"
     model: str = "deepseek-chat"
     baseUrl: str = "https://api.deepseek.com"
     hasApiKey: bool = False

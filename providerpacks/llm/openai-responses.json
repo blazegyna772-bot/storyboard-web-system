@@ -1,0 +1,12 @@
+{
+  "id": "openai-responses",
+  "name": "OpenAI Responses-compatible",
+  "description": "用于接入采用 /responses 端点的 OpenAI Responses 兼容线路。",
+  "protocol": "openai-responses",
+  "template": true,
+  "baseUrls": [],
+  "models": [],
+  "defaultModel": "",
+  "allowCustomBaseUrl": true,
+  "allowCustomModel": true
+}

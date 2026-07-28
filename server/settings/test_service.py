@@ -7,6 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from server.settings.service import (
+    create_llm_provider,
+    delete_llm_provider,
     get_settings,
     preview_llm_settings,
     public_llm_provider_catalogs,
@@ -116,6 +118,45 @@ class LlmSettingsServiceTests(unittest.TestCase):
         self.assertTrue(deepseek["hasApiKey"])
         self.assertNotIn("apiKey", deepseek)
         self.assertNotIn("apiKey", deepseek["config"])
+
+    def test_can_create_and_manage_multiple_custom_providers(self):
+        first_settings = create_llm_provider({"name": "线路一", "protocol": "openai-chat-completions"})
+        first_id = first_settings.llm.provider
+        save_llm_settings({
+            "provider": first_id,
+            "name": "线路一",
+            "protocol": "openai-chat-completions",
+            "baseUrl": "https://one.example/v1",
+            "model": "model-one",
+            "apiKey": "key-one",
+        })
+
+        second_settings = create_llm_provider({"name": "线路二", "protocol": "openai-responses"})
+        second_id = second_settings.llm.provider
+        save_llm_settings({
+            "provider": second_id,
+            "name": "线路二",
+            "protocol": "openai-responses",
+            "baseUrl": "https://two.example/coding",
+            "model": "model-two",
+            "apiKey": "key-two",
+        })
+
+        profiles = get_settings().llm.profiles
+        self.assertNotEqual(first_id, second_id)
+        self.assertEqual(profiles[first_id].apiKey, "key-one")
+        self.assertEqual(profiles[second_id].apiKey, "key-two")
+        self.assertEqual(profiles[second_id].protocol, "openai-responses")
+
+        delete_llm_provider(first_id)
+        remaining = get_settings().llm.profiles
+        self.assertNotIn(first_id, remaining)
+        self.assertIn(second_id, remaining)
+        self.assertIn("deepseek", remaining)
+
+    def test_builtin_provider_cannot_be_deleted(self):
+        with self.assertRaisesRegex(ValueError, "内置供应商不能删除"):
+            delete_llm_provider("deepseek")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ class ChatMessage(BaseModel):
 
 class LlmChatRequest(BaseModel):
     provider: str | None = None
+    protocol: str | None = None
     model: str | None = None
     baseUrl: str | None = None
     apiKey: str | None = None

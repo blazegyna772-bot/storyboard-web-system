@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from server.llm.models import ChatMessage, LlmChatRequest
-from server.llm.service import call_openai_compatible
+from server.llm.service import call_llm
 from server.projects.service import project_dir, read_project, require_active_root
 from server.rulepacks.service import read_active_prompt_by_path
 from server.script_check.service import read_checked_episode_texts
@@ -226,7 +226,7 @@ async def run_workflow_node(project_id: str, body: RunWorkflowNodeBody) -> Workf
     user_prompt = build_user_prompt(node, variables)
 
     try:
-        response = await call_openai_compatible(
+        response = await call_llm(
             LlmChatRequest(
                 stageId=f"story-workflow:{node.id}",
                 label=node.title,

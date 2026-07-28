@@ -6,20 +6,56 @@ from typing import Any
 from fastapi import HTTPException
 
 from server.llm.models import LlmChatRequest
+from server.llm_providers.registry import SUPPORTED_LLM_PROTOCOLS
 from server.logs.service import append_llm_log
 from server.settings.service import get_settings
 
 
-async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
+def _llm_endpoint(base_url: str, protocol: str) -> str:
+    suffix = "/responses" if protocol == "openai-responses" else "/chat/completions"
+    return base_url if base_url.endswith(suffix) else f"{base_url}{suffix}"
+
+
+def _extract_responses_text(response: dict[str, Any]) -> str:
+    if isinstance(response.get("output_text"), str):
+        return str(response["output_text"])
+    parts: list[str] = []
+    for output in response.get("output", []):
+        if not isinstance(output, dict):
+            continue
+        for content in output.get("content", []):
+            if isinstance(content, dict) and isinstance(content.get("text"), str):
+                parts.append(content["text"])
+    return "".join(parts)
+
+
+def _normalize_llm_response(response: dict[str, Any], protocol: str) -> dict[str, Any]:
+    if protocol != "openai-responses":
+        return response
+    text = _extract_responses_text(response)
+    return {
+        **response,
+        "choices": [{
+            "finish_reason": "stop" if response.get("status") == "completed" else response.get("status"),
+            "message": {"role": "assistant", "content": text},
+        }],
+    }
+
+
+async def call_llm(request: LlmChatRequest) -> dict[str, Any]:
     import httpx
 
     settings = get_settings().llm
     provider = request.provider or settings.provider
-    base_url = (request.baseUrl or settings.baseUrl or "https://api.deepseek.com").rstrip("/")
-    api_key = request.apiKey or settings.apiKey
-    model = request.model or settings.model
-    temperature = request.temperature if request.temperature is not None else settings.temperature
-    json_mode = request.jsonMode if request.jsonMode is not None else settings.jsonMode
+    profile = settings.profiles.get(provider) or settings.profiles.get(settings.provider)
+    protocol = request.protocol or (profile.protocol if profile else settings.protocol)
+    if protocol not in SUPPORTED_LLM_PROTOCOLS:
+        raise HTTPException(status_code=400, detail=f"Unsupported LLM protocol: {protocol}")
+    base_url = (request.baseUrl or (profile.baseUrl if profile else settings.baseUrl) or "https://api.deepseek.com").rstrip("/")
+    api_key = request.apiKey or (profile.apiKey if profile else settings.apiKey)
+    model = request.model or (profile.model if profile else settings.model)
+    temperature = request.temperature if request.temperature is not None else (profile.temperature if profile else settings.temperature)
+    json_mode = request.jsonMode if request.jsonMode is not None else (profile.jsonMode if profile else settings.jsonMode)
     max_tokens = request.maxTokens or 6000
     label = request.label or request.stageId or "llm-chat"
     started = time.perf_counter()
@@ -30,6 +66,7 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
             "stageId": request.stageId,
             "label": label,
             "provider": provider,
+            "protocol": protocol,
             "model": model,
             "baseUrl": base_url,
             "durationMs": 0,
@@ -39,21 +76,34 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
     if not request.messages:
         raise HTTPException(status_code=400, detail="Missing messages")
 
-    payload: dict[str, Any] = {
-        "model": model,
-        "messages": [message.model_dump() for message in request.messages],
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }
-    if json_mode:
-        payload["response_format"] = {"type": "json_object"}
-    if request.thinking:
-        payload["thinking"] = request.thinking
+    messages = [message.model_dump() for message in request.messages]
+    if protocol == "openai-responses":
+        payload: dict[str, Any] = {
+            "model": model,
+            "input": messages,
+            "max_output_tokens": max_tokens,
+            "store": False,
+        }
+        if json_mode:
+            payload["text"] = {"format": {"type": "json_object"}}
+        if request.thinking and request.thinking.get("effort"):
+            payload["reasoning"] = {"effort": request.thinking["effort"]}
+    else:
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        if request.thinking:
+            payload["thinking"] = request.thinking
 
     try:
         async with httpx.AsyncClient(timeout=120) as client:
             response = await client.post(
-                f"{base_url}/chat/completions",
+                _llm_endpoint(base_url, protocol),
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
                 json=payload,
             )
@@ -65,6 +115,7 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
             "label": label,
             "promptId": request.promptId,
             "provider": provider,
+            "protocol": protocol,
             "model": model,
             "baseUrl": base_url,
             "durationMs": duration,
@@ -87,6 +138,7 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
         "label": label,
         "promptId": request.promptId,
         "provider": provider,
+        "protocol": protocol,
         "model": model,
         "baseUrl": base_url,
         "statusCode": response.status_code,
@@ -98,14 +150,15 @@ async def call_openai_compatible(request: LlmChatRequest) -> dict[str, Any]:
             "userChars": sum(len(item.content) for item in request.messages if item.role == "user"),
             "jsonMode": json_mode,
             "maxTokens": max_tokens,
-            "temperature": temperature,
+            "temperature": temperature if protocol != "openai-responses" else None,
             "thinking": request.thinking,
         },
-        "messages": payload["messages"],
+        "messages": messages,
         "responsePreview": text[:1200],
         "responseText": text,
         "responseJson": response_json,
     })
     if not response.is_success:
         raise HTTPException(status_code=response.status_code, detail=text[:2000])
-    return response_json if response_json is not None else response.json()
+    raw_response = response_json if response_json is not None else response.json()
+    return _normalize_llm_response(raw_response, protocol)

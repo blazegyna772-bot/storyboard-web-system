@@ -3,6 +3,7 @@
   "name": "自定义 OpenAI-compatible",
   "description": "用于接入第三方 OpenAI Chat Completions 兼容线路。Base URL 通常需要包含 /v1。",
   "protocol": "openai-chat-completions",
+  "template": true,
   "baseUrls": [],
   "models": [],
   "defaultModel": "",

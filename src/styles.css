@@ -3176,8 +3176,7 @@ textarea {
   padding-top: 12px;
 }
 
-.llm-config-form label:nth-child(3),
-.llm-config-form label:nth-child(4),
+.llm-config-form .wide-field,
 .llm-config-form .checkbox-line {
   grid-column: 1 / -1;
 }
@@ -3207,6 +3206,24 @@ textarea {
   min-height: 40px;
   padding: 0;
   justify-content: center;
+}
+
+.provider-select-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42px 42px;
+  gap: 8px;
+}
+
+.provider-select-row button {
+  min-height: 40px;
+  padding: 0;
+  justify-content: center;
+}
+
+.provider-select-row .delete-armed {
+  color: var(--text-error);
+  border-color: var(--text-error);
+  background: color-mix(in srgb, var(--text-error) 10%, transparent);
 }
 
 .checkbox-line {

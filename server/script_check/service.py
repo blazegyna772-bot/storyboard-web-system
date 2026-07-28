@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from server.llm.models import ChatMessage, LlmChatRequest
-from server.llm.service import call_openai_compatible
+from server.llm.service import call_llm
 from server.logs.service import append_llm_log
 from server.projects.service import project_dir, read_project, require_active_root
 from server.rulepacks.service import read_active_prompt_by_path
@@ -62,7 +62,7 @@ async def format_episode_sources(sources: list[dict[str, str]]) -> ScriptFormatC
         formatted = source["text"]
         llm_error = ""
         try:
-            response = await call_openai_compatible(
+            response = await call_llm(
                 LlmChatRequest(
                     stageId="script_check",
                     label=label,

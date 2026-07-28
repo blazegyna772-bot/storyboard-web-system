@@ -161,7 +161,7 @@ class ScriptCheckServiceTests(unittest.TestCase):
         mocked_call = AsyncMock(side_effect=[response, RuntimeError("provider failed")])
         with (
             patch("server.script_check.service.read_active_prompt_by_path", return_value=("{{分集剧本}}", "prompt-1")),
-            patch("server.script_check.service.call_openai_compatible", new=mocked_call),
+            patch("server.script_check.service.call_llm", new=mocked_call),
             patch("server.script_check.service.append_llm_log"),
         ):
             result = asyncio.run(format_episode_sources(sources))

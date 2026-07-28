@@ -64,8 +64,11 @@ export interface LlmProviderCatalog {
   defaultModel: string;
   allowCustomBaseUrl: boolean;
   allowCustomModel: boolean;
+  builtin: boolean;
   hasApiKey: boolean;
   config: {
+    name: string;
+    protocol: "openai-chat-completions" | "openai-responses";
     model: string;
     baseUrl: string;
     temperature: number;
@@ -137,6 +140,7 @@ export interface BackendLlmLog {
   label?: string;
   promptId?: string;
   provider?: string;
+  protocol?: string;
   model?: string;
   baseUrl?: string;
   statusCode?: number;
@@ -215,6 +219,19 @@ export function saveBackendLlmSettings(config: LlmExecutorConfig) {
 
 export function listBackendLlmProviders() {
   return backendRequest<{ providers: LlmProviderCatalog[] }>("/api/settings/llm-providers");
+}
+
+export function createBackendLlmProvider(input: { name?: string; protocol?: LlmExecutorConfig["protocol"] } = {}) {
+  return backendRequest<{ settings: BackendSettings; providers: LlmProviderCatalog[] }>("/api/settings/llm-providers", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteBackendLlmProvider(providerId: string) {
+  return backendRequest<{ settings: BackendSettings; providers: LlmProviderCatalog[] }>(`/api/settings/llm-providers/${encodeURIComponent(providerId)}`, {
+    method: "DELETE",
+  });
 }
 
 export function testBackendLlmSettings(config: LlmExecutorConfig) {

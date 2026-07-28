@@ -5,6 +5,8 @@ export const llmConfigStorageKey = "storyboard-llm-executor-config-v1";
 export const defaultLlmExecutorConfig: LlmExecutorConfig = {
   mode: "openai-compatible",
   provider: "deepseek",
+  name: "DeepSeek",
+  protocol: "openai-chat-completions",
   model: "deepseek-chat",
   baseUrl: "https://api.deepseek.com",
   apiKey: "",

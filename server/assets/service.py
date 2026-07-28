@@ -18,7 +18,7 @@ from server.rulepacks.service import read_prompt
 from server.script_check.service import read_checked_episode_texts, read_checked_script_text
 from server.storage.json_io import read_json, write_json
 from server.llm.models import ChatMessage, LlmChatRequest
-from server.llm.service import call_openai_compatible
+from server.llm.service import call_llm
 
 ASSET_KINDS = ("characters", "scenes", "props")
 ASSET_EXTRACT_CONFIG = {
@@ -385,7 +385,7 @@ async def extract_chapter_asset_records(root_path: Path, project_id: str) -> Ass
                     "已有资产索引": asset_registry_index_text({kind: true_sources[kind]}),
                 },
             )
-            response = await call_openai_compatible(
+            response = await call_llm(
                 LlmChatRequest(
                     stageId=config["stage"],
                     label=f"{config['label']} {chapter_ref['chapter_id']}",
@@ -428,7 +428,7 @@ async def extract_asset_records(root_path: Path, project_id: str, kind: str) -> 
         "角色概要": read_story_workflow_artifact_text(base, "character_summary") if kind == "characters" else "",
         "信息连续性": read_story_workflow_artifact_text(base, "continuity") if kind in {"scenes", "props"} else "",
     })
-    response = await call_openai_compatible(
+    response = await call_llm(
         LlmChatRequest(
             stageId=config["stage"],
             label=config["label"],

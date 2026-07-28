@@ -4,8 +4,8 @@ from fastapi import APIRouter, HTTPException
 
 from server.image_providers.registry import list_provider_catalogs
 from server.llm.models import ChatMessage, LlmChatRequest
-from server.llm.service import call_openai_compatible
-from server.settings.service import get_image_api_key, get_llm_api_key, preview_llm_settings, public_llm_provider_catalogs, public_settings, save_general_settings, save_image_settings, save_llm_settings
+from server.llm.service import call_llm
+from server.settings.service import create_llm_provider, delete_llm_provider, get_image_api_key, get_llm_api_key, preview_llm_settings, public_llm_provider_catalogs, public_settings, save_general_settings, save_image_settings, save_llm_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -17,7 +17,10 @@ async def get_app_settings():
 
 @router.put("/llm")
 async def put_llm_settings(payload: dict):
-    return save_llm_settings(payload).model_dump()
+    try:
+        return save_llm_settings(payload).model_dump()
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @router.get("/llm-providers")
@@ -25,17 +28,39 @@ async def get_llm_provider_catalogs():
     return {"providers": public_llm_provider_catalogs()}
 
 
+@router.post("/llm-providers")
+async def post_llm_provider(payload: dict):
+    try:
+        settings = create_llm_provider(payload)
+        return {"settings": settings.model_dump(), "providers": public_llm_provider_catalogs()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.delete("/llm-providers/{provider_id}")
+async def remove_llm_provider(provider_id: str):
+    try:
+        settings = delete_llm_provider(provider_id)
+        return {"settings": settings.model_dump(), "providers": public_llm_provider_catalogs()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
 @router.post("/llm/test")
 async def test_llm_settings(payload: dict):
-    provider_id, profile = preview_llm_settings(payload)
+    try:
+        provider_id, profile = preview_llm_settings(payload)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
     if not profile.baseUrl:
         raise HTTPException(status_code=400, detail="Base URL 不能为空")
     if not profile.model:
         raise HTTPException(status_code=400, detail="模型不能为空")
     if not profile.apiKey:
         raise HTTPException(status_code=400, detail="当前供应商缺少 API Key")
-    response = await call_openai_compatible(LlmChatRequest(
+    response = await call_llm(LlmChatRequest(
         provider=provider_id,
+        protocol=profile.protocol,
         model=profile.model,
         baseUrl=profile.baseUrl,
         apiKey=profile.apiKey,

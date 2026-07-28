@@ -3,6 +3,8 @@ export type LlmProviderMode = "openai-compatible";
 export interface LlmExecutorConfig {
   mode: LlmProviderMode;
   provider: string;
+  name: string;
+  protocol: "openai-chat-completions" | "openai-responses";
   model: string;
   baseUrl?: string;
   apiKey?: string;

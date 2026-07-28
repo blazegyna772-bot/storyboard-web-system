@@ -78,6 +78,8 @@ import {
 import {
   clearBackendLlmLogs,
   clearBackendImageLogs,
+  createBackendLlmProvider,
+  deleteBackendLlmProvider,
   getBackendImageLog,
   getBackendLlmLog,
   getBackendHealth,
@@ -1021,6 +1023,8 @@ function App() {
         normalizeLlmConfig({
           ...current,
           provider: settings.llm.provider,
+          name: settings.llm.name,
+          protocol: settings.llm.protocol,
           model: settings.llm.model,
           baseUrl: settings.llm.baseUrl,
           hasApiKey: settings.llm.hasApiKey,
@@ -1037,18 +1041,50 @@ function App() {
     }
   }
 
-  function updateLlmConfig(config: LlmExecutorConfig) {
+  async function updateLlmConfig(config: LlmExecutorConfig) {
     const normalized = normalizeLlmConfig(config);
-    void saveBackendLlmSettings(normalized)
-      .then((settings) => {
-        const stored = normalizeLlmConfig({ ...settings.llm, mode: "openai-compatible", apiKey: "" });
-        setBackendLlmHasApiKey(settings.llm.hasApiKey);
-        setLlmConfig(stored);
-        saveLlmExecutorConfig(stored);
-        appendLog("llm-config", "success", "LLM 配置已保存到后端", `${settings.llm.provider} / ${settings.llm.model}`);
-        void refreshBackendStatus();
-      })
-      .catch((error) => appendLog("llm-config", "error", "LLM 配置保存到后端失败", error instanceof Error ? error.message : "未知错误"));
+    try {
+      const settings = await saveBackendLlmSettings(normalized);
+      const stored = normalizeLlmConfig({ ...settings.llm, mode: "openai-compatible", apiKey: "" });
+      setBackendLlmHasApiKey(settings.llm.hasApiKey);
+      setLlmConfig(stored);
+      saveLlmExecutorConfig(stored);
+      appendLog("llm-config", "success", "LLM 配置已保存到后端", `${settings.llm.name} / ${settings.llm.model}`);
+      void refreshBackendStatus();
+    } catch (error) {
+      appendLog("llm-config", "error", "LLM 配置保存到后端失败", error instanceof Error ? error.message : "未知错误");
+      throw error;
+    }
+  }
+
+  async function createLlmProvider() {
+    try {
+      const result = await createBackendLlmProvider({ name: "新供应商", protocol: "openai-chat-completions" });
+      const stored = normalizeLlmConfig({ ...result.settings.llm, mode: "openai-compatible", apiKey: "" });
+      setBackendLlmProviders(result.providers);
+      setBackendLlmHasApiKey(result.settings.llm.hasApiKey);
+      setLlmConfig(stored);
+      saveLlmExecutorConfig(stored);
+      appendLog("llm-config", "success", "已新增文本供应商", stored.name);
+    } catch (error) {
+      appendLog("llm-config", "error", "新增文本供应商失败", error instanceof Error ? error.message : "未知错误");
+      throw error;
+    }
+  }
+
+  async function deleteLlmProvider(providerId: string) {
+    try {
+      const result = await deleteBackendLlmProvider(providerId);
+      const stored = normalizeLlmConfig({ ...result.settings.llm, mode: "openai-compatible", apiKey: "" });
+      setBackendLlmProviders(result.providers);
+      setBackendLlmHasApiKey(result.settings.llm.hasApiKey);
+      setLlmConfig(stored);
+      saveLlmExecutorConfig(stored);
+      appendLog("llm-config", "warning", "已删除文本供应商", providerId);
+    } catch (error) {
+      appendLog("llm-config", "error", "删除文本供应商失败", error instanceof Error ? error.message : "未知错误");
+      throw error;
+    }
   }
 
   function updateGeneralConfig(config: BackendSettings["general"]) {
@@ -1330,6 +1366,8 @@ function App() {
               onCloseBackendLlmLog={() => setBackendLlmLogDetail(null)}
               onGeneralConfigChange={updateGeneralConfig}
               onLlmConfigChange={updateLlmConfig}
+              onCreateLlmProvider={() => createLlmProvider()}
+              onDeleteLlmProvider={(providerId) => deleteLlmProvider(providerId)}
               onImageConfigChange={updateImageConfig}
               onCreatePromptVersion={(input) => void handleCreateBackendPromptVersion(input)}
               onUpdatePromptVersion={(versionId, input) => void handleUpdateBackendPromptVersion(versionId, input)}
