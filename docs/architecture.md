@@ -30,7 +30,7 @@ server/
   api/              # HTTP API 路由
   projects/         # 项目根目录、项目扫描、创建、删除、保存
   script_import/    # TXT / Markdown / Word 剧本文字提取
-  script_check/     # LLM 局部替换、保真校验、校检稿持久化与读取
+  script_check/     # LLM 逐集完整格式稿、程序检查、校检稿持久化与读取
   settings/         # 全局配置和 API Key
   rulepacks/        # Markdown Prompt / 规则包扫描
   story_workflow/   # 竖屏短剧分镜工作流
@@ -64,12 +64,12 @@ server/
   -> 剧本统筹 / 资产提取 / 分镜统筹 / 视频提示词
 ```
 
-- `server/script_check/service.py` 负责读取原始分集稿、生成并校验局部替换、落盘校检稿。
+- `server/script_check/service.py` 负责读取原始分集稿、逐集生成完整格式稿、执行非阻断程序检查并落盘人工确认稿。
 - `server/script_import/service.py` 负责文本编码识别、Markdown 结构清理和 Word 段落/表格提取，不修改剧本内容。
 - 下游统一通过 `read_checked_script_text()` 或 `read_checked_episode_texts()` 读取校检稿。
 - 校检执行与真源落盘分离；人工确认前后续流程锁定，确认后不因单集手动修改再次锁定。
 - 真源确认后可按集反复手动保存；程序不强制任何下游重跑。
-- 校检稿缺失、原始分集稿变化或保真校验失败时，下游必须阻断，不允许回退读取 `project.script` 或 `input/episodes/*.txt`。
+- 校检稿缺失或原始分集稿变化时，下游必须阻断，不允许回退读取 `project.script` 或 `input/episodes/*.txt`。
 - `project.json` 只保存项目元数据和轻量索引，不保存任何阶段的剧本正文。
 
 ## 竖屏短剧默认工作流

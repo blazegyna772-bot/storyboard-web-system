@@ -1,19 +1,12 @@
 import { backendRequest } from "./backendApi";
 
-export type ScriptFormatEdit = {
-  startLine: string;
-  endLine: string;
-  sourceText: string;
-  replacement: string;
-};
-
 export type ScriptFormatCheckResult = {
   status: "pass" | "fail";
+  validationIssues: string[];
   sourceMode: "formatted" | "original";
   checkPerformed: boolean;
   originalScript: string;
   formattedScript: string;
-  edits: ScriptFormatEdit[];
   promptId: string;
   savedAt: string;
   episodes: ScriptFormatEpisodeResult[];
@@ -23,9 +16,11 @@ export type ScriptFormatEpisodeResult = {
   episodeId: string;
   title: string;
   status: "pass" | "fail";
+  changed: boolean;
+  validationIssues: string[];
+  llmError: string;
   originalScript: string;
   formattedScript: string;
-  edits: ScriptFormatEdit[];
   manuallyEdited: boolean;
 };
 

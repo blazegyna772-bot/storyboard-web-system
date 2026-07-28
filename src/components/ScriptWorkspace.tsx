@@ -458,12 +458,16 @@ function FormatCheckWorkspace({
     episodeId: episode.episodeId,
     title: episode.title,
     status: "pending" as const,
+    changed: false,
+    validationIssues: [],
+    llmError: "",
     originalScript: episode.sourceText,
     formattedScript: "",
     manuallyEdited: false,
   }));
   const selected = sourceEpisodes.find((episode) => episode.episodeId === selectedEpisodeId) ?? sourceEpisodes[0];
   const draft = selected && result ? formattedDrafts[selected.episodeId] ?? selected.formattedScript : "";
+  const selectedIssues = selected?.validationIssues ?? [];
   const changedLines = selected && result ? buildChangedLineNumbers(selected.originalScript, draft) : { original: [], formatted: [] };
   const isCommitted = Boolean(result?.savedAt);
   const isPendingResult = Boolean(result && !isCommitted);
@@ -471,13 +475,14 @@ function FormatCheckWorkspace({
   const checkSkipped = Boolean(isCommitted && result && !result.checkPerformed && result.sourceMode === "original");
   const manuallyEstablished = Boolean(isCommitted && result && !result.checkPerformed && result.sourceMode === "formatted");
   const hasUnsavedChanges = Boolean(selected && result && isCommitted && draft !== selected.formattedScript);
-  const changedEpisodeCount = result?.episodes.filter((episode) => episode.status === "fail").length ?? 0;
+  const changedEpisodeCount = result?.episodes.filter((episode) => episode.changed).length ?? 0;
+  const failedCheckCount = result?.episodes.filter((episode) => episode.status === "fail").length ?? 0;
   const statusLabel = isLoading
     ? "读取中"
     : isRunning
       ? "处理中"
       : isPendingResult
-        ? "待确认"
+        ? result?.status === "pass" ? "检查通过，待确认" : "检查不通过，待确认"
       : checkSkipped
         ? "已跳过校验"
         : manuallyEstablished
@@ -494,7 +499,7 @@ function FormatCheckWorkspace({
     : manuallyEstablished
       ? "未调用 LLM；当前真源包含人工保存的修改。"
     : isPendingResult
-      ? `LLM 校检已完成，${changedEpisodeCount} 集有改动；当前结果只在页面内存中，尚未写入真源。`
+      ? `LLM 已生成 ${result?.episodes.length ?? 0} 集完整格式稿，${changedEpisodeCount} 集有改动，${failedCheckCount} 集程序检查不通过。`
     : usesOriginalSource
       ? "后续使用原始分集稿。"
       : result
@@ -542,11 +547,26 @@ function FormatCheckWorkspace({
           <div className="panel-title"><ListChecks size={18} /><span>分集</span><strong>{sourceEpisodes.length}</strong></div>
           <div className="split-episode-list">
             {sourceEpisodes.map((episode) => (
-              <button key={episode.episodeId} className={episode.episodeId === selected?.episodeId ? "active" : ""} onClick={() => onSelectEpisode(episode.episodeId)}>
+              <button
+                key={episode.episodeId}
+                className={episode.episodeId === selected?.episodeId ? "active" : ""}
+                onClick={() => onSelectEpisode(episode.episodeId)}
+                title={episode.llmError
+                  ? `生成异常：${episode.llmError}`
+                  : episode.validationIssues.length > 0
+                    ? `检查不通过：${episode.validationIssues.join("；")}`
+                    : undefined}
+              >
                 <strong>{episode.episodeId.replace(/^EP0?/, "第")}集</strong>
                 <span>{episode.title}</span>
                 <em className={`format-episode-status ${episode.status}`}>
-                  {checkSkipped ? "已跳过" : isPendingResult && episode.status === "pass" ? "通过" : isPendingResult ? "待确认" : usesOriginalSource && episode.status === "fail" ? "未采用" : episode.status === "pass" ? "通过" : episode.manuallyEdited ? "已编辑" : "有改动"}
+                  {checkSkipped
+                    ? "已跳过"
+                    : isPendingResult
+                      ? episode.llmError ? "生成异常" : episode.status === "pass" ? "检查通过" : "检查不通过"
+                      : usesOriginalSource && episode.changed
+                        ? "未采用"
+                        : episode.status === "pass" ? "检查通过" : episode.manuallyEdited ? "已编辑" : "检查不通过"}
                 </em>
               </button>
             ))}
@@ -560,20 +580,37 @@ function FormatCheckWorkspace({
           <ScriptLineEditor value={selected?.originalScript ?? script} issueLines={changedLines.original} />
         </section>
         <section className="panel format-script-column format-draft-column">
-          <div className="script-current-title">
-            <div>
-              <span>{isPendingResult ? "校检结果" : "后续真源"}</span>
-              <strong>{result ? isPendingResult ? "待确认" : hasUnsavedChanges ? "有未保存修改" : usesOriginalSource ? "沿用分集稿" : "已落盘" : "等待执行"}</strong>
+          <div className="format-script-header">
+            <div className="script-current-title">
+              <div>
+                <span>{isPendingResult ? "校检结果" : "后续真源"}</span>
+                <strong>{result ? isPendingResult ? "待确认" : hasUnsavedChanges ? "有未保存修改" : usesOriginalSource ? "沿用分集稿" : "已落盘" : "等待执行"}</strong>
+              </div>
+              <div className="script-current-tags">
+                {result && <span>{draft.length.toLocaleString()} 字</span>}
+                {isCommitted && (
+                  <button onClick={onSaveDraft} disabled={!hasUnsavedChanges || isSaving} title="保存当前集校检稿">
+                    <Save size={15} />
+                    {isSaving ? "保存中" : "手动保存"}
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="script-current-tags">
-              {result && <span>{draft.length.toLocaleString()} 字</span>}
-              {isCommitted && (
-                <button onClick={onSaveDraft} disabled={!hasUnsavedChanges || isSaving} title="保存当前集校检稿">
-                  <Save size={15} />
-                  {isSaving ? "保存中" : "手动保存"}
-                </button>
-              )}
-            </div>
+            {result && selected?.status === "fail" && (
+              <div className={`format-check-issues${selected.llmError ? " generation-error" : ""}`} role="alert">
+                <AlertTriangle size={16} />
+                <div>
+                  <strong>{selected.llmError ? "生成异常，当前集已保留原文" : "检查不通过"}</strong>
+                  {selected.llmError ? (
+                    <span>{selected.llmError}</span>
+                  ) : selectedIssues.length > 0 ? (
+                    <ul>{selectedIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+                  ) : (
+                    <span>程序未返回具体检查项。</span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
           {result && selected ? (
             <ScriptLineEditor value={draft} onChange={(value) => onDraftChange(selected.episodeId, value)} issueLines={changedLines.formatted} />

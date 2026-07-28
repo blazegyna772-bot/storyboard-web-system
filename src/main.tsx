@@ -200,7 +200,7 @@ function App() {
   const [imageConfig, setImageConfig] = useState<ImageGenerationConfig>(() => loadImageGenerationConfig());
   const [devLogs, setDevLogs] = useState<DevLogEntry[]>(() => [
     createDevLog("pipeline", "info", "开发日志台已启动", "当前记录后端 LLM、资产生成和工作流节点运行状态。"),
-    createDevLog("stage:01", "success", "剧本校检流程可用", "格式化校检仅在人工执行时调用 LLM。"),
+    createDevLog("stage:01", "success", "剧本校检流程可用", "进入正式校检后按集生成完整格式稿。"),
     createDevLog("stage:02", "info", "生产流程可用", "当前流程：剧本统筹、资产审阅、分镜统筹、视频生成。"),
   ]);
   const devLogIssueCount = devLogs.filter((log) => log.level === "warning" || log.level === "error").length;
@@ -918,16 +918,18 @@ function App() {
   }
 
   async function handleRunScriptCheck(): Promise<ScriptFormatCheckResult> {
-    appendLog("script-check", "info", "开始剧本格式化校检", `${script.length.toLocaleString()} 字，一次校检任务；每个分批仅调用一次 LLM。`);
+    appendLog("script-check", "info", "开始剧本格式化校检", `${script.length.toLocaleString()} 字，一次校检任务；每集仅调用一次 LLM。`);
     try {
       const result = await runProjectScriptFormatCheck(activeProject.projectId);
       appendLog(
         "script-check",
         result.status === "pass" ? "success" : "warning",
         result.status === "pass" ? "剧本格式化校检通过" : "剧本格式化校检不通过",
-        result.status === "pass" ? "未发现必须修改的内容，等待人工确认真源。" : `${result.episodes.filter((episode) => episode.status === "fail").length} 集有改动，等待人工确认真源。`,
+        result.status === "pass"
+          ? `${result.episodes.filter((episode) => episode.changed).length} 集有改动，程序检查通过，等待人工确认真源。`
+          : `${result.episodes.filter((episode) => episode.status === "fail").length} 集程序检查不通过，结果仍可逐集对照。`,
       );
-      showToast(result.status === "pass" ? "校检完成，等待确认" : `校检完成：${result.edits.length} 处改动`);
+      showToast(result.status === "pass" ? "校检完成，等待确认" : "校检完成，请检查标记分集");
       void refreshBackendStatus();
       return result;
     } catch (error) {

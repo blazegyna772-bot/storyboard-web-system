@@ -9,30 +9,25 @@ class ScriptFormatCheckBody(BaseModel):
     script: str
 
 
-class ScriptFormatEdit(BaseModel):
-    startLine: str
-    endLine: str
-    sourceText: str
-    replacement: str
-
-
 class ScriptFormatEpisodeResult(BaseModel):
     episodeId: str
     title: str = ""
     status: Literal["pass", "fail"]
+    changed: bool = False
+    validationIssues: list[str] = Field(default_factory=list)
+    llmError: str = ""
     originalScript: str
     formattedScript: str
-    edits: list[ScriptFormatEdit] = Field(default_factory=list)
     manuallyEdited: bool = False
 
 
 class ScriptFormatCheckResult(BaseModel):
     status: Literal["pass", "fail"]
+    validationIssues: list[str] = Field(default_factory=list)
     sourceMode: Literal["formatted", "original"] = "formatted"
     checkPerformed: bool = True
     originalScript: str
     formattedScript: str
-    edits: list[ScriptFormatEdit] = Field(default_factory=list)
     promptId: str = ""
     savedAt: str = ""
     episodes: list[ScriptFormatEpisodeResult] = Field(default_factory=list)

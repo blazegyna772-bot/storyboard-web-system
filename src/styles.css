@@ -1080,6 +1080,59 @@ textarea {
   min-height: 46px;
 }
 
+.format-script-header {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.format-check-issues {
+  max-height: 112px;
+  padding: 8px 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  overflow: auto;
+  border-left: 3px solid var(--text-warning);
+  border-radius: 4px;
+  color: var(--text-main);
+  background: color-mix(in srgb, var(--text-warning) 9%, var(--bg-panel));
+}
+
+.format-check-issues > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--text-warning);
+}
+
+.format-check-issues > div {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.format-check-issues strong,
+.format-check-issues span,
+.format-check-issues li {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.format-check-issues ul {
+  margin: 0;
+  padding-left: 17px;
+}
+
+.format-check-issues.generation-error {
+  border-left-color: var(--text-danger);
+  background: color-mix(in srgb, var(--text-danger) 8%, var(--bg-panel));
+}
+
+.format-check-issues.generation-error > svg,
+.format-check-issues.generation-error strong {
+  color: var(--text-danger);
+}
+
 .format-script-column .script-current-tags button {
   min-height: 30px;
   padding: 5px 9px;

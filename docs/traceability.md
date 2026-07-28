@@ -2,7 +2,7 @@
 
 | 需求 | 当前设计 | 当前代码 | 状态 | 备注 |
 |---|---|---|---|---|
-| R-001 剧本源头确认 | 剧本校验页 + 分集确认 | `server/script_import/*`, `server/script_check/*`, `server/story_workflow/service.py`, `server/assets/service.py`, `src/lib/scriptImportApi.ts`, `src/lib/scriptCheckApi.ts`, `ScriptWorkspace` | 已完成 | 支持 TXT/Markdown/Word 自动转换；分集阶段选择跳过或自动校检；校检结果人工确认后才落盘；统一真源路径 |
+| R-001 剧本源头确认 | 剧本校验页 + 分集确认 | `server/script_import/*`, `server/script_check/*`, `server/story_workflow/service.py`, `server/assets/service.py`, `src/lib/scriptImportApi.ts`, `src/lib/scriptCheckApi.ts`, `ScriptWorkspace` | 已完成 | 支持 TXT/Markdown/Word 自动转换；LLM 按集输出完整格式稿；程序检查不阻断整批；人工确认后才落盘；统一真源路径 |
 | R-002 长文本处理 | 后端工作流长文本策略 | 未实现 | 未完成 | 需要任务队列、分块和节点级输入摘要 |
 | R-003 资产真源 | 资产审阅页 | `server/assets/*`, `src/lib/assetApi.ts`, `AssetReviewView` | 部分完成 | 已有 records/true_sources、候选图和真源图；资产抽取后续再优化 |
 | R-004 资产生图工作台 | 资产审阅页生图操作区 | `server/image_providers/*`, `server/assets/service.py`, `AssetCardList` | 部分完成 | 已接本地后端生图、导入、候选、列为真源；视频阶段衔接后续补 |
