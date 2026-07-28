@@ -14,6 +14,7 @@ from server.script_check.service import (
     format_episode_sources,
     inspect_formatted_episode,
     load_project_result_from_base,
+    retry_project_script_episode,
     save_project_script_draft,
     split_script_episodes,
     use_source_episodes_as_truth,
@@ -86,6 +87,11 @@ class ScriptCheckServiceTests(unittest.TestCase):
     def test_dialogue_check_ignores_punctuation_and_one_character_typo(self):
         self.assertTrue(dialogue_text_matches("你好,小李?", "你好，小李？"))
         self.assertTrue(dialogue_text_matches("那支木他还记得", "那支木簪他还记得"))
+        self.assertTrue(dialogue_text_matches(
+            "就是不知您心尖尖上的柳顾念看到这个之前未婚妻给的定情玉佩会不会介意",
+            "就是不知您心尖尖上的柳如烟看到这个之前未婚妻给的定情玉佩会不会介意",
+        ))
+        self.assertFalse(dialogue_text_matches("你好", "再见"))
         self.assertFalse(dialogue_text_matches("今晚行动", "明晚撤退"))
 
     def test_program_checks_report_dialogue_change_without_throwing(self):
@@ -197,6 +203,52 @@ class ScriptCheckServiceTests(unittest.TestCase):
                 (base / "artifacts" / "script_check" / "episodes" / "EP01.txt").read_text(encoding="utf-8"),
                 "第1集\n人物：张三\n张三：完全不同的台词",
             )
+
+    def test_adopt_preserves_unresolved_llm_error(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source = "第1集\n人物：张三\n张三：你好"
+            source_path = base / "input" / "episodes" / "EP01.txt"
+            source_path.parent.mkdir(parents=True)
+            source_path.write_text(source, encoding="utf-8")
+            with (
+                patch("server.script_check.service.resolve_project_base", return_value=base),
+                patch("server.script_check.service.append_llm_log"),
+            ):
+                result = adopt_project_script_format(
+                    "PRJ-1",
+                    [{"episodeId": "EP01", "script": source, "llmError": "资源不足，稍后再试"}],
+                    "prompt-1",
+                )
+                loaded = load_project_result_from_base(base)
+
+            self.assertEqual(result.episodes[0].llmError, "资源不足，稍后再试")
+            self.assertEqual(result.episodes[0].validationIssues[0], "LLM 输出异常")
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded.episodes[0].llmError, "资源不足，稍后再试")
+
+    def test_retry_formats_only_requested_episode(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            episodes_dir = base / "input" / "episodes"
+            episodes_dir.mkdir(parents=True)
+            episodes_dir.joinpath("EP01.txt").write_text("第1集\n1-1 房间 日 内", encoding="utf-8")
+            episodes_dir.joinpath("EP02.txt").write_text("第2集\n2-1 院子 日 外", encoding="utf-8")
+            mocked_call = AsyncMock(return_value={
+                "choices": [{"finish_reason": "stop", "message": {"content": "第2集\n2-1 【外 院子 日】"}}],
+            })
+            with (
+                patch("server.script_check.service.resolve_project_base", return_value=base),
+                patch("server.script_check.service.read_active_prompt_by_path", return_value=("{{分集剧本}}", "prompt-1")),
+                patch("server.script_check.service.call_llm", new=mocked_call),
+                patch("server.script_check.service.append_llm_log"),
+            ):
+                result = asyncio.run(retry_project_script_episode("PRJ-1", "EP02"))
+
+            self.assertEqual(result.episodeId, "EP02")
+            self.assertEqual(result.status, "pass")
+            self.assertEqual(mocked_call.await_count, 1)
+            self.assertIn("第2集", mocked_call.await_args.args[0].messages[0].content)
 
     def test_manual_save_rechecks_without_blocking_user(self):
         with tempfile.TemporaryDirectory() as temp_dir:

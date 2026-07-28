@@ -4,7 +4,6 @@ export type StoryWorkflowNodeId =
   | "story_map"
   | "character_summary"
   | "continuity"
-  | "series_summary"
   | "chapter_summary"
   | "episode_summary"
   | "scene_summary"

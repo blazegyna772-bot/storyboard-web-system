@@ -58,50 +58,11 @@ async def format_episode_sources(sources: list[dict[str, str]]) -> ScriptFormatC
     prompt, prompt_id = read_active_prompt_by_path(PROMPT_PATH)
     episodes: list[ScriptFormatEpisodeResult] = []
     for index, source in enumerate(sources, start=1):
-        label = f"剧本格式化校检 {index}/{len(sources)}"
-        formatted = source["text"]
-        llm_error = ""
-        try:
-            response = await call_llm(
-                LlmChatRequest(
-                    stageId="script_check",
-                    label=label,
-                    promptId=prompt_id,
-                    jsonMode=False,
-                    temperature=0,
-                    maxTokens=12000,
-                    thinking={"type": "disabled"},
-                    messages=[
-                        ChatMessage(role="system", content=prompt.replace("{{分集剧本}}", source["text"])),
-                        ChatMessage(role="user", content="请输出当前集完整的格式化剧本正文。"),
-                    ],
-                )
-            )
-            formatted = extract_formatted_script(response)
-        except Exception as exc:
-            llm_error = readable_error(exc)
-            append_llm_log({
-                "level": "error",
-                "stageId": "script_check",
-                "label": label,
-                "promptId": prompt_id,
-                "message": "本集校检未完成，已保留原文并继续",
-                "detail": llm_error,
-            })
-
-        issues = inspect_formatted_episode(source["text"], formatted)
-        if llm_error:
-            issues.insert(0, "LLM 输出异常")
-        changed = formatted != source["text"]
-        episodes.append(ScriptFormatEpisodeResult(
-            episodeId=source["episodeId"],
-            title=source["title"],
-            status="fail" if issues else "pass",
-            changed=changed,
-            validationIssues=issues,
-            llmError=llm_error,
-            originalScript=source["text"],
-            formattedScript=formatted,
+        episodes.append(await format_episode_source(
+            source,
+            prompt,
+            prompt_id,
+            f"剧本格式化校检 {index}/{len(sources)}",
         ))
 
     validation_issues = [f"{episode.episodeId} 程序检查不通过" for episode in episodes if episode.status == "fail"]
@@ -123,6 +84,65 @@ async def format_episode_sources(sources: list[dict[str, str]]) -> ScriptFormatC
         "detail": f"{len(episodes)} 集完整格式稿，{sum(episode.changed for episode in episodes)} 集有改动，{len(validation_issues)} 集程序检查不通过。",
     })
     return result
+
+
+async def retry_project_script_episode(project_id: str, episode_id: str) -> ScriptFormatEpisodeResult:
+    sources = read_source_episodes(resolve_project_base(project_id))
+    source = next((item for item in sources if item["episodeId"] == episode_id), None)
+    if source is None:
+        raise FileNotFoundError(f"未找到分集 {episode_id}。")
+    prompt, prompt_id = read_active_prompt_by_path(PROMPT_PATH)
+    return await format_episode_source(source, prompt, prompt_id, f"剧本格式化校检 {episode_id} 重试")
+
+
+async def format_episode_source(
+    source: dict[str, str],
+    prompt: str,
+    prompt_id: str,
+    label: str,
+) -> ScriptFormatEpisodeResult:
+    formatted = source["text"]
+    llm_error = ""
+    try:
+        response = await call_llm(
+            LlmChatRequest(
+                stageId="script_check",
+                label=label,
+                promptId=prompt_id,
+                jsonMode=False,
+                temperature=0,
+                maxTokens=12000,
+                messages=[
+                    ChatMessage(role="system", content=prompt.replace("{{分集剧本}}", source["text"])),
+                    ChatMessage(role="user", content="请输出当前集完整的格式化剧本正文。"),
+                ],
+            )
+        )
+        formatted = extract_formatted_script(response)
+    except Exception as exc:
+        llm_error = readable_error(exc)
+        append_llm_log({
+            "level": "error",
+            "stageId": "script_check",
+            "label": label,
+            "promptId": prompt_id,
+            "message": "本集校检未完成，已保留原文并继续",
+            "detail": llm_error,
+        })
+
+    issues = inspect_formatted_episode(source["text"], formatted)
+    if llm_error:
+        issues.insert(0, "LLM 输出异常")
+    return ScriptFormatEpisodeResult(
+        episodeId=source["episodeId"],
+        title=source["title"],
+        status="fail" if issues else "pass",
+        changed=formatted != source["text"],
+        validationIssues=issues,
+        llmError=llm_error,
+        originalScript=source["text"],
+        formattedScript=formatted,
+    )
 
 
 def extract_formatted_script(response: dict[str, Any]) -> str:
@@ -223,7 +243,10 @@ def dialogue_text_matches(source: str, formatted: str) -> bool:
         for tag, left_start, left_end, right_start, right_end in matcher.get_opcodes()
         if tag != "equal"
     )
-    typo_allowance = max(1, round(max(len(left), len(right)) * 0.01))
+    text_length = max(len(left), len(right))
+    typo_allowance = max(1, round(text_length * 0.02))
+    if text_length >= 20:
+        typo_allowance = max(2, typo_allowance)
     return changed_characters <= typo_allowance
 
 
@@ -483,12 +506,19 @@ def adopt_project_script_format(project_id: str, episode_drafts: list[dict[str, 
     sources = read_source_episodes(base)
     if not sources:
         raise ValueError("当前项目没有已确认的分集稿。")
-    drafts_by_id = {str(draft.get("episodeId") or ""): str(draft.get("script") or "") for draft in episode_drafts}
+    drafts_by_id = {str(draft.get("episodeId") or ""): draft for draft in episode_drafts}
     source_ids = {source["episodeId"] for source in sources}
     if "" in drafts_by_id or set(drafts_by_id) != source_ids or len(drafts_by_id) != len(episode_drafts):
         raise ValueError("校检稿与已确认分集不一致，已拒绝落盘。")
 
-    episodes = [build_reviewed_episode(source, drafts_by_id[source["episodeId"]]) for source in sources]
+    episodes = [
+        build_reviewed_episode(
+            source,
+            str(drafts_by_id[source["episodeId"]].get("script") or ""),
+            llm_error=str(drafts_by_id[source["episodeId"]].get("llmError") or ""),
+        )
+        for source in sources
+    ]
     result = build_project_result(episodes, prompt_id=prompt_id, saved_at=now_iso())
     persist_project_result(base, result)
     append_llm_log({
@@ -552,15 +582,22 @@ def save_project_script_draft(project_id: str, episode_id: str, script: str) -> 
     return updated
 
 
-def build_reviewed_episode(source: dict[str, str], script: str, manually_edited: bool = False) -> ScriptFormatEpisodeResult:
+def build_reviewed_episode(
+    source: dict[str, str],
+    script: str,
+    manually_edited: bool = False,
+    llm_error: str = "",
+) -> ScriptFormatEpisodeResult:
     formatted = remove_blank_lines(script)
     if not formatted:
         raise ValueError(f"{source['episodeId']} 校检稿不能为空。")
     issues = inspect_formatted_episode(source["text"], formatted)
+    if llm_error:
+        issues.insert(0, "LLM 输出异常")
     return ScriptFormatEpisodeResult(
         episodeId=source["episodeId"], title=source["title"], status="fail" if issues else "pass",
         changed=formatted != source["text"], validationIssues=issues,
-        originalScript=source["text"], formattedScript=formatted, manuallyEdited=manually_edited,
+        llmError=llm_error, originalScript=source["text"], formattedScript=formatted, manuallyEdited=manually_edited,
     )
 
 

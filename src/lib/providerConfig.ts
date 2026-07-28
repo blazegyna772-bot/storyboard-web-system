@@ -1,4 +1,5 @@
 export type LlmProviderMode = "openai-compatible";
+export type ReasoningEffort = "default" | "none" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface LlmExecutorConfig {
   mode: LlmProviderMode;
@@ -10,6 +11,7 @@ export interface LlmExecutorConfig {
   apiKey?: string;
   hasApiKey: boolean;
   temperature: number;
+  reasoningEffort: ReasoningEffort;
   jsonMode: boolean;
 }
 

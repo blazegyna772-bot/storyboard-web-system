@@ -12,7 +12,6 @@ export function StoryArtifactReview({ nodeId, output }: { nodeId: StoryWorkflowN
   if (nodeId === "story_map") return <ReviewStoryMap data={data} />;
   if (nodeId === "character_summary") return <ReviewCharacterSummary data={data} />;
   if (nodeId === "continuity") return <ReviewContinuity data={data} />;
-  if (nodeId === "series_summary") return <ReviewSeriesSummary data={data} />;
   if (nodeId === "chapter_summary") return <ReviewChapterSummary data={data} />;
   if (nodeId === "episode_summary") return <ReviewEpisodeSummary data={data} />;
   if (nodeId === "scene_summary") return <ReviewSceneSummary data={data} />;
@@ -22,239 +21,80 @@ export function StoryArtifactReview({ nodeId, output }: { nodeId: StoryWorkflowN
 }
 
 function ReviewStoryMap({ data }: { data: Record<string, unknown> }) {
-  if (data.series_narrative || data.chapter_map) {
-    return (
-      <div className="story-artifact-review">
-        <ReviewHero title="剧情结构图" subtitle={textValue(data.series_narrative)} />
-        <ReviewSection title="生产章节">
-          <ChapterCardGrid rows={asArray(data.chapter_map).map(asRecord)} />
-        </ReviewSection>
-        <ReviewSection title="审阅提醒">
-          <BulletList items={asTextArray(data.review_notes)} emptyText="无审阅提醒。" />
-        </ReviewSection>
-      </div>
-    );
-  }
-  const globalTurns = asArray(data.global_turning_points).map(asRecord);
-  const emotionalCurve = globalTurns.length ? globalTurns : asArray(data.emotional_curve).map(asRecord);
-  const chapterMap = asArray(data.chapter_map).map(asRecord);
-  const keyTurns = globalTurns.length ? [] : asArray(data.key_turns).map(asRecord);
   return (
     <div className="story-artifact-review">
-      <ReviewHero
-        title={textValue(data.logline, "未生成一句话梗概")}
-        subtitle={textValue(data.mainline)}
-        tags={asTextArray(data.genre_tone_tags)}
-      />
-      <ReviewSection title={globalTurns.length ? "关键转折地图" : "全剧情绪曲线"}>
-        <TimelineList rows={emotionalCurve} leftKey="episode_hint" titleKey="event" detailKey={globalTurns.length ? "narrative_function" : "emotion_shift"} />
-      </ReviewSection>
-      <ReviewSection title="章节节点">
-        <ChapterCardGrid rows={chapterMap} />
-      </ReviewSection>
-      {keyTurns.length > 0 && (
-        <ReviewSection title="关键转折">
-          <SimpleTable
-            columns={[
-              ["episode_hint", "集数"],
-              ["turn", "转折"],
-              ["why_important", "作用"],
-            ]}
-            rows={keyTurns}
-          />
+      <ReviewHero title="全剧生产定位" subtitle={textValue(data.series_narrative)} />
+      <div className="review-two-col">
+        <ReviewSection title="题材与类型判断">
+          <PlainReviewText>{textValue(data.genre_analysis)}</PlainReviewText>
         </ReviewSection>
-      )}
+        <ReviewSection title="时代、地域与世界设定">
+          <PlainReviewText>{textValue(data.world_setting_analysis)}</PlainReviewText>
+        </ReviewSection>
+        <ReviewSection title="美术方向">
+          <PlainReviewText>{textValue(data.art_direction_analysis)}</PlainReviewText>
+        </ReviewSection>
+        <ReviewSection title="导演方向">
+          <PlainReviewText>{textValue(data.director_direction_analysis)}</PlainReviewText>
+        </ReviewSection>
+      </div>
+      <ReviewSection title="风格包选择参考">
+        <PlainReviewText>{textValue(data.style_pack_guidance)}</PlainReviewText>
+      </ReviewSection>
+      <ReviewSection title="生产章节">
+        <ChapterCardGrid rows={asArray(data.chapter_map).map(asRecord)} />
+      </ReviewSection>
     </div>
   );
 }
 
 function ReviewCharacterSummary({ data }: { data: Record<string, unknown> }) {
-  if (data.character_flows) {
-    return (
-      <div className="story-artifact-review">
-        <ReviewSection title="角色状态图">
-          <GenericObjectList rows={asArray(data.character_flows).map(asRecord)} />
-        </ReviewSection>
-        <ReviewSection title="审阅提醒">
-          <BulletList items={asTextArray(data.review_notes)} emptyText="无审阅提醒。" />
-        </ReviewSection>
-      </div>
-    );
-  }
-  const characters = asArray(data.main_characters).map(asRecord);
-  const relationships = asArray(data.relationship_map).map(asRecord);
-  const risks = asArray(data.character_risks_for_later).map(asRecord);
   return (
     <div className="story-artifact-review">
-      <ReviewSection title="主要角色档案">
+      <ReviewSection title="全集角色生产约束">
         <SimpleTable
           columns={[
-            ["name", "角色"],
-            ["role_function", "戏剧功能"],
-            ["core_desire", "核心欲望"],
-            ["performance_baseline", "表演底色"],
-            ["identity_changes", "身份变化"],
+            ["target", "角色"],
+            ["scope", "生效范围"],
+            ["note", "确定信息"],
           ]}
-          rows={characters}
-          className="character-review-table"
+          rows={asArray(data.character_constraints).map(asRecord)}
         />
-      </ReviewSection>
-      <ReviewSection title="身份视觉阶段">
-        <GenericObjectList rows={characters.flatMap((character) => asArray(character.identity_visual_stages).map((stage) => ({ name: character.name, ...asRecord(stage) })))} />
-      </ReviewSection>
-      <ReviewSection title="关系 / 认知变化">
-        <GenericObjectList
-          rows={characters.flatMap((character) => [
-            ...asArray(character.relationship_state_changes).map((item) => ({ name: character.name, type: "关系", ...asRecord(item) })),
-            ...asArray(character.knowledge_state_changes).map((item) => ({ name: character.name, type: "认知", ...asRecord(item) })),
-          ])}
-        />
-      </ReviewSection>
-      <ReviewSection title="关系变化">
-        {relationships.length ? <GenericObjectList rows={relationships} /> : <EmptyReviewText text="未输出关系变化。" />}
-      </ReviewSection>
-      <ReviewSection title="后续风险">
-        <GenericObjectList rows={risks} fallback={asTextArray(data.character_risks_for_later)} />
       </ReviewSection>
     </div>
   );
 }
 
 function ReviewContinuity({ data }: { data: Record<string, unknown> }) {
-  if (data.visual_continuities || data.space_flows || data.visual_tone_flows) {
-    return (
-      <div className="story-artifact-review">
-        <ReviewSection title="视觉资产状态">
-          <GenericObjectList rows={asArray(data.visual_continuities).map(asRecord)} fallback={asTextArray(data.visual_continuities)} />
-        </ReviewSection>
-        <div className="review-two-col">
-          <ReviewSection title="空间状态">
-            <GenericObjectList rows={asArray(data.space_flows).map(asRecord)} fallback={asTextArray(data.space_flows)} />
-          </ReviewSection>
-          <ReviewSection title="视觉影调">
-            <GenericObjectList rows={asArray(data.visual_tone_flows).map(asRecord)} fallback={asTextArray(data.visual_tone_flows)} />
-          </ReviewSection>
-        </div>
-        <ReviewSection title="审阅提醒">
-          <BulletList items={asTextArray(data.review_notes)} emptyText="无审阅提醒。" />
-        </ReviewSection>
-      </div>
-    );
-  }
   return (
     <div className="story-artifact-review">
-      <ReviewSection title="伏笔 / Callback">
+      <ReviewSection title="全集视觉连续性约束">
         <SimpleTable
           columns={[
-            ["setup_episode", "埋设"],
-            ["setup_text", "内容"],
-            ["payoff_episode", "回收"],
-            ["payoff_text", "回收方式"],
-            ["risk", "风险"],
+            ["target", "对象"],
+            ["scope", "生效范围"],
+            ["note", "连续状态"],
           ]}
-          rows={asArray(data.foreshadowing_callbacks).map(asRecord)}
+          rows={asArray(data.visual_continuity).map(asRecord)}
         />
       </ReviewSection>
-      <div className="review-two-col">
-        <ReviewSection title="视觉母题">
-          <GenericObjectList rows={asArray(data.visual_motifs).map(asRecord)} fallback={asTextArray(data.visual_motifs)} />
-        </ReviewSection>
-        <ReviewSection title="复现空间 / 道具">
-          <ReviewMiniBlock title="道具" items={asArray(data.recurring_props)} />
-          <ReviewMiniBlock title="空间" items={asArray(data.recurring_spaces)} />
-        </ReviewSection>
-      </div>
-      <ReviewSection title="资产变化风险">
-        <GenericObjectList rows={asArray(data.asset_change_risks).map(asRecord)} fallback={asTextArray(data.asset_change_risks)} />
-      </ReviewSection>
-      <ReviewSection title="复核优先级">
-        <BulletList items={asTextArray(data.review_priority)} emptyText="未输出复核优先级。" />
-      </ReviewSection>
-    </div>
-  );
-}
-
-function ReviewSeriesSummary({ data }: { data: Record<string, unknown> }) {
-  if (data.series_flow) {
-    const flow = asRecord(data.series_flow);
-    return (
-      <div className="story-artifact-review">
-        <ReviewHero title="全剧信息流汇总" subtitle={textValue(flow.narrative)} />
-        <ReviewSection title="章节图">
-          <ChapterCardGrid rows={asArray(data.chapter_map).map(asRecord)} />
-        </ReviewSection>
-        <ReviewSection title="全剧信息流">
-          <FlowReview flow={flow} />
-        </ReviewSection>
-        <ReviewSection title="审阅提醒">
-          <BulletList items={asTextArray(data.review_notes)} emptyText="无审阅提醒。" />
-        </ReviewSection>
-      </div>
-    );
-  }
-  const summary = asRecord(data.series_bible_summary);
-  const characterSummary = asRecord(data.character_summary || data.character_arc_summary);
-  const trackItems = asRecord(data.must_track_items);
-  return (
-    <div className="story-artifact-review">
-      <ReviewHero
-        title={textValue(summary.logline || data.logline, "全集概要")}
-        subtitle={textValue(summary.mainline || data.mainline)}
-        tags={asTextArray(summary.genre_tone_tags || data.genre_tone_tags)}
-      />
-      <ReviewSection title="章节图">
-        <ChapterCardGrid rows={asArray(data.chapter_map || summary.chapter_map).map(asRecord)} />
-      </ReviewSection>
-      <ReviewSection title="角色摘要">
-        <SimpleTable
-          columns={[
-            ["name", "角色"],
-            ["role_function", "戏剧功能"],
-            ["core_desire", "核心欲望"],
-            ["performance_baseline", "表演底色"],
-            ["identity_changes", "身份变化"],
-          ]}
-          rows={asArray(characterSummary.main_characters || data.character_summary || data.character_arc_summary).map(asRecord)}
-          className="character-review-table"
-        />
-      </ReviewSection>
-      <div className="review-two-col">
-        <ReviewSection title="伏笔 / 母题">
-          <ReviewMiniBlock title="伏笔" items={asArray(trackItems.foreshadowing_callbacks)} />
-          <ReviewMiniBlock title="视觉母题" items={asArray(trackItems.visual_motifs)} />
-        </ReviewSection>
-        <ReviewSection title="道具 / 空间 / 变化风险">
-          <ReviewMiniBlock title="道具" items={asArray(trackItems.recurring_props)} />
-          <ReviewMiniBlock title="空间" items={asArray(trackItems.recurring_spaces)} />
-          <ReviewMiniBlock title="变化风险" items={asArray(trackItems.asset_change_risks)} />
-        </ReviewSection>
-      </div>
     </div>
   );
 }
 
 function ReviewChapterSummary({ data }: { data: Record<string, unknown> }) {
-  if (data.chapter_flow) {
-    return (
-      <div className="story-artifact-review">
-        <ReviewHero title={`${textValue(data.chapter_id)} · ${textValue(data.episode_range)}`} subtitle={textValue(data.chapter_source_scope)} />
-        <ReviewSection title="章节信息流">
-          <FlowReview flow={asRecord(data.chapter_flow)} />
-        </ReviewSection>
-        <ReviewSection title="每集定位">
-          <GenericObjectList rows={asArray(data.episode_outline).map(asRecord)} />
-        </ReviewSection>
-        <ReviewSection title="审阅提醒">
-          <BulletList items={asTextArray(data.review_notes)} emptyText="无审阅提醒。" />
-        </ReviewSection>
-      </div>
-    );
-  }
-  const chapters = asArray(data.chapter_cards).map(asRecord);
   return (
     <div className="story-artifact-review">
-      <ReviewSection title="章节概要">
-        <ChapterCardGrid rows={chapters} showEpisodes />
+      <ReviewHero title={`${textValue(data.chapter_id)} · ${textValue(data.episode_range)}`} subtitle="章内跨集生产上下文" />
+      <ReviewSection title="生产上下文">
+        <SimpleTable
+          columns={[
+            ["target", "对象"],
+            ["scope", "生效范围"],
+            ["note", "有效上下文"],
+          ]}
+          rows={asArray(data.production_context).map(asRecord)}
+        />
       </ReviewSection>
     </div>
   );
@@ -567,56 +407,20 @@ function ReviewSection({ title, children }: { title: string; children: ReactNode
   );
 }
 
-function TimelineList({ rows, leftKey, titleKey, detailKey }: { rows: Record<string, unknown>[]; leftKey: string; titleKey: string; detailKey: string }) {
-  if (!rows.length) return <EmptyReviewText text="未输出。" />;
-  return (
-    <div className="review-timeline">
-      {rows.map((row, index) => (
-        <article key={`${textValue(row[leftKey], String(index + 1))}-${index}`}>
-          <strong>{textValue(row[leftKey], "-")}</strong>
-          <p>{textValue(row[titleKey])}</p>
-          <small>{textValue(row[detailKey])}</small>
-        </article>
-      ))}
-    </div>
-  );
-}
-
-function ChapterCardGrid({ rows, showEpisodes = false }: { rows: Record<string, unknown>[]; showEpisodes?: boolean }) {
+function ChapterCardGrid({ rows }: { rows: Record<string, unknown>[] }) {
   if (!rows.length) return <EmptyReviewText text="未输出章节信息。" />;
   return (
     <div className="chapter-review-grid">
-      {rows.map((row, index) => {
-        const episodes = asArray(row.episode_titles).map(asRecord);
-        return (
-          <article className="chapter-review-card" key={`${textValue(row.chapter_id, String(index + 1))}-${index}`}>
-            <div>
-              <strong>{textValue(row.chapter_name || row.chapter_id, `章节 ${index + 1}`)}</strong>
-              <span>{textValue(row.episode_range)}</span>
-            </div>
-            <p>{textValue(row.chapter_note || row.chapter_function)}</p>
-            <KeyValueReview
-              rows={[
-                ["位置", row.chapter_position],
-                ["情绪", row.emotional_tone],
-                ["母题/伏笔", row.required_motifs_or_foreshadowing],
-                ["结束钩子", row.chapter_end_hook || row.end_hook],
-              ]}
-            />
-            {showEpisodes && episodes.length > 0 && (
-              <div className="episode-title-list">
-                {episodes.map((episode, episodeIndex) => (
-                  <div key={`${textValue(episode.episode_id, String(episodeIndex + 1))}-${episodeIndex}`}>
-                    <strong>EP{textValue(episode.episode_id, String(episodeIndex + 1)).replace(/^EP/i, "")}</strong>
-                    <span>{textValue(episode.title)}</span>
-                    <small>{textValue(episode.one_line_synopsis)}</small>
-                  </div>
-                ))}
-              </div>
-            )}
-          </article>
-        );
-      })}
+      {rows.map((row, index) => (
+        <article className="chapter-review-card" key={`${textValue(row.chapter_id, String(index + 1))}-${index}`}>
+          <div>
+            <strong>{textValue(row.chapter_id, `章节 ${index + 1}`)}</strong>
+            <span>{textValue(row.episode_range)}</span>
+          </div>
+          <p>{textValue(row.chapter_note)}</p>
+          {textValue(row.visual_note) && <small>{textValue(row.visual_note)}</small>}
+        </article>
+      ))}
     </div>
   );
 }
@@ -677,15 +481,6 @@ function GenericObjectList({ rows, fallback = [] }: { rows: Record<string, unkno
           ))}
         </article>
       ))}
-    </div>
-  );
-}
-
-function ReviewMiniBlock({ title, items }: { title: string; items: unknown[] }) {
-  return (
-    <div className="review-mini-block">
-      <strong>{title}</strong>
-      {items.length ? <GenericObjectList rows={items.map(asRecord)} fallback={items.map((item) => textValue(item)).filter(Boolean)} /> : <EmptyReviewText text="未输出。" />}
     </div>
   );
 }

@@ -17,6 +17,7 @@ class LlmChatRequest(BaseModel):
     baseUrl: str | None = None
     apiKey: str | None = None
     temperature: float | None = None
+    reasoningEffort: str | None = None
     jsonMode: bool | None = None
     maxTokens: int | None = None
     stageId: str | None = None

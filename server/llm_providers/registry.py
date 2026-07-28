@@ -7,6 +7,7 @@ from server.storage.json_io import read_json
 
 
 SUPPORTED_LLM_PROTOCOLS = {"openai-chat-completions", "openai-responses"}
+SUPPORTED_REASONING_EFFORTS = {"default", "none", "low", "medium", "high", "xhigh", "max"}
 
 
 def list_llm_provider_catalogs() -> list[dict[str, Any]]:

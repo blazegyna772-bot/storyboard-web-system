@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from datetime import datetime, timezone
@@ -7,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from server.llm.models import ChatMessage, LlmChatRequest
 from server.llm.service import call_llm
@@ -15,12 +17,17 @@ from server.rulepacks.service import read_active_prompt_by_path
 from server.script_check.service import read_checked_episode_texts
 from server.storage.json_io import read_json, write_json
 from server.story_workflow.models import (
+    ChapterContextOutput,
+    CharacterConstraintsOutput,
     RunWorkflowAllBody,
     RunWorkflowNodeBody,
+    StoryMapOutput,
     UpdateWorkflowArtifactBody,
+    VisualContinuityOutput,
     WorkflowArtifact,
     WorkflowEpisodeRef,
     WorkflowNode,
+    WorkflowNodeId,
     WorkflowSceneRef,
     WorkflowState,
 )
@@ -31,64 +38,58 @@ CHAPTER_SUMMARY_DIR = "chapter_summary"
 EPISODE_SCENE_PROMPT_PATH = "story_workflow_episode_summary_integrated/prompt.md"
 EPISODE_SCOPED_NODES = {"episode_summary"}
 SCENE_SCOPED_NODES = {"scene_summary", "storyboard_design", "video_prompt"}
-
-
+PLANNING_PROMPT_VARIABLES: dict[str, tuple[str, ...]] = {
+    "story_map": ("目标章节数", "章节划分统计", "全集剧本"),
+    "character_summary": ("生产章节划分", "全集剧本"),
+    "continuity": ("生产章节划分", "全集剧本"),
+    "chapter_summary": ("当前章节编号", "全集生产约束", "当前章节剧本"),
+}
 NODES: list[WorkflowNode] = [
     WorkflowNode(
         id="story_map",
-        title="剧情结构图",
+        title="全剧生产定位",
         page="planning",
         scope="全剧",
         inputSummary="全集剧本",
-        outputSummary="生产章节划分、全剧剧情结构",
+        outputSummary="供人审阅的项目风格研判，以及完整、连续的生产章节范围",
         promptPath="story_workflow_story_map/prompt.md",
     ),
     WorkflowNode(
         id="character_summary",
-        title="角色状态图",
+        title="全集角色生产约束",
         page="planning",
         scope="全剧",
-        inputSummary="全集剧本 + 剧情结构图",
-        outputSummary="角色身份、处境、关系、认知等剧情状态变化",
+        inputSummary="全集剧本 + 生产章节划分",
+        outputSummary="跨章角色事实、身份逻辑和角色版本生产约束",
         promptPath="story_workflow_character_summary/prompt.md",
         dependsOn=["story_map"],
     ),
     WorkflowNode(
         id="continuity",
-        title="视觉资产状态图",
+        title="全集视觉连续性约束",
         page="planning",
         scope="全剧",
-        inputSummary="全集剧本 + 剧情结构图",
-        outputSummary="线索道具、重要空间、视觉影调的跨集状态变化",
+        inputSummary="全集剧本 + 生产章节划分",
+        outputSummary="关键道具和场景的跨章、跨集视觉连续性",
         promptPath="story_workflow_continuity/prompt.md",
         dependsOn=["story_map"],
     ),
     WorkflowNode(
-        id="series_summary",
-        title="全剧信息流汇总",
-        page="planning",
-        scope="全剧",
-        inputSummary="剧情结构图 + 角色状态图 + 视觉资产状态图",
-        outputSummary="程序机械合并上游全剧产物，不理解剧情",
-        promptPath="story_workflow_series_summary/prompt.md",
-        dependsOn=["story_map", "character_summary", "continuity"],
-    ),
-    WorkflowNode(
         id="chapter_summary",
-        title="章节概要",
+        title="章节生产上下文",
         page="planning",
         scope="章节",
-        inputSummary="当前章节剧本 + 全剧信息流汇总",
-        outputSummary="章节级信息流、集级定位、跨集视觉连续性",
+        inputSummary="当前章节剧本 + 全集生产约束",
+        outputSummary="单集局部视角无法稳定判断的章内跨集生产上下文",
         promptPath="story_workflow_chapter_summary/prompt.md",
-        dependsOn=["series_summary"],
+        dependsOn=["story_map", "character_summary", "continuity"],
     ),
     WorkflowNode(
         id="episode_summary",
         title="单集概要",
         page="storyboard",
         scope="单集",
-        inputSummary="本集剧本 + 当前章节概要 + 前后集概要",
+        inputSummary="本集剧本 + 当前章节生产上下文 + 前后集概要",
         outputSummary="单集信息流；集场一体模式下输出场次概要",
         promptPath="story_workflow_episode_summary/prompt.md",
         dependsOn=["chapter_summary"],
@@ -183,6 +184,7 @@ async def run_workflow_node(project_id: str, body: RunWorkflowNodeBody) -> Workf
 
     state = get_workflow_state(project_id)
     context_artifacts = workflow_artifacts_for_context(base, state.artifacts, body.episodeId, body.sceneId)
+    require_node_dependencies(node, context_artifacts)
     variables = build_node_variables(base, script, episodes, context_artifacts, body)
     input_summary = summarize_variables_for_log(variables, node)
     chapter_ref = select_chapter_ref(
@@ -207,21 +209,8 @@ async def run_workflow_node(project_id: str, body: RunWorkflowNodeBody) -> Workf
     else:
         write_workflow_meta(base, running_artifact)
 
-    if node.id == "series_summary":
-        output = build_series_mechanical_summary(state.artifacts)
-        artifact = WorkflowArtifact(
-            nodeId=node.id,
-            title=node.title,
-            status="done",
-            updatedAt=now_iso(),
-            inputSummary=input_summary,
-            output=output,
-            rawText=json.dumps(output, ensure_ascii=False, indent=2),
-        )
-        write_workflow_output(base, artifact)
-        return artifact
-
     prompt, prompt_version_id = read_node_prompt(node, body.executionMode)
+    require_prompt_variables(node, prompt)
     system_prompt = render_template(prompt, variables)
     user_prompt = build_user_prompt(node, variables)
 
@@ -232,7 +221,7 @@ async def run_workflow_node(project_id: str, body: RunWorkflowNodeBody) -> Workf
                 label=node.title,
                 promptId=prompt_version_id,
                 jsonMode=True,
-                maxTokens=body.maxTokens or default_max_tokens(node.id),
+                maxTokens=body.maxTokens,
                 messages=[
                     ChatMessage(role="system", content=system_prompt),
                     ChatMessage(role="user", content=user_prompt),
@@ -241,8 +230,10 @@ async def run_workflow_node(project_id: str, body: RunWorkflowNodeBody) -> Workf
         )
         content = extract_response_content(response)
         parsed = parse_json_text(content)
+        if node.id in {"story_map", "character_summary", "continuity"}:
+            parsed = normalize_planning_output(node.id, parsed, episodes)
         if node.id == "chapter_summary":
-            parsed = normalize_chapter_summary_output(parsed, chapter_ref)
+            parsed = normalize_chapter_summary_output(parsed, chapter_ref, episodes)
             artifact = WorkflowArtifact(
                 nodeId=node.id,
                 title=node.title,
@@ -317,39 +308,44 @@ async def run_workflow_node(project_id: str, body: RunWorkflowNodeBody) -> Workf
 async def run_workflow_all(project_id: str, body: RunWorkflowAllBody) -> list[WorkflowArtifact]:
     node_ids = body.nodeIds or [node.id for node in NODES]
     artifacts: list[WorkflowArtifact] = []
-    for node_id in node_ids:
-        if node_id == "chapter_summary":
-            chapter_ids = body.chapterIds or workflow_chapter_ids(project_id)
-            if chapter_ids:
-                for chapter_id in chapter_ids:
-                    artifact = await run_workflow_node(
-                        project_id,
-                        RunWorkflowNodeBody(
-                            nodeId=node_id,
-                            episodeId=body.episodeId,
-                            sceneId=body.sceneId,
-                            chapterId=chapter_id,
-                            executionMode=body.executionMode,
-                            maxTokens=body.maxTokens,
-                            targetChapterCount=body.targetChapterCount,
-                        ),
-                    )
-                    artifacts.append(artifact)
-                continue
-        artifact = await run_workflow_node(
-            project_id,
-            RunWorkflowNodeBody(
-                nodeId=node_id,
-                episodeId=body.episodeId,
-                sceneId=body.sceneId,
-                chapterId=body.chapterId,
-                executionMode=body.executionMode,
-                maxTokens=body.maxTokens,
-                targetChapterCount=body.targetChapterCount,
-            ),
-        )
-        artifacts.append(artifact)
+    pending = list(dict.fromkeys(node_ids))
+
+    if "story_map" in pending:
+        artifacts.append(await run_workflow_node(project_id, workflow_node_body("story_map", body)))
+        pending.remove("story_map")
+
+    parallel_series_nodes = [node_id for node_id in ("character_summary", "continuity") if node_id in pending]
+    if parallel_series_nodes:
+        artifacts.extend(await asyncio.gather(*[
+            run_workflow_node(project_id, workflow_node_body(node_id, body))
+            for node_id in parallel_series_nodes
+        ]))
+        pending = [node_id for node_id in pending if node_id not in parallel_series_nodes]
+
+    if "chapter_summary" in pending:
+        chapter_ids = body.chapterIds or workflow_chapter_ids(project_id)
+        if chapter_ids:
+            artifacts.extend(await asyncio.gather(*[
+                run_workflow_node(project_id, workflow_node_body("chapter_summary", body, chapter_id=chapter_id))
+                for chapter_id in chapter_ids
+            ]))
+        pending.remove("chapter_summary")
+
+    for node_id in pending:
+        artifacts.append(await run_workflow_node(project_id, workflow_node_body(node_id, body)))
     return artifacts
+
+
+def workflow_node_body(node_id: WorkflowNodeId, body: RunWorkflowAllBody, chapter_id: str | None = None) -> RunWorkflowNodeBody:
+    return RunWorkflowNodeBody(
+        nodeId=node_id,
+        episodeId=body.episodeId,
+        sceneId=body.sceneId,
+        chapterId=chapter_id if chapter_id is not None else body.chapterId,
+        executionMode=body.executionMode,
+        maxTokens=body.maxTokens,
+        targetChapterCount=body.targetChapterCount,
+    )
 
 
 def workflow_chapter_ids(project_id: str) -> list[str]:
@@ -371,7 +367,9 @@ def update_workflow_artifact(project_id: str, node_id: str, body: UpdateWorkflow
         raise HTTPException(status_code=404, detail="Workflow node not found")
     root = require_active_root()
     project = read_project(root, project_id, include_script=False)
-    base = project_dir(root, project) / "artifacts" / WORKFLOW_DIR
+    project_base = project_dir(root, project)
+    base = project_base / "artifacts" / WORKFLOW_DIR
+    episodes = read_checked_episode_texts(project_base)
     base.mkdir(parents=True, exist_ok=True)
     raw_text = body.rawText.strip() or json.dumps(body.output, ensure_ascii=False, indent=2)
     output = body.output
@@ -389,9 +387,11 @@ def update_workflow_artifact(project_id: str, node_id: str, body: UpdateWorkflow
     if node.id == "chapter_summary":
         chapter_id = normalize_chapter_id(body.chapterId or first_chapter_id(output))
         chapter_ref = {"chapter_id": chapter_id, "episode_range": chapter_card_episode_range(output), "episode_ids": []}
-        artifact.output = normalize_chapter_summary_output(output, chapter_ref)
+        artifact.output = normalize_chapter_summary_output(output, chapter_ref, episodes)
         write_chapter_summary_output(base, node, chapter_ref, artifact)
         return artifact
+    if node.id in {"story_map", "character_summary", "continuity"}:
+        artifact.output = normalize_planning_output(node.id, output, episodes)
     if is_scoped_workflow_node(node.id):
         write_scoped_workflow_output(base, artifact, body.episodeId, body.sceneId)
         return artifact
@@ -529,6 +529,18 @@ def read_workflow_artifact_from_paths(node: WorkflowNode, output_path: Path, met
     else:
         output = output_data
 
+    if not is_current_workflow_output(node.id, output):
+        return WorkflowArtifact(
+            nodeId=node.id,
+            title=node.title,
+            status="idle",
+            updatedAt=str(meta_data.get("updatedAt") or ""),
+            inputSummary="旧格式产物未载入，请按当前管线重新执行",
+            output={},
+            rawText=str(meta_data.get("rawText") or json.dumps(output, ensure_ascii=False, indent=2)),
+            error="旧格式产物已停用",
+        )
+
     status = meta_data.get("status") if meta_data.get("status") in {"idle", "running", "done", "error"} else "done"
     return WorkflowArtifact(
         nodeId=node.id,
@@ -552,9 +564,49 @@ def build_workflow_artifact(base: Path, **updates: Any) -> WorkflowArtifact:
     return WorkflowArtifact(output=output, **updates)
 
 
+def is_current_workflow_output(node_id: str, output: dict[str, Any]) -> bool:
+    required_keys = {
+        "story_map": (
+            "series_narrative",
+            "genre_analysis",
+            "world_setting_analysis",
+            "art_direction_analysis",
+            "director_direction_analysis",
+            "style_pack_guidance",
+            "chapter_map",
+        ),
+        "character_summary": ("character_constraints",),
+        "continuity": ("visual_continuity",),
+        "chapter_summary": ("production_context",),
+    }
+    required = required_keys.get(node_id)
+    return not required or all(key in output for key in required)
+
+
 def write_workflow_output(base: Path, artifact: WorkflowArtifact) -> None:
     write_json(base / f"{artifact.nodeId}.json", artifact.output)
     write_workflow_meta(base, artifact)
+    if artifact.nodeId == "story_map":
+        remove_stale_chapter_summaries(base, artifact.output)
+
+
+def remove_stale_chapter_summaries(base: Path, story_map_output: dict[str, Any]) -> None:
+    chapter_ids = {
+        normalize_chapter_id(chapter.get("chapter_id"))
+        for chapter in as_list(story_map_output.get("chapter_map"))
+        if as_dict(chapter)
+    }
+    allowed_names = {
+        name
+        for chapter_id in chapter_ids
+        for name in (chapter_file_name(chapter_id), chapter_meta_name(chapter_id))
+    }
+    directory = chapter_summary_dir(base)
+    if not directory.exists():
+        return
+    for path in directory.glob("chapter_summary_*.json"):
+        if path.name not in allowed_names and path.is_file():
+            path.unlink()
 
 
 def write_workflow_meta(base: Path, artifact: WorkflowArtifact) -> None:
@@ -627,54 +679,130 @@ def read_chapter_summary_meta_file(base: Path, chapter_id: str) -> dict[str, Any
 
 
 def first_chapter_id(output: dict[str, Any]) -> str:
-    cards = as_list(output.get("chapter_cards"))
-    if cards:
-        card = as_dict(cards[0])
-        if card.get("chapter_id"):
-            return normalize_chapter_id(card.get("chapter_id"))
     return normalize_chapter_id(output.get("chapter_id"))
 
 
-def normalize_chapter_summary_output(parsed: dict[str, Any], chapter_ref: dict[str, Any]) -> dict[str, Any]:
-    chapter_id = normalize_chapter_id(chapter_ref.get("chapter_id"))
-    if parsed.get("chapter_flow") or parsed.get("episode_outline"):
-        output = {key: value for key, value in parsed.items() if key != "chapter_review_risks"}
-        output["chapter_id"] = chapter_id
-        output.setdefault("chapter_source_scope", text_value(chapter_ref.get("chapter_name")))
-        output.setdefault("episode_range", chapter_ref.get("episode_range") or "")
-        output.setdefault("chapter_flow", {})
-        output.setdefault("episode_outline", [])
-        output.setdefault("review_notes", [])
-        return output
+def normalize_planning_output(node_id: str, parsed: dict[str, Any], episodes: list[dict[str, str]]) -> dict[str, Any]:
+    try:
+        if node_id == "story_map":
+            output = StoryMapOutput.model_validate(parsed).model_dump()
+            return normalize_story_map_output(output, episodes)
+        if node_id == "character_summary":
+            output = CharacterConstraintsOutput.model_validate(parsed).model_dump()
+            output["character_constraints"] = normalize_scoped_contexts(
+                output.get("character_constraints"), episodes, "character_constraints"
+            )
+            return output
+        if node_id == "continuity":
+            output = VisualContinuityOutput.model_validate(parsed).model_dump()
+            output["visual_continuity"] = normalize_scoped_contexts(
+                output.get("visual_continuity"), episodes, "visual_continuity"
+            )
+            return output
+    except ValidationError as exc:
+        raise ValueError(f"{require_node(node_id).title}输出字段不符合当前结构：{first_validation_error(exc)}") from exc
+    raise ValueError(f"Unsupported planning node: {node_id}")
 
-    incoming_cards = as_list(parsed.get("chapter_cards"))
-    card = as_dict(incoming_cards[0]) if incoming_cards else parsed
-    chapter_flow = {
-        "narrative": text_value(card.get("chapter_function") or card.get("chapter_note")),
-        "character_state": "",
-        "asset_refs": [],
-        "space_state": "",
-        "visual_tone": text_value(card.get("emotional_tone")),
-        "continuity": normalize_continuity_items(card.get("required_motifs_or_foreshadowing")),
-    }
-    episode_outline = []
-    for item in as_list(card.get("episode_titles")):
-        episode = as_dict(item)
-        if not episode:
-            continue
-        episode_outline.append({
-            "episode_id": text_value(episode.get("episode_id")),
-            "episode_position": "",
-            "episode_note": text_value(episode.get("one_line_synopsis") or episode.get("title")),
+
+def normalize_story_map_output(output: dict[str, Any], episodes: list[dict[str, str]]) -> dict[str, Any]:
+    actual_ids = [episode["episodeId"] for episode in episodes]
+    chapter_map: list[dict[str, str]] = []
+    covered_ids: list[str] = []
+    for index, raw_chapter in enumerate(as_list(output.get("chapter_map")), start=1):
+        chapter = as_dict(raw_chapter)
+        episode_ids = episode_ids_from_range(text_value(chapter.get("episode_range")), episodes)
+        if not episode_ids:
+            raise ValueError(f"生产章节划分第 {index} 章没有有效集数范围。")
+        covered_ids.extend(episode_ids)
+        chapter_map.append({
+            "chapter_id": f"chapter_{index:02d}",
+            "episode_range": episode_range_text(episode_ids),
+            "chapter_note": text_value(chapter.get("chapter_note")),
+            "visual_note": text_value(chapter.get("visual_note")),
         })
+    if covered_ids != actual_ids:
+        missing = [episode_id for episode_id in actual_ids if episode_id not in covered_ids]
+        repeated = sorted({episode_id for episode_id in covered_ids if covered_ids.count(episode_id) > 1})
+        details = []
+        if missing:
+            details.append(f"遗漏 {', '.join(missing)}")
+        if repeated:
+            details.append(f"重复 {', '.join(repeated)}")
+        if not details:
+            details.append("章节顺序与剧本集数顺序不一致")
+        raise ValueError(f"生产章节划分未完整、连续覆盖全集：{'；'.join(details)}。")
     return {
-        "chapter_id": chapter_id,
-        "chapter_source_scope": text_value(card.get("chapter_name") or chapter_ref.get("chapter_name")),
-        "episode_range": text_value(card.get("episode_range") or chapter_ref.get("episode_range")),
-        "chapter_flow": chapter_flow,
-        "episode_outline": episode_outline,
-        "review_notes": as_list(parsed.get("review_notes") or parsed.get("chapter_review_risks")),
+        "series_narrative": text_value(output.get("series_narrative")),
+        "genre_analysis": text_value(output.get("genre_analysis")),
+        "world_setting_analysis": text_value(output.get("world_setting_analysis")),
+        "art_direction_analysis": text_value(output.get("art_direction_analysis")),
+        "director_direction_analysis": text_value(output.get("director_direction_analysis")),
+        "style_pack_guidance": text_value(output.get("style_pack_guidance")),
+        "chapter_map": chapter_map,
     }
+
+
+def normalize_chapter_summary_output(
+    parsed: dict[str, Any],
+    chapter_ref: dict[str, Any],
+    episodes: list[dict[str, str]],
+) -> dict[str, Any]:
+    chapter_id = normalize_chapter_id(chapter_ref.get("chapter_id"))
+    episode_ids = [text_value(item) for item in as_list(chapter_ref.get("episode_ids")) if text_value(item)]
+    if not episode_ids:
+        episode_ids = episode_ids_from_range(text_value(chapter_ref.get("episode_range")), episodes)
+    episode_range = episode_range_text(episode_ids)
+    try:
+        output = ChapterContextOutput.model_validate(parsed).model_dump()
+    except ValidationError as exc:
+        raise ValueError(f"章节生产上下文输出字段不符合当前结构：{first_validation_error(exc)}") from exc
+    output["chapter_id"] = chapter_id
+    output["episode_range"] = episode_range
+    output["production_context"] = normalize_scoped_contexts(
+        output.get("production_context"), episodes, "production_context", allowed_episode_ids=set(episode_ids)
+    )
+    return output
+
+
+def normalize_scoped_contexts(
+    value: Any,
+    episodes: list[dict[str, str]],
+    field_name: str,
+    allowed_episode_ids: set[str] | None = None,
+) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for index, item in enumerate(as_list(value), start=1):
+        record = as_dict(item)
+        target = text_value(record.get("target"))
+        scope_ids = episode_ids_from_range(text_value(record.get("scope")), episodes)
+        note = text_value(record.get("note"))
+        if not target or not scope_ids or not note:
+            raise ValueError(f"{field_name} 第 {index} 项必须包含有效 target、scope 和 note。")
+        if allowed_episode_ids is not None and not set(scope_ids).issubset(allowed_episode_ids):
+            raise ValueError(f"{field_name} 第 {index} 项范围超出当前章节：{episode_range_text(scope_ids)}。")
+        normalized_scope = episode_range_text(scope_ids)
+        key = (target, normalized_scope, note)
+        if key in seen:
+            continue
+        seen.add(key)
+        normalized.append({"target": target, "scope": normalized_scope, "note": note})
+    return normalized
+
+
+def episode_range_text(episode_ids: list[str]) -> str:
+    if not episode_ids:
+        return ""
+    if len(episode_ids) == 1:
+        return episode_ids[0]
+    return f"{episode_ids[0]}-{episode_ids[-1]}"
+
+
+def first_validation_error(exc: ValidationError) -> str:
+    error = exc.errors()[0] if exc.errors() else {}
+    location = ".".join(str(item) for item in error.get("loc", []))
+    message = str(error.get("msg") or "字段错误")
+    return f"{location}: {message}" if location else message
 
 
 def read_chapter_summary_meta(base: Path, chapter_id: str) -> dict[str, Any]:
@@ -700,7 +828,6 @@ def write_chapter_summary_meta(base: Path, node: WorkflowNode, chapter_ref: dict
 
 def write_chapter_summary_output(base: Path, node: WorkflowNode, chapter_ref: dict[str, Any], artifact: WorkflowArtifact) -> None:
     chapter_id = normalize_chapter_id(chapter_ref.get("chapter_id"))
-    artifact.output = normalize_chapter_summary_output(artifact.output, {**chapter_ref, "chapter_id": chapter_id})
     write_json(chapter_summary_path(base, chapter_id), artifact.output)
     write_chapter_summary_meta(base, node, {**chapter_ref, "chapter_id": chapter_id}, artifact)
 
@@ -711,6 +838,17 @@ def read_single_chapter_summary_artifact(base: Path, node: WorkflowNode, chapter
     meta = read_chapter_summary_meta_file(base, normalized_id)
     if not output and not meta:
         return None
+    if output and not is_current_workflow_output(node.id, output):
+        return WorkflowArtifact(
+            nodeId=node.id,
+            title=node.title,
+            status="idle",
+            updatedAt=str(meta.get("updatedAt") or ""),
+            inputSummary="旧格式产物未载入，请按当前管线重新执行",
+            output={},
+            rawText=str(meta.get("rawText") or json.dumps(output, ensure_ascii=False, indent=2)),
+            error="旧格式产物已停用",
+        )
     status = meta.get("status") if meta.get("status") in {"idle", "running", "done", "error"} else ("done" if output else "idle")
     return WorkflowArtifact(
         nodeId=node.id,
@@ -725,33 +863,15 @@ def read_single_chapter_summary_artifact(base: Path, node: WorkflowNode, chapter
 
 
 def chapter_card_episode_range(output: dict[str, Any]) -> str:
-    if output.get("episode_range"):
-        return str(output.get("episode_range") or "")
-    card = as_dict(next(iter(as_list(output.get("chapter_cards"))), {}))
-    return str(card.get("episode_range") or "")
+    return text_value(output.get("episode_range"))
 
 
-def build_series_mechanical_summary(artifacts: dict[str, WorkflowArtifact]) -> dict[str, Any]:
-    story_map = artifacts.get("story_map").output if artifacts.get("story_map") else {}
-    character_summary = artifacts.get("character_summary").output if artifacts.get("character_summary") else {}
-    continuity = artifacts.get("continuity").output if artifacts.get("continuity") else {}
-    story_map = story_map if isinstance(story_map, dict) else {}
-    character_summary = character_summary if isinstance(character_summary, dict) else {}
-    continuity = continuity if isinstance(continuity, dict) else {}
-    review_notes: list[Any] = []
-    for output in (story_map, character_summary, continuity):
-        review_notes.extend(as_list(output.get("review_notes")))
+def build_series_constraints(artifacts: dict[str, WorkflowArtifact]) -> dict[str, Any]:
+    character_output = artifacts.get("character_summary").output if artifacts.get("character_summary") else {}
+    continuity_output = artifacts.get("continuity").output if artifacts.get("continuity") else {}
     return {
-        "series_flow": {
-            "narrative": text_value(story_map.get("series_narrative") or story_map.get("mainline")),
-            "character_state": character_summary.get("character_flows") or character_summary.get("main_characters") or "",
-            "asset_refs": [],
-            "space_state": continuity.get("space_flows") or continuity.get("recurring_spaces") or "",
-            "visual_tone": continuity.get("visual_tone_flows") or continuity.get("visual_motifs") or "",
-            "continuity": continuity.get("visual_continuities") or continuity.get("asset_change_risks") or [],
-        },
-        "chapter_map": story_map.get("chapter_map", []),
-        "review_notes": review_notes,
+        "character_constraints": as_list(as_dict(character_output).get("character_constraints")),
+        "visual_continuity": as_list(as_dict(continuity_output).get("visual_continuity")),
     }
 
 
@@ -760,6 +880,28 @@ def require_node(node_id: str) -> WorkflowNode:
     if not node:
         raise HTTPException(status_code=500, detail=f"Missing workflow node: {node_id}")
     return node
+
+
+def require_node_dependencies(node: WorkflowNode, artifacts: dict[str, WorkflowArtifact]) -> None:
+    required_output_keys = {
+        "story_map": "chapter_map",
+        "character_summary": "character_constraints",
+        "continuity": "visual_continuity",
+        "chapter_summary": "production_context",
+    }
+    missing = []
+    for dependency_id in node.dependsOn:
+        artifact = artifacts.get(dependency_id)
+        required_key = required_output_keys.get(dependency_id)
+        if (
+            not artifact
+            or artifact.status != "done"
+            or not artifact.output
+            or (required_key and required_key not in artifact.output)
+        ):
+            missing.append(require_node(dependency_id).title)
+    if missing:
+        raise ValueError(f"请先按当前管线重新完成前置节点：{'、'.join(missing)}。")
 
 
 def normalize_episode_scene_output(parsed: dict[str, Any], variables: dict[str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -904,10 +1046,12 @@ def build_node_variables(
     chapter_ref = select_chapter_ref(artifacts, episodes, selected_episode["episodeId"], body.chapterId)
     chapter_script = build_chapter_script(episodes, chapter_ref)
     current_chapter_summary = chapter_summary_output_text(base, chapter_ref["chapter_id"])
+    series_constraints = build_series_constraints(artifacts)
     current_block_plan = video_block_plan_text_for_scene(artifacts, selected_episode["episodeId"], selected_scene["sceneId"], body)
     return {
         "全集剧本": script,
         "目标章节数": target_chapter_count_text(body.targetChapterCount),
+        "章节划分统计": chapter_partition_stats(episodes),
         "当前章节剧本": chapter_script,
         "当前集剧本": selected_episode["text"],
         "当前场剧本": selected_scene["text"],
@@ -918,11 +1062,11 @@ def build_node_variables(
         "当前集场次列表": "\n".join(f"{scene['sceneId']}：{scene['title']}" for scene in scenes),
         "前后集概要": f"上一集：{previous_episode}\n下一集：{next_episode}",
         "前后场概要": f"上一场：{previous_scene}\n下一场：{next_scene}",
-        "剧情地图": artifact_text(artifacts, "story_map"),
+        "生产章节划分": production_chapter_map_text(artifacts),
         "角色概要": artifact_text(artifacts, "character_summary"),
         "信息连续性": artifact_text(artifacts, "continuity"),
-        "全集概要": artifact_text(artifacts, "series_summary"),
-        "当前章节概要": current_chapter_summary,
+        "全集生产约束": json.dumps(series_constraints, ensure_ascii=False, indent=2),
+        "当前章节生产上下文": current_chapter_summary,
         "当前单集概要": artifact_text(artifacts, "episode_summary"),
         "当前场次概要": scene_summary_text_for_scene(artifacts, selected_scene["sceneId"]),
         "当前分块规划": current_block_plan,
@@ -1036,10 +1180,8 @@ def build_episode_refs(episodes: list[dict[str, str]]) -> list[WorkflowEpisodeRe
 
 
 def build_user_prompt(node: WorkflowNode, variables: dict[str, str]) -> str:
-    if node.id in {"story_map", "character_summary", "continuity"}:
-        return "请根据系统提示处理全集剧本。"
-    if node.id == "chapter_summary":
-        return f"请输出 {variables['当前章节编号']} 的章节概要。"
+    if node.id in {"story_map", "character_summary", "continuity", "chapter_summary"}:
+        return "请严格按照系统提示处理输入，只输出规定的 JSON。"
     if node.id == "episode_summary":
         return f"请输出 {variables['当前集编号']} 的集级或集场一体产物。"
     if node.id in {"scene_summary", "storyboard_design"}:
@@ -1047,6 +1189,16 @@ def build_user_prompt(node: WorkflowNode, variables: dict[str, str]) -> str:
     if node.id == "video_prompt":
         return "请根据当前分块规划中的 video_blocks 输出 video_prompts；只输出 JSON。"
     return "请根据系统提示输出结果。"
+
+
+def require_prompt_variables(node: WorkflowNode, prompt: str) -> None:
+    required = PLANNING_PROMPT_VARIABLES.get(node.id, ())
+    missing = [name for name in required if "{{" + name + "}}" not in prompt]
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{node.title} Prompt 缺少必需变量：{', '.join(missing)}。请切换到当前官方版本或补齐变量。",
+        )
 
 
 def target_chapter_count_text(value: int | None) -> str:
@@ -1059,6 +1211,12 @@ def target_chapter_count_text(value: int | None) -> str:
     if count <= 0:
         return "未指定"
     return str(min(count, 99))
+
+
+def chapter_partition_stats(episodes: list[dict[str, str]]) -> str:
+    rows = [f"{episode['episodeId']}：{len(episode['text'])}字" for episode in episodes]
+    total = sum(len(episode["text"]) for episode in episodes)
+    return f"全文：{total}字\n" + "\n".join(rows)
 
 
 def render_template(template: str, variables: dict[str, str]) -> str:
@@ -1289,17 +1447,16 @@ def select_chapter_ref(
 
 
 def extract_chapter_map(artifacts: dict[str, WorkflowArtifact]) -> list[dict[str, Any]]:
-    series_summary = artifacts.get("series_summary").output if artifacts.get("series_summary") else {}
     story_map = artifacts.get("story_map").output if artifacts.get("story_map") else {}
-    candidates = []
-    if isinstance(series_summary, dict):
-        candidates = as_list(series_summary.get("chapter_map"))
-        summary = as_dict(series_summary.get("series_bible_summary"))
-        if not candidates:
-            candidates = as_list(summary.get("chapter_map"))
-    if not candidates and isinstance(story_map, dict):
-        candidates = as_list(story_map.get("chapter_map"))
+    candidates = as_list(story_map.get("chapter_map")) if isinstance(story_map, dict) else []
     return [as_dict(item) for item in candidates if as_dict(item)]
+
+
+def production_chapter_map_text(artifacts: dict[str, WorkflowArtifact]) -> str:
+    chapter_map = extract_chapter_map(artifacts)
+    if not chapter_map:
+        return ""
+    return json.dumps({"chapter_map": chapter_map}, ensure_ascii=False, indent=2)
 
 
 def normalize_chapter_ref(chapter: dict[str, Any], episodes: list[dict[str, str]], fallback_episode_id: str) -> dict[str, Any]:
@@ -1310,8 +1467,7 @@ def normalize_chapter_ref(chapter: dict[str, Any], episodes: list[dict[str, str]
         episode_ids = [fallback_episode_id]
     return {
         "chapter_id": chapter_id,
-        "chapter_name": chapter.get("chapter_name") or chapter.get("chapter_title") or "",
-        "chapter_function": chapter.get("chapter_function") or "",
+        "chapter_name": chapter.get("chapter_note") or "",
         "episode_range": episode_range,
         "episode_ids": episode_ids,
     }
@@ -1371,26 +1527,23 @@ def parse_json_text(text: str) -> dict[str, Any]:
 
 def summarize_variables_for_log(variables: dict[str, str], node: WorkflowNode) -> str:
     keys_by_node = {
-        "story_map": ["全集剧本", "目标章节数"],
-        "character_summary": ["全集剧本", "剧情地图"],
-        "continuity": ["全集剧本", "剧情地图"],
-        "series_summary": ["剧情地图", "角色概要", "信息连续性"],
-        "chapter_summary": ["当前章节剧本", "全集概要"],
-        "episode_summary": ["当前集剧本", "当前章节概要", "前后集概要"],
+        "story_map": ["全集剧本", "目标章节数", "章节划分统计"],
+        "character_summary": ["全集剧本", "生产章节划分"],
+        "continuity": ["全集剧本", "生产章节划分"],
+        "chapter_summary": ["当前章节剧本", "全集生产约束"],
+        "episode_summary": ["当前集剧本", "当前章节生产上下文", "前后集概要"],
         "scene_summary": ["当前场剧本", "当前单集概要", "前后场概要"],
         "storyboard_design": ["当前场剧本", "当前场次概要", "资产真源"],
         "video_prompt": ["当前分块规划", "当前场次概要", "上一块视频提示词", "资产真源"],
     }
     keys = keys_by_node.get(node.id, [])
-    return " / ".join(f"{key}:{len(variables.get(key, ''))}字" for key in keys if variables.get(key))
-
-
-def default_max_tokens(node_id: str) -> int:
-    if node_id in {"story_map", "character_summary", "continuity"}:
-        return 12000
-    if node_id in {"storyboard_design", "video_prompt"}:
-        return 10000
-    return 8000
+    summaries: list[str] = []
+    for key in keys:
+        value = variables.get(key, "")
+        if not value:
+            continue
+        summaries.append(f"{key}:{value}" if key == "目标章节数" else f"{key}:{len(value)}字")
+    return " / ".join(summaries)
 
 
 def split_episode_scenes(text: str) -> list[dict[str, str]]:

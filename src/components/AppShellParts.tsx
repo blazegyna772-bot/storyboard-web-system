@@ -21,7 +21,7 @@ import type { BackendImageTask, BackendLlmLog } from "../lib/backendStatusApi";
 import { getBackendPromptTitle } from "../lib/promptStageCopy";
 import type { ScriptAnalysis } from "../lib/storyboard";
 import type { StoryWorkflowNodeId, StoryWorkflowState } from "../lib/storyWorkflowApi";
-import { asArray, asRecord } from "../lib/valueFormat";
+import { asArray } from "../lib/valueFormat";
 import type { StoryboardProject } from "../lib/projectStore";
 
 export type RunningTopTask = {
@@ -93,10 +93,7 @@ export function buildTopMetrics(analysis: ScriptAnalysis, bundle: AssetReviewBun
   const normalizedBundle = normalizeAssetReviewBundle(bundle);
   const storyboardOutput = workflow?.artifacts.storyboard_design?.output;
   const storyMapOutput = workflow?.artifacts.story_map?.output;
-  const seriesSummaryOutput = workflow?.artifacts.series_summary?.output;
-  const seriesBibleSummary = asRecord(seriesSummaryOutput?.series_bible_summary);
-  const chapterCount =
-    asArray(storyMapOutput?.chapter_map).length || asArray(seriesSummaryOutput?.chapter_map).length || asArray(seriesBibleSummary.chapter_map).length;
+  const chapterCount = asArray(storyMapOutput?.chapter_map).length;
   return {
     chapterCount,
     episodeCount: analysis.episodes.length,

@@ -9,3 +9,5 @@ FeiCaiCode/
 其他项目的参考/
 WORK/
 outputs/
+__pycache__/
+*.py[cod]

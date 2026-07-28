@@ -2,20 +2,60 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 WorkflowNodeId = Literal[
     "story_map",
     "character_summary",
     "continuity",
-    "series_summary",
     "chapter_summary",
     "episode_summary",
     "scene_summary",
     "storyboard_design",
     "video_prompt",
 ]
+
+
+class StrictWorkflowOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ScopedProductionContext(StrictWorkflowOutput):
+    target: str = Field(min_length=1)
+    scope: str = Field(min_length=1)
+    note: str = Field(min_length=1)
+
+
+class StoryMapChapter(StrictWorkflowOutput):
+    chapter_id: str = ""
+    episode_range: str = Field(min_length=1)
+    chapter_note: str = Field(min_length=1)
+    visual_note: str = Field(min_length=1)
+
+
+class StoryMapOutput(StrictWorkflowOutput):
+    series_narrative: str = Field(min_length=1)
+    genre_analysis: str = Field(min_length=1)
+    world_setting_analysis: str = Field(min_length=1)
+    art_direction_analysis: str = Field(min_length=1)
+    director_direction_analysis: str = Field(min_length=1)
+    style_pack_guidance: str = Field(min_length=1)
+    chapter_map: list[StoryMapChapter] = Field(min_length=1)
+
+
+class CharacterConstraintsOutput(StrictWorkflowOutput):
+    character_constraints: list[ScopedProductionContext] = Field(default_factory=list)
+
+
+class VisualContinuityOutput(StrictWorkflowOutput):
+    visual_continuity: list[ScopedProductionContext] = Field(default_factory=list)
+
+
+class ChapterContextOutput(StrictWorkflowOutput):
+    chapter_id: str = ""
+    episode_range: str = ""
+    production_context: list[ScopedProductionContext] = Field(default_factory=list)
 
 
 class WorkflowNode(BaseModel):

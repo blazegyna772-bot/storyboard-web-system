@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from server.core.config import APP_SETTINGS_FILE
 from server.image_providers.registry import get_model_catalog, get_provider_catalog
-from server.llm_providers.registry import SUPPORTED_LLM_PROTOCOLS, get_llm_provider_catalog, list_llm_provider_catalogs
+from server.llm_providers.registry import SUPPORTED_LLM_PROTOCOLS, SUPPORTED_REASONING_EFFORTS, get_llm_provider_catalog, list_llm_provider_catalogs
 from server.settings.models import AppSettings, AppSettingsPublic, GeneralSettings, ImageSettings, ImageSettingsPublic, LlmProviderProfile, LlmSettings, LlmSettingsPublic
 from server.storage.json_io import read_json, write_json
 
@@ -50,6 +50,10 @@ def normalize_llm_profile(provider_id: str, data: dict | None) -> LlmProviderPro
     profile.model = profile.model.strip()
     profile.baseUrl = profile.baseUrl.strip()
     profile.temperature = max(0.0, min(float(profile.temperature), 2.0))
+    if profile.reasoningEffort not in SUPPORTED_REASONING_EFFORTS:
+        profile.reasoningEffort = "default"
+    if profile.protocol != "openai-responses":
+        profile.reasoningEffort = "default"
     profile.apiKey = profile.apiKey.strip()
     return profile
 
@@ -74,7 +78,7 @@ def normalize_llm_settings(data: dict | None) -> LlmSettings:
         provider_id = "deepseek" if "deepseek" in profiles else next(iter(profiles), "deepseek")
 
     active_base = profiles.get(provider_id, default_llm_profile(provider_id)).model_dump()
-    for field in ("name", "protocol", "builtin", "templateId", "model", "baseUrl", "apiKey", "temperature", "jsonMode"):
+    for field in ("name", "protocol", "builtin", "templateId", "model", "baseUrl", "apiKey", "temperature", "reasoningEffort", "jsonMode"):
         if field in incoming:
             active_base[field] = incoming[field]
     active_profile = normalize_llm_profile(provider_id, active_base)
@@ -151,7 +155,7 @@ def save_llm_settings(data: dict) -> AppSettingsPublic:
         else:
             raise ValueError("文本供应商不存在")
     active = profiles[provider_id]
-    editable_fields = ("model", "baseUrl", "temperature", "jsonMode") if active.get("builtin") else ("name", "protocol", "model", "baseUrl", "temperature", "jsonMode")
+    editable_fields = ("model", "baseUrl", "temperature", "reasoningEffort", "jsonMode") if active.get("builtin") else ("name", "protocol", "model", "baseUrl", "temperature", "reasoningEffort", "jsonMode")
     for field in editable_fields:
         if field in data:
             active[field] = data[field]
@@ -215,7 +219,7 @@ def preview_llm_settings(data: dict) -> tuple[str, LlmProviderProfile]:
     if provider_id not in current.profiles:
         raise ValueError("文本供应商不存在")
     base = current.profiles[provider_id].model_dump()
-    for field in ("name", "protocol", "model", "baseUrl", "temperature", "jsonMode"):
+    for field in ("name", "protocol", "model", "baseUrl", "temperature", "reasoningEffort", "jsonMode"):
         if field in data:
             base[field] = data[field]
     if "protocol" in data and not base.get("builtin"):
@@ -250,6 +254,7 @@ def public_llm_provider_catalogs() -> list[dict]:
                 "model": profile.model,
                 "baseUrl": profile.baseUrl,
                 "temperature": profile.temperature,
+                "reasoningEffort": profile.reasoningEffort,
                 "jsonMode": profile.jsonMode,
             },
         })
@@ -287,6 +292,7 @@ def public_settings(settings: AppSettings | None = None) -> AppSettingsPublic:
             baseUrl=current.llm.baseUrl,
             hasApiKey=current.llm.hasApiKey,
             temperature=current.llm.temperature,
+            reasoningEffort=current.llm.reasoningEffort,
             jsonMode=current.llm.jsonMode,
         ),
         image=ImageSettingsPublic(

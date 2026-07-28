@@ -8,6 +8,7 @@ from server.script_check.service import (
     check_project_script_format,
     check_script_format,
     load_project_script_check,
+    retry_project_script_episode,
     save_project_script_draft,
     use_source_episodes_as_truth,
 )
@@ -41,6 +42,18 @@ async def get_project_script_check(project_id: str):
 async def format_project_script(project_id: str):
     try:
         return {"result": (await check_project_script_format(project_id)).model_dump()}
+    except HTTPException:
+        raise
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/projects/{project_id}/episodes/{episode_id}/retry")
+async def retry_project_episode(project_id: str, episode_id: str):
+    try:
+        return {"episode": (await retry_project_script_episode(project_id, episode_id)).model_dump()}
     except HTTPException:
         raise
     except FileNotFoundError as exc:

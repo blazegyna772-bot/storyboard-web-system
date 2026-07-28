@@ -8,5 +8,9 @@
   "models": [],
   "defaultModel": "",
   "allowCustomBaseUrl": true,
-  "allowCustomModel": true
+  "allowCustomModel": true,
+  "reasoningControl": {
+    "type": "none",
+    "description": "普通 Chat Completions 兼容线路没有统一的思考强度参数。"
+  }
 }

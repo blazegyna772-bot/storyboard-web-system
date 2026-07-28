@@ -97,7 +97,85 @@ class LlmServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(client.payload["store"])
         self.assertNotIn("messages", client.payload)
         self.assertNotIn("temperature", client.payload)
+        self.assertNotIn("reasoning", client.payload)
         self.assertEqual(result["choices"][0]["message"]["content"], "OK")
+
+    async def test_responses_protocol_sends_configured_reasoning_effort(self):
+        response = FakeResponse({
+            "id": "resp-2",
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}],
+        })
+        client = FakeAsyncClient(response)
+        profile = LlmProviderProfile(
+            name="Responses 线路",
+            protocol="openai-responses",
+            baseUrl="https://example.com/coding",
+            model="test-model",
+            apiKey="test-key",
+            reasoningEffort="high",
+        )
+        settings = LlmSettings(provider="custom", **profile.model_dump(), profiles={"custom": profile})
+
+        with patch("server.llm.service.get_settings", return_value=SimpleNamespace(llm=settings)), \
+             patch("httpx.AsyncClient", return_value=client), \
+             patch("server.llm.service.append_llm_log"):
+            await call_llm(LlmChatRequest(
+                provider="custom",
+                messages=[ChatMessage(role="user", content="ping")],
+            ))
+
+        self.assertEqual(client.payload["reasoning"], {"effort": "high"})
+
+    async def test_responses_protocol_omits_output_limit_when_not_configured(self):
+        response = FakeResponse({
+            "id": "resp-3",
+            "status": "completed",
+            "output": [{"type": "message", "content": [{"type": "output_text", "text": "OK"}]}],
+        })
+        client = FakeAsyncClient(response)
+        profile = LlmProviderProfile(
+            name="Responses 线路",
+            protocol="openai-responses",
+            baseUrl="https://example.com/coding",
+            model="test-model",
+            apiKey="test-key",
+        )
+        settings = LlmSettings(provider="custom", **profile.model_dump(), profiles={"custom": profile})
+
+        with patch("server.llm.service.get_settings", return_value=SimpleNamespace(llm=settings)), \
+             patch("httpx.AsyncClient", return_value=client), \
+             patch("server.llm.service.append_llm_log"):
+            await call_llm(LlmChatRequest(
+                provider="custom",
+                messages=[ChatMessage(role="user", content="ping")],
+            ))
+
+        self.assertNotIn("max_output_tokens", client.payload)
+
+    async def test_chat_completions_omits_output_limit_when_not_configured(self):
+        response = FakeResponse({
+            "choices": [{"message": {"content": "OK"}}],
+        })
+        client = FakeAsyncClient(response)
+        profile = LlmProviderProfile(
+            name="Chat Completions 线路",
+            protocol="openai-chat-completions",
+            baseUrl="https://example.com/v1",
+            model="test-model",
+            apiKey="test-key",
+        )
+        settings = LlmSettings(provider="custom", **profile.model_dump(), profiles={"custom": profile})
+
+        with patch("server.llm.service.get_settings", return_value=SimpleNamespace(llm=settings)), \
+             patch("httpx.AsyncClient", return_value=client), \
+             patch("server.llm.service.append_llm_log"):
+            await call_llm(LlmChatRequest(
+                provider="custom",
+                messages=[ChatMessage(role="user", content="ping")],
+            ))
+
+        self.assertNotIn("max_tokens", client.payload)
 
 
 if __name__ == "__main__":

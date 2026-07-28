@@ -26,7 +26,7 @@ import {
   type EpisodeSplitRule,
 } from "../lib/episodeSplit";
 import type { ScriptAnalysis } from "../lib/storyboard";
-import type { ScriptFormatCheckResult } from "../lib/scriptCheckApi";
+import type { ScriptFormatCheckResult, ScriptFormatEpisodeResult } from "../lib/scriptCheckApi";
 import type { ScriptImportResult } from "../lib/scriptImportApi";
 
 type ScriptStage = "split" | "quality";
@@ -158,6 +158,7 @@ export function ScriptWorkspace({
   onSkipScriptCheck,
   onLoadScriptCheck,
   onSaveFormattedEpisode,
+  onRetryFormattedEpisode,
   onPendingDecisionChange,
   onOpenRuleConfig,
   onEpisodeSplitRulesChange,
@@ -171,10 +172,11 @@ export function ScriptWorkspace({
   onBatchEpisodeUpload: (files: FileList | null) => Promise<void>;
   onConvertScriptFile: (file: File) => Promise<ScriptImportResult>;
   onRunScriptCheck: () => Promise<ScriptFormatCheckResult>;
-  onAdoptScriptCheck: (episodes: Array<{ episodeId: string; script: string }>, promptId: string) => Promise<ScriptFormatCheckResult>;
+  onAdoptScriptCheck: (episodes: Array<{ episodeId: string; script: string; llmError?: string }>, promptId: string) => Promise<ScriptFormatCheckResult>;
   onSkipScriptCheck: () => Promise<ScriptFormatCheckResult>;
   onLoadScriptCheck: () => Promise<ScriptFormatCheckResult | null>;
   onSaveFormattedEpisode: (episodeId: string, script: string) => Promise<ScriptFormatCheckResult>;
+  onRetryFormattedEpisode: (episodeId: string) => Promise<ScriptFormatEpisodeResult>;
   onPendingDecisionChange: (pending: boolean) => void;
   onOpenRuleConfig: () => void;
   onEpisodeSplitRulesChange: (rules: EpisodeSplitRule[]) => void;
@@ -190,7 +192,7 @@ export function ScriptWorkspace({
   const [formatCheckResult, setFormatCheckResult] = useState<ScriptFormatCheckResult | null>(null);
   const [qualityEpisodeId, setQualityEpisodeId] = useState("EP01");
   const [formattedDrafts, setFormattedDrafts] = useState<Record<string, string>>({});
-  const [runningFormatAction, setRunningFormatAction] = useState<"adopt" | "check" | "skip" | "">("");
+  const [runningFormatAction, setRunningFormatAction] = useState<"adopt" | "check" | "retry" | "skip" | "">("");
   const [isLoadingFormatCheck, setIsLoadingFormatCheck] = useState(false);
   const [isSavingFormatDraft, setIsSavingFormatDraft] = useState(false);
   const [isConfirmingSplit, setIsConfirmingSplit] = useState(false);
@@ -305,11 +307,28 @@ export function ScriptWorkspace({
         formatCheckResult.episodes.map((episode) => ({
           episodeId: episode.episodeId,
           script: formattedDrafts[episode.episodeId] ?? episode.formattedScript,
+          llmError: (formattedDrafts[episode.episodeId] ?? episode.formattedScript) === episode.formattedScript ? episode.llmError : "",
         })),
         formatCheckResult.promptId,
       ));
     } catch (error) {
       setFormatCheckError(error instanceof Error ? error.message : "采用校检稿失败。");
+    } finally {
+      setRunningFormatAction("");
+    }
+  }
+
+  async function retryFormattedEpisode() {
+    const episodeId = qualityEpisodeId || formatCheckResult?.episodes.find((episode) => episode.status === "fail")?.episodeId;
+    if (!episodeId || !formatCheckResult) return;
+    setRunningFormatAction("retry");
+    setFormatCheckError("");
+    try {
+      const retriedEpisode = await onRetryFormattedEpisode(episodeId);
+      setFormatCheckResult(mergeRetriedEpisode(formatCheckResult, retriedEpisode));
+      setFormattedDrafts((current) => ({ ...current, [episodeId]: retriedEpisode.formattedScript }));
+    } catch (error) {
+      setFormatCheckError(error instanceof Error ? error.message : "单集重试失败。");
     } finally {
       setRunningFormatAction("");
     }
@@ -415,6 +434,7 @@ export function ScriptWorkspace({
           onIgnoreResult={() => void skipScriptCheck()}
           onAdoptResult={() => void adoptScriptCheck()}
           onRetry={() => void runScriptCheck()}
+          onRetryEpisode={() => void retryFormattedEpisode()}
         />
       )}
     </section>
@@ -437,6 +457,7 @@ function FormatCheckWorkspace({
   onIgnoreResult,
   onAdoptResult,
   onRetry,
+  onRetryEpisode,
 }: {
   script: string;
   analysis: ScriptAnalysis;
@@ -453,6 +474,7 @@ function FormatCheckWorkspace({
   onIgnoreResult: () => void;
   onAdoptResult: () => void;
   onRetry: () => void;
+  onRetryEpisode: () => void;
 }) {
   const sourceEpisodes = result?.episodes ?? analysis.episodes.map((episode) => ({
     episodeId: episode.episodeId,
@@ -608,6 +630,10 @@ function FormatCheckWorkspace({
                   ) : (
                     <span>程序未返回具体检查项。</span>
                   )}
+                  <button className="format-check-retry-episode" onClick={onRetryEpisode} disabled={isRunning}>
+                    <RefreshCcw size={14} />
+                    {isRunning ? "处理中" : "重试本集"}
+                  </button>
                 </div>
               </div>
             )}
@@ -621,6 +647,22 @@ function FormatCheckWorkspace({
       </div>
     </section>
   );
+}
+
+function mergeRetriedEpisode(result: ScriptFormatCheckResult, retriedEpisode: ScriptFormatEpisodeResult): ScriptFormatCheckResult {
+  const episodes = result.episodes.map((episode) => episode.episodeId === retriedEpisode.episodeId ? retriedEpisode : episode);
+  const failedEpisodes = episodes.filter((episode) => episode.status === "fail");
+  return {
+    ...result,
+    status: failedEpisodes.length ? "fail" : "pass",
+    validationIssues: failedEpisodes.map((episode) => `${episode.episodeId} 程序检查不通过`),
+    sourceMode: "formatted",
+    checkPerformed: true,
+    originalScript: episodes.map((episode) => episode.originalScript).join("\n"),
+    formattedScript: episodes.map((episode) => episode.formattedScript).join("\n"),
+    savedAt: "",
+    episodes,
+  };
 }
 
 function formatSavedTime(value: string) {

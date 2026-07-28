@@ -65,6 +65,7 @@ async def test_llm_settings(payload: dict):
         baseUrl=profile.baseUrl,
         apiKey=profile.apiKey,
         temperature=0,
+        reasoningEffort=profile.reasoningEffort,
         jsonMode=False,
         maxTokens=12,
         stageId="llm-config-test",

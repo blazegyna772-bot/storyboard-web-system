@@ -65,6 +65,7 @@ class LlmSettingsServiceTests(unittest.TestCase):
             "baseUrl": "https://third-party.example/v1",
             "apiKey": "third-party-secret",
             "temperature": 0.7,
+            "reasoningEffort": "high",
             "jsonMode": True,
         })
         custom = get_settings().llm
@@ -73,6 +74,7 @@ class LlmSettingsServiceTests(unittest.TestCase):
         self.assertEqual(custom.apiKey, "third-party-secret")
         self.assertEqual(custom.profiles["deepseek"].apiKey, "deepseek-secret")
         self.assertEqual(custom.profiles["openai-compatible"].model, "third-party-model")
+        self.assertEqual(custom.profiles["openai-compatible"].reasoningEffort, "default")
 
         save_llm_settings({"provider": "deepseek"})
         restored = get_settings().llm
@@ -116,6 +118,7 @@ class LlmSettingsServiceTests(unittest.TestCase):
         deepseek = next(item for item in catalogs if item["id"] == "deepseek")
 
         self.assertTrue(deepseek["hasApiKey"])
+        self.assertEqual(deepseek["reasoningControl"]["type"], "model")
         self.assertNotIn("apiKey", deepseek)
         self.assertNotIn("apiKey", deepseek["config"])
 
@@ -140,6 +143,7 @@ class LlmSettingsServiceTests(unittest.TestCase):
             "baseUrl": "https://two.example/coding",
             "model": "model-two",
             "apiKey": "key-two",
+            "reasoningEffort": "xhigh",
         })
 
         profiles = get_settings().llm.profiles
@@ -147,6 +151,7 @@ class LlmSettingsServiceTests(unittest.TestCase):
         self.assertEqual(profiles[first_id].apiKey, "key-one")
         self.assertEqual(profiles[second_id].apiKey, "key-two")
         self.assertEqual(profiles[second_id].protocol, "openai-responses")
+        self.assertEqual(profiles[second_id].reasoningEffort, "xhigh")
 
         delete_llm_provider(first_id)
         remaining = get_settings().llm.profiles

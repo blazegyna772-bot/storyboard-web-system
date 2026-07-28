@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from server.llm.models import LlmChatRequest
-from server.llm_providers.registry import SUPPORTED_LLM_PROTOCOLS
+from server.llm_providers.registry import SUPPORTED_LLM_PROTOCOLS, SUPPORTED_REASONING_EFFORTS
 from server.logs.service import append_llm_log
 from server.settings.service import get_settings
 
@@ -129,8 +129,15 @@ async def call_llm(request: LlmChatRequest) -> dict[str, Any]:
     api_key = request.apiKey or (profile.apiKey if profile else settings.apiKey)
     model = request.model or (profile.model if profile else settings.model)
     temperature = request.temperature if request.temperature is not None else (profile.temperature if profile else settings.temperature)
+    reasoning_effort = request.reasoningEffort
+    if reasoning_effort is None and request.thinking and request.thinking.get("effort"):
+        reasoning_effort = str(request.thinking["effort"])
+    if reasoning_effort is None:
+        reasoning_effort = profile.reasoningEffort if profile else settings.reasoningEffort
+    if reasoning_effort not in SUPPORTED_REASONING_EFFORTS:
+        reasoning_effort = "default"
     json_mode = request.jsonMode if request.jsonMode is not None else (profile.jsonMode if profile else settings.jsonMode)
-    max_tokens = request.maxTokens or 6000
+    max_tokens = request.maxTokens
     label = request.label or request.stageId or "llm-chat"
     started = time.perf_counter()
 
@@ -155,20 +162,22 @@ async def call_llm(request: LlmChatRequest) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": model,
             "input": messages,
-            "max_output_tokens": max_tokens,
             "store": False,
         }
+        if max_tokens is not None:
+            payload["max_output_tokens"] = max_tokens
         if json_mode:
             payload["text"] = {"format": {"type": "json_object"}}
-        if request.thinking and request.thinking.get("effort"):
-            payload["reasoning"] = {"effort": request.thinking["effort"]}
+        if reasoning_effort != "default":
+            payload["reasoning"] = {"effort": reasoning_effort}
     else:
         payload = {
             "model": model,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": max_tokens,
         }
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
         if request.thinking:
@@ -225,7 +234,8 @@ async def call_llm(request: LlmChatRequest) -> dict[str, Any]:
             "jsonMode": json_mode,
             "maxTokens": max_tokens,
             "temperature": temperature if protocol != "openai-responses" else None,
-            "thinking": request.thinking,
+            "reasoningEffort": reasoning_effort if protocol == "openai-responses" else None,
+            "thinking": request.thinking if protocol != "openai-responses" else None,
         },
         "messages": messages,
         "responsePreview": text[:1200],

@@ -120,10 +120,12 @@ import type { ProjectStoreState, StoryboardProject } from "./lib/projectStore";
 import {
   adoptProjectScriptFormat,
   loadProjectScriptFormatCheck,
+  retryProjectScriptFormatEpisode,
   runProjectScriptFormatCheck,
   saveProjectScriptFormatDraft,
   useProjectSourceAsScriptTruth,
   type ScriptFormatCheckResult,
+  type ScriptFormatEpisodeResult,
 } from "./lib/scriptCheckApi";
 import { convertScriptFile, type ScriptImportResult } from "./lib/scriptImportApi";
 import { buildScriptIndex } from "./lib/storyboard";
@@ -639,7 +641,7 @@ function App() {
     if (!activeProject.projectId || runningAssetExtractKinds.includes("chapters")) return;
     const projectId = activeProject.projectId;
     setRunningAssetExtractKinds((current) => current.includes("chapters") ? current : [...current, "chapters"]);
-    appendLog("asset-review", "info", "开始按章节提取资产", "按剧情结构图章节顺序执行，写入 records 与 true_sources。");
+    appendLog("asset-review", "info", "开始按章节提取资产", "按生产章节顺序执行，写入 records 与 true_sources。");
     try {
       await extractProjectChapterAssets(projectId);
       const bundle = normalizeAssetReviewBundle(await loadProjectAssetReview(projectId));
@@ -672,6 +674,7 @@ function App() {
         blockStart: options.blockStart,
         blockEnd: options.blockEnd,
         executionMode: options.executionMode,
+        targetChapterCount: options.targetChapterCount,
       });
       setStoryWorkflow((current) => {
         if (!current) return current;
@@ -722,6 +725,7 @@ function App() {
         blockStart: options.blockStart,
         blockEnd: options.blockEnd,
         executionMode: options.executionMode,
+        targetChapterCount: options.targetChapterCount,
       });
       setStoryWorkflow((current) => {
         if (!current) return current;
@@ -946,7 +950,7 @@ function App() {
     }
   }
 
-  async function handleAdoptScriptCheck(episodes: Array<{ episodeId: string; script: string }>, promptId: string): Promise<ScriptFormatCheckResult> {
+  async function handleAdoptScriptCheck(episodes: Array<{ episodeId: string; script: string; llmError?: string }>, promptId: string): Promise<ScriptFormatCheckResult> {
     try {
       const result = await adoptProjectScriptFormat(activeProject.projectId, episodes, promptId);
       setIsScriptTruthReady(true);
@@ -957,6 +961,28 @@ function App() {
       const message = error instanceof Error ? error.message : "未知错误";
       appendLog("script-check", "error", "采用校检稿失败", message);
       showToast("采用校检稿失败");
+      throw error;
+    }
+  }
+
+  async function handleRetryScriptCheckEpisode(episodeId: string): Promise<ScriptFormatEpisodeResult> {
+    appendLog("script-check", "info", "重试单集格式化校检", episodeId);
+    try {
+      const episode = await retryProjectScriptFormatEpisode(activeProject.projectId, episodeId);
+      appendLog(
+        "script-check",
+        episode.status === "pass" ? "success" : "warning",
+        episode.status === "pass" ? "单集校检通过" : "单集校检仍未通过",
+        episode.llmError || episode.validationIssues.join("；") || episodeId,
+      );
+      showToast(episode.status === "pass" ? `${episodeId} 重试通过` : `${episodeId} 重试完成，请检查结果`);
+      void refreshBackendStatus();
+      return episode;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "未知错误";
+      appendLog("script-check", "error", "单集校检重试失败", `${episodeId}：${message}`);
+      showToast(`${episodeId} 重试失败`);
+      void refreshBackendStatus();
       throw error;
     }
   }
@@ -1029,6 +1055,7 @@ function App() {
           baseUrl: settings.llm.baseUrl,
           hasApiKey: settings.llm.hasApiKey,
           temperature: settings.llm.temperature,
+          reasoningEffort: settings.llm.reasoningEffort,
           jsonMode: settings.llm.jsonMode,
           apiKey: current.apiKey,
         }),
@@ -1261,6 +1288,7 @@ function App() {
               onSkipScriptCheck={handleSkipScriptCheck}
               onLoadScriptCheck={handleLoadScriptCheck}
               onSaveFormattedEpisode={handleSaveFormattedEpisode}
+              onRetryFormattedEpisode={handleRetryScriptCheckEpisode}
               onPendingDecisionChange={setHasPendingScriptCheck}
               episodeSplitRules={episodeSplitRules}
               onOpenRuleConfig={() => setIsScriptRuleDialogOpen(true)}
@@ -1468,7 +1496,7 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 function workflowArtifactWriteMessage(nodeId: StoryWorkflowNodeId, episodeId: string, sceneId: string, chapterId?: string) {
-  if (nodeId === "chapter_summary") return `章节概要已写入 ${chapterId || "当前章节"} 对应的 chapter_summary_xx.json。`;
+  if (nodeId === "chapter_summary") return `章节生产上下文已写入 ${chapterId || "当前章节"} 对应的 chapter_summary_xx.json。`;
   if (nodeId === "episode_summary") return `单集概要已写入 artifacts/story_workflow/episode_summary/${episodeId || "EP01"}.json。`;
   if (nodeId === "scene_summary" || nodeId === "storyboard_design" || nodeId === "video_prompt") {
     return `${nodeId} 已写入 artifacts/story_workflow/${nodeId}/${episodeId || "EP01"}_${sceneId || "SC01"}.json。`;

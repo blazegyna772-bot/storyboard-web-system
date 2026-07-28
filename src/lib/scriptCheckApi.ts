@@ -45,7 +45,7 @@ export async function runProjectScriptFormatCheck(projectId: string) {
 
 export async function adoptProjectScriptFormat(
   projectId: string,
-  episodes: Array<{ episodeId: string; script: string }>,
+  episodes: Array<{ episodeId: string; script: string; llmError?: string }>,
   promptId: string,
 ) {
   const response = await backendRequest<{ result: ScriptFormatCheckResult }>(`/api/script-check/projects/${encodeURIComponent(projectId)}/adopt`, {
@@ -53,6 +53,14 @@ export async function adoptProjectScriptFormat(
     body: JSON.stringify({ episodes, promptId }),
   });
   return response.result;
+}
+
+export async function retryProjectScriptFormatEpisode(projectId: string, episodeId: string) {
+  const response = await backendRequest<{ episode: ScriptFormatEpisodeResult }>(
+    `/api/script-check/projects/${encodeURIComponent(projectId)}/episodes/${encodeURIComponent(episodeId)}/retry`,
+    { method: "POST" },
+  );
+  return response.episode;
 }
 
 export async function useProjectSourceAsScriptTruth(projectId: string) {

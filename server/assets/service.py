@@ -44,7 +44,6 @@ ASSET_EXTRACT_CONFIG = {
         "file": "props_extract.json",
     },
 }
-CHAPTER_ASSET_EXTRACT_PROMPT = "default:asset_extract_chapter/prompt.md"
 CHAPTER_ASSET_EXTRACT_CONFIG = {
     "characters": {
         "prompt": "default:asset_extract_chapter_characters/prompt.md",
@@ -368,11 +367,11 @@ async def extract_chapter_asset_records(root_path: Path, project_id: str) -> Ass
     bundle = empty_asset_bundle()
     records: dict[str, list[dict[str, Any]]] = {kind: [] for kind in ASSET_KINDS}
     true_sources: dict[str, list[dict[str, Any]]] = {kind: [] for kind in ASSET_KINDS}
-    global_clues = asset_global_clues_text(base)
     for chapter_ref in chapter_refs:
         chapter_script = "\n\n".join(episode["text"] for episode in episodes if episode["episodeId"] in set(chapter_ref["episode_ids"]))
         if not chapter_script.strip():
             continue
+        chapter_context = asset_chapter_context_text(base, chapter_ref["chapter_id"])
         for kind in ASSET_KINDS:
             config = CHAPTER_ASSET_EXTRACT_CONFIG[kind]
             prompt_detail = read_prompt(config["prompt"])
@@ -381,7 +380,7 @@ async def extract_chapter_asset_records(root_path: Path, project_id: str) -> Ass
                 {
                     "当前章节编号": chapter_ref["chapter_id"],
                     "当前章节剧本": chapter_script,
-                    "全局资产线索": global_clues,
+                    "章节生产上下文": chapter_context,
                     "已有资产索引": asset_registry_index_text({kind: true_sources[kind]}),
                 },
             )
@@ -540,25 +539,16 @@ def asset_chapter_refs(base: Path, episodes: list[dict[str, str]]) -> list[dict[
     return [{"chapter_id": "chapter_01", "episode_ids": [episode["episodeId"] for episode in episodes], "episode_range": ""}]
 
 
-def asset_global_clues_text(base: Path) -> str:
-    story_base = base / "artifacts" / "story_workflow"
-    chapter_base = story_base / "chapter_summary"
-    chapter_summaries = []
-    if chapter_base.exists():
-        for path in sorted(chapter_base.glob("chapter_summary_*.json")):
-            data = read_json(path, {})
-            if data:
-                chapter_summaries.append(data)
-    clues = {
-        "character_summary": read_json(story_base / "character_summary.json", {}),
-        "continuity": read_json(story_base / "continuity.json", {}),
-        "series_summary": read_json(story_base / "series_summary.json", {}),
-        "chapter_summaries": chapter_summaries,
-    }
-    compact = {key: value for key, value in clues.items() if value}
-    if not compact:
-        return "未找到全局资产线索。"
-    return json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+def asset_chapter_context_text(base: Path, chapter_id: str) -> str:
+    number = marker_number(normalize_chapter_id(chapter_id)) or 1
+    path = base / "artifacts" / "story_workflow" / "chapter_summary" / f"chapter_summary_{number:02d}.json"
+    output = read_json(path, {})
+    if not isinstance(output, dict):
+        return "未找到本章生产上下文。"
+    production_context = output.get("production_context")
+    if not isinstance(production_context, list) or not production_context:
+        return "本章没有需要额外继承的生产上下文。"
+    return json.dumps({"production_context": production_context}, ensure_ascii=False, separators=(",", ":"))
 
 
 def normalize_chapter_id(value: Any) -> str:

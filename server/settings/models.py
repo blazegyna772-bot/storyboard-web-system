@@ -12,6 +12,7 @@ class LlmProviderProfile(BaseModel):
     baseUrl: str = ""
     apiKey: str = ""
     temperature: float = 0.2
+    reasoningEffort: str = "default"
     jsonMode: bool = True
 
 
@@ -29,6 +30,7 @@ class LlmSettingsPublic(BaseModel):
     baseUrl: str = "https://api.deepseek.com"
     hasApiKey: bool = False
     temperature: float = 0.2
+    reasoningEffort: str = "default"
     jsonMode: bool = True
 
 

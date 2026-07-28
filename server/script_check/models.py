@@ -40,6 +40,7 @@ class SaveScriptFormatDraftBody(BaseModel):
 class AdoptScriptFormatEpisode(BaseModel):
     episodeId: str
     script: str
+    llmError: str = ""
 
 
 class AdoptProjectScriptFormatBody(BaseModel):

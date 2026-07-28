@@ -1,246 +1,88 @@
-# 分镜工作流字段瘦身设计
+# 剧本统筹字段边界
 
-本文记录当前 V1 字段边界。目标是减少无效字段，避免 LLM 注意力被噪音分散。
+## 原则
 
-## 核心原则
+- 上一层只补充下一层局部视角容易缺失的信息。
+- 越接近当前生产单位，当前原文和当前节点判断优先级越高。
+- 上游输出是确定的默认生产信息，但允许下游依据更具体文本局部覆盖。
+- 字段只服务范围提示和自然语言投喂，不建立复杂状态机。
+- 不把资产 ID 和版本 ID 提前放入剧本统筹。
+- 不为低概率、低影响、当前范围能够自行判断的情况增加字段。
+- 给人类阅读的风格研判与给 LLM 生产使用的上下文分开；未经人工选择的风格方向不进入下游。
 
-- 字段只为下游真实使用服务。
-- 不为完整性增加字段。
-- 程序不解析的内容，不拆成细字段。
-- 给 LLM 读的内容，优先用少字段和明确说明。
-- 人工审阅信息不混进主线真源。
-- 能从上游继承的信息，下游不重复输出。
-- 能由程序查出来的信息，不要求 LLM 输出。
+## 保留字段
 
-## 逐级塌陷
+### 全剧生产定位
 
-工作流不是全链路实时回滚系统。每一级确认后成为下一级快照。
-
-```text
-全集/章节完成 -> 进入集场制作
-集场完成 -> 进入分块制作
-分块完成 -> 进入视频提示词制作
-视频提示词完成 -> 进入视频生成和返修
+```json
+{
+  "series_narrative": "",
+  "genre_analysis": "",
+  "world_setting_analysis": "",
+  "art_direction_analysis": "",
+  "director_direction_analysis": "",
+  "style_pack_guidance": "",
+  "chapter_map": [
+    {
+      "chapter_id": "chapter_01",
+      "episode_range": "EP01-EP04",
+      "chapter_note": "",
+      "visual_note": ""
+    }
+  ]
+}
 ```
 
-下游局部返修默认只修改当前层和下游，不自动重算上游。
+前六个文本字段只用于人类审阅。后续统筹节点只接收 `chapter_map`。项目管理中的风格字段仍是占位，不由这次分析直接写入；以后只保存人类确认的风格包选择或正式配置。
 
-## 全剧层
+### 全集角色约束
 
-全剧层收敛为四类产物：
-
-```text
-剧情结构图
-角色状态图
-视觉资产状态图
-全剧信息流汇总
+```json
+{
+  "character_constraints": [
+    {"target": "", "scope": "", "note": ""}
+  ]
+}
 ```
 
-### 剧情结构图
+### 全集视觉连续性
 
-作用：把全集剧本切成生产章节，并给每章一个简短定位。
+```json
+{
+  "visual_continuity": [
+    {"target": "", "scope": "", "note": ""}
+  ]
+}
+```
 
-分章依据：
-
-- 每章约 10000-20000 字。
-- 明显剧情阶段变化。
-- 主场域变化。
-- 主要人物群体变化。
-- 如果没有明显变化，按字数和集数自然切。
-
-### 角色状态图
-
-作用：记录角色因剧情产生的身份、处境、关系、认知、权力位置等阶段变化。
-
-它主要服务资产提取和角色版本判断，不做文学赏析。
-
-### 视觉资产状态图
-
-作用：记录主要线索道具、戏用道具、重要空间、视觉影调状态的跨集变化或继承。
-
-它服务章节概要和资产提取，防止前期短暂出现的资产被当成临时资产漏掉。
-
-## 章节概要
-
-章节概要是章节级信息流快照，给集场一体或单集概要补充当前集局部文本看不到的上层信息。
+### 章节生产上下文
 
 ```json
 {
   "chapter_id": "chapter_01",
-  "chapter_source_scope": "",
   "episode_range": "EP01-EP04",
-  "chapter_flow": {
-    "narrative": "",
-    "character_state": "",
-    "asset_refs": [],
-    "space_state": "",
-    "visual_tone": "",
-    "continuity": []
-  },
-  "episode_outline": [
-    {
-      "episode_id": "EP01",
-      "episode_position": "opening",
-      "episode_note": ""
-    }
-  ],
-  "review_notes": []
-}
-```
-
-`continuity` 只记录跨集视觉状态、资产状态、空间状态、角色可见状态的变化和继承。可以做有依据的推论，但必须在说明中写“推论”和依据。
-
-示例：
-
-```json
-{
-  "target": "鱼缸",
-  "note": "推论：第1集搬去学校时鱼缸应为盖红布状态；第2集沿用盖红布状态；依据是第3集“揭开鱼缸上的红布”。"
-}
-```
-
-## 集场一体
-
-竖屏短剧使用独立集场一体 prompt。它不是单集概要 prompt 的精简版。
-
-核心任务：输入当前集剧本，一次性输出本集所有场次的场级信息流。
-
-```json
-{
-  "episode_id": "EP01",
-  "episode_position_note": "",
-  "scene_summaries": [
-    {
-      "episode_id": "EP01",
-      "scene_id": "SC01",
-      "scene_position": "opening",
-      "scene_source_scope": "",
-      "scene_flow": {
-        "narrative": "",
-        "character_state": "",
-        "asset_refs": [],
-        "space_state": "",
-        "visual_tone": "",
-        "continuity": []
-      },
-      "review_notes": []
-    }
-  ],
-  "review_notes": []
-}
-```
-
-集场一体模式下，核心产物是 `scene_summaries`。
-
-## 场次概要
-
-场次概要是场级默认信息流快照。后续分块和视频提示词默认继承场级信息。
-
-```json
-{
-  "episode_id": "EP01",
-  "scene_id": "SC01",
-  "scene_source_scope": "",
-  "scene_flow": {
-    "narrative": "",
-    "character_state": "",
-    "asset_refs": [],
-    "space_state": "",
-    "visual_tone": "",
-    "continuity": []
-  },
-  "review_notes": []
-}
-```
-
-## 分块规划
-
-分块规划只做两件事：
-
-- 把当前场剧本真源准确切成视频生产块。
-- 给每块补充相对场级信息流的特殊变化。
-
-分块规则属于 prompt 和程序辅助，不作为输出字段。
-
-```json
-{
-  "episode_id": "EP01",
-  "scene_id": "SC01",
-  "block_max_seconds": 15,
-  "video_blocks": [
-    {
-      "block_id": "VB001",
-      "source_text": "",
-      "estimated_seconds": 12,
-      "end_state": "",
-      "flow_overrides": {
-        "narrative": "",
-        "character_state": "",
-        "asset_refs": [],
-        "space_state": "",
-        "visual_tone": ""
-      }
-    }
+  "production_context": [
+    {"target": "", "scope": "", "note": ""}
   ]
 }
 ```
 
-不输出 `start_state`、`block_summary`、`scene_base`、`boundary_reason`、`production_beat`、`dialogue_duration_seconds`、`review_risks`。
+`production_context` 可以包含人物、关键道具和场景的章内连续性结论，但不增加类型字段，不输出资产清单、资产 ID 或版本 ID。按章资产提取以它替代全集约束作为直接补充输入。
 
-## 视频提示词
+## 已退出剧本统筹的字段
 
-视频提示词分两种模式。
+- `series_summary`
+- `series_flow`
+- `chapter_flow`
+- `episode_outline`
+- `character_flows`
+- `visual_continuities`
+- `space_flows`
+- `visual_tone_flows`
+- `asset_refs`
+- `review_notes`
+- `chapter_position` 等仅属于旧剧本统筹结构、且无下游价值的阶段标签
 
-### A 全场模式
+这里仅说明剧本统筹阶段的字段边界；分镜等后续管线仍可按自身需要保留 `scene_position` 等局部生产字段。
 
-用途：首次生成或整场重做。
-
-输入：当前场全部块、本场资产注册表、短上下文、场级信息流、规则包。
-
-输出：当前场全部视频提示词。
-
-### B 单块返修模式
-
-用途：只返修某一个块。
-
-输入：当前块剧本真源、当前场级信息流、本场资产注册表、前后块状态和提示词参考、规则包。
-
-输出：当前块一个视频提示词。
-
-### 保存结构
-
-```json
-{
-  "episode_id": "EP01",
-  "scene_id": "SC01",
-  "video_prompts": [
-    {
-      "block_id": "VB001",
-      "prompt": "",
-      "asset_refs": [
-        {
-          "display_name": "团团",
-          "asset_id": "char_tuantuan",
-          "version_id": "char_tuantuan_yinuzhuang"
-        }
-      ]
-    }
-  ]
-}
-```
-
-不保存 `groups`、`status`、`source_text`、`reference_image_paths`、`video_paths`、`version_label`、`image_variant_id`、`image_path`。
-
-## 资产引用
-
-视频提示词和分块中只引用资产，不保存图片路径。
-
-```json
-{
-  "display_name": "团团",
-  "asset_id": "char_tuantuan",
-  "version_id": "char_tuantuan_yinuzhuang"
-}
-```
-
-图片变体和路径由后续视频装配层根据模型规则选择。
+旧字段不再运行时兼容。已有旧产物需要按当前管线重新生成。

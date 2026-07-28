@@ -13,5 +13,9 @@
   ],
   "defaultModel": "deepseek-chat",
   "allowCustomBaseUrl": false,
-  "allowCustomModel": true
+  "allowCustomModel": true,
+  "reasoningControl": {
+    "type": "model",
+    "description": "DeepSeek 由模型决定：deepseek-chat 为普通模式，deepseek-reasoner 为推理模式，不使用 OpenAI 的思考强度档位。"
+  }
 }

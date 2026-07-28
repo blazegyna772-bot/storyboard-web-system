@@ -1,125 +1,119 @@
-# 分镜工作流字段运行路线图
+# 剧本统筹字段运行路线
 
-本文记录当前 V1 字段事实：字段在哪里产生、被哪里读取、到哪里结束。
+本文记录当前剧本统筹的唯一运行路线。旧的 `series_summary`、`chapter_flow`、`episode_outline` 等结构不再参与运行。
 
-## 节点链路
+## 管线
 
 ```text
-全集剧本
-  -> 剧情结构图
-  -> 角色状态图
-  -> 视觉资产状态图
-  -> 全剧信息流汇总
-  -> 章节概要
-  -> 集场一体 / 单集概要
-  -> 场次概要
-  -> 分块规划
-  -> 视频提示词
-  -> 视频生成页面
+校检真源
+  -> 全剧生产定位
+       -> 人类阅读风格研判
+       -> 生产章节划分
+  -> 全集角色生产约束 / 全集视觉连续性约束（并行）
+  -> 全集约束完整输入各章节
+  -> 各章节生产上下文（并行）
+  -> 按章资产提取 / 按集分镜生产
 ```
 
-## 主线信息流
+## 优先级
 
-| 信息流 | 含义 | 主要终点 |
-|---|---|---|
-| 剧本文字真源 | 集、场、块的原文片段 | 视频提示词输入、人工核对 |
-| 剧情节奏 | 对剧情推进、信息释放、节奏位置的归纳 | 分块规划、视频提示词参考 |
-| 角色状态 | 身份、处境、关系、认知、可见状态 | 资产版本判断、场/块状态承接 |
-| 资产引用 | 资产主体和剧情版本 ID | 参考资产区、后续视频装配 |
-| 空间状态 | 场域、人物分布、活动路径 | 分块规划、视频提示词 |
-| 视觉影调 | 时间、天气、光影、影调 | 分块规划、视频提示词 |
-| 连续性 | 跨集/跨场视觉状态继承或有依据推论 | 下一级信息流、资产版本判断 |
+```text
+当前范围原文和当前节点判断
+  > 上游补充信息
+```
 
-## 全剧层
+- 当前文本信息充分时，当前节点可以局部覆盖上游。
+- 当前文本信息不足时，继承上游相关信息。
+- `scope` 是范围提示，不由程序据此删除全集信息；章节节点结合本章全文判断适用性。
+- 不设置默认人工审核关卡。
 
-| 节点 | 输出字段 | 下游读取 |
-|---|---|---|
-| 剧情结构图 | `series_narrative` | 全剧信息流汇总 |
-| 剧情结构图 | `chapter_map` | 后端选择章节、全剧信息流汇总、章节概要 |
-| 角色状态图 | `character_flows` | 全剧信息流汇总、章节概要 |
-| 视觉资产状态图 | `visual_continuities` | 全剧信息流汇总、章节概要 |
-| 视觉资产状态图 | `space_flows` | 全剧信息流汇总、章节概要 |
-| 视觉资产状态图 | `visual_tone_flows` | 全剧信息流汇总、章节概要 |
-| 全剧信息流汇总 | `series_flow` | 章节概要 |
-| 全剧信息流汇总 | `chapter_map` | 后端章节选择、章节概要 |
+## 全剧生产定位
 
-`series_summary` 由后端机械合并，不调用 LLM。
+文件：`artifacts/story_workflow/story_map.json`
 
-## 章节层
+| 字段 | 用途 |
+|---|---|
+| `series_narrative` | 全剧阶段推进的简短阅读说明 |
+| `genre_analysis` | 供人阅读的题材、类型气质和受众体验判断 |
+| `world_setting_analysis` | 供人阅读的时代、地域、社会环境和世界规则判断 |
+| `art_direction_analysis` | 供人阅读的美术方向建议 |
+| `director_direction_analysis` | 供人阅读的导演方向建议 |
+| `style_pack_guidance` | 供人选择预设风格包的参考，不是最终 AI 关键词 |
+| `chapter_map[].chapter_id` | 程序按顺序生成的章节编号 |
+| `chapter_map[].episode_range` | 本章连续集数范围 |
+| `chapter_map[].chapter_note` | 本章主要剧情阶段、人物群体或主场域 |
+| `chapter_map[].visual_note` | 本章主要地图、角色群体或成批视觉资产状态说明 |
 
-产生文件：`artifacts/story_workflow/chapter_summary/chapter_summary_XX.json`
+程序校验全集完整覆盖、无遗漏、无重复、无倒序。
 
-| 字段 | 用途 | 下游 |
-|---|---|---|
-| `chapter_id` | 章节定位 | 后端读取、页面标签 |
-| `chapter_source_scope` | 当前章节范围说明 | 页面审阅 |
-| `episode_range` | 覆盖集数 | 后端选择章节、集场一体 |
-| `chapter_flow.narrative` | 本章剧情节奏归纳 | 集场一体 / 单集概要 |
-| `chapter_flow.character_state` | 本章角色状态变化 | 集场一体 / 单集概要 |
-| `chapter_flow.asset_refs` | 本章重要资产和版本提醒 | 集场一体 / 单集概要 |
-| `chapter_flow.space_state` | 本章空间状态 | 集场一体 / 单集概要 |
-| `chapter_flow.visual_tone` | 本章视觉影调 | 集场一体 / 单集概要 |
-| `chapter_flow.continuity` | 本章跨集视觉连续性 | 集场一体 / 单集概要、资产判断 |
-| `episode_outline` | 每集在本章里的定位 | 集场一体 / 单集概要 |
-| `review_notes` | 人工审阅 | 页面审阅 |
+风格研判只供人类理解项目并选择预设风格包。角色约束、视觉连续性、章节上下文、资产提取和分镜节点都不读取这些字段，只读取 `chapter_map`。如果以后需要混合风格包或生成模型敏感的全局关键词，应在人工选定风格包后使用独立的小型转换节点完成。
 
-## 集场层
+## 全集角色生产约束
 
-竖屏短剧默认使用集场一体。
+文件：`artifacts/story_workflow/character_summary.json`
 
-### 集场一体输出
+```json
+{
+  "character_constraints": [
+    {
+      "target": "阿青",
+      "scope": "EP21-EP24",
+      "note": "阿青处于入狱服刑阶段，使用囚服版本。"
+    }
+  ]
+}
+```
 
-| 字段 | 用途 | 下游 |
-|---|---|---|
-| `episode_id` | 集定位 | 页面、写入路径 |
-| `episode_position_note` | 本集在章节中的短位置说明 | 页面审阅 |
-| `scene_summaries` | 本集所有场次概要 | 后端拆成当前场 `scene_summary` |
-| `review_notes` | 人工审阅 | 页面审阅 |
+只保存跨章角色事实、身份逻辑和角色版本生产约束，不保存资产 ID。
 
-### 场次概要输出
+## 全集视觉连续性约束
 
-产生文件：`artifacts/story_workflow/scene_summary/EPXX_SCXX.json`
+文件：`artifacts/story_workflow/continuity.json`
 
-| 字段 | 用途 | 下游 |
-|---|---|---|
-| `episode_id` | 集定位 | 分块规划、页面 |
-| `scene_id` | 场定位 | 分块规划、页面 |
-| `scene_source_scope` | 当前场范围说明 | 页面审阅 |
-| `scene_flow.narrative` | 场级剧情节奏 | 分块规划、视频提示词 |
-| `scene_flow.character_state` | 场级角色状态 | 分块规划、视频提示词 |
-| `scene_flow.asset_refs` | 场级资产引用 | 分块规划、视频提示词 |
-| `scene_flow.space_state` | 场级空间状态 | 分块规划、视频提示词 |
-| `scene_flow.visual_tone` | 场级视觉影调 | 分块规划、视频提示词 |
-| `scene_flow.continuity` | 场内需继承的视觉状态 | 分块规划、视频提示词 |
-| `review_notes` | 人工审阅 | 页面审阅 |
+```json
+{
+  "visual_continuity": [
+    {
+      "target": "主角养的花",
+      "scope": "EP03-EP07",
+      "note": "EP03开始养花；EP05随主角搬入学校；EP05至EP06保持红布遮盖；EP07揭开红布。"
+    }
+  ]
+}
+```
 
-## 分块规划
+只保存高风险的关键道具和场景跨章、跨集状态，不保存普通资产清单和泛化影调。
 
-产生文件：`artifacts/story_workflow/storyboard_design/EPXX_SCXX.json`
+## 章节生产上下文
 
-| 字段 | 用途 | 下游 |
-|---|---|---|
-| `episode_id` | 集定位 | 视频提示词、页面 |
-| `scene_id` | 场定位 | 视频提示词、页面 |
-| `block_max_seconds` | 当前块时长上限 | 页面、视频提示词参考 |
-| `video_blocks[].block_id` | 块定位 | 视频提示词、视频生成页面 |
-| `video_blocks[].source_text` | 块级剧本文字真源 | 视频提示词、人工核对 |
-| `video_blocks[].estimated_seconds` | 块估时 | 视频生成页面、提示词正文参考 |
-| `video_blocks[].end_state` | 块结束状态 | 下一个块、单块返修 |
-| `video_blocks[].flow_overrides` | 相对场级信息流的块级补充 | 视频提示词 |
+文件：`artifacts/story_workflow/chapter_summary/chapter_summary_XX.json`
 
-分块规则、切块理由、台词估时辅助不进入主产物字段。
+```json
+{
+  "chapter_id": "chapter_02",
+  "episode_range": "EP08-EP13",
+  "production_context": [
+    {
+      "target": "阿青",
+      "scope": "EP08-EP10",
+      "note": "阿青已经知道真相，但继续伪装不知情。"
+    }
+  ]
+}
+```
 
-## 视频提示词
+章节层重新核对本章内的人物身份、认知、关系、表演状态，以及关键道具和场景的跨集连续性。它只保存单集或单次资产提取容易遗漏的高风险结论，不输出完整资产清单，也不决定资产 ID 或版本 ID。
 
-产生文件：`artifacts/story_workflow/video_prompt/EPXX_SCXX.json`
+## 下游读取
 
-| 字段 | 用途 | 下游 |
-|---|---|---|
-| `episode_id` | 集定位 | 视频生成页面 |
-| `scene_id` | 场定位 | 视频生成页面 |
-| `video_prompts[].block_id` | 绑定视频块 | 视频生成页面、返修保存 |
-| `video_prompts[].prompt` | 中文动态视频提示词 | 视频生成页面、后续视频 API |
-| `video_prompts[].asset_refs` | 当前提示词使用的资产引用 | 参考资产区、后续视频装配 |
+按章资产提取读取：
 
-视频提示词产物不保存 `source_text`、`status`、`reference_image_paths`、`video_path`。这些分别属于分块规划、任务记录、资产装配层和视频生成记录。
+```text
+本章剧本 + 本章生产上下文 + 前面章节已确认的资产索引
+```
+
+按集生产读取：
+
+```text
+本集剧本 + 章节生产上下文 + 已确认资产真源
+```

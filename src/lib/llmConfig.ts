@@ -12,6 +12,7 @@ export const defaultLlmExecutorConfig: LlmExecutorConfig = {
   apiKey: "",
   hasApiKey: false,
   temperature: 0.2,
+  reasoningEffort: "default",
   jsonMode: true,
 };
 

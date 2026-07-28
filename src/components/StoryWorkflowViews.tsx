@@ -420,9 +420,9 @@ function StoryPlanningBoard({
   onRunNodes: (nodeIds: StoryWorkflowNodeId[], options?: StoryWorkflowRunOptions) => void;
 }) {
   const [stage, setStage] = useState<StoryPlanningStage>("series");
-  const [activeSeriesNodeId, setActiveSeriesNodeId] = useState<StoryWorkflowNodeId>("series_summary");
+  const [activeSeriesNodeId, setActiveSeriesNodeId] = useState<StoryWorkflowNodeId>("story_map");
   const [artifactView, setArtifactView] = useState<"review" | "json">("review");
-  const [targetChapterCount, setTargetChapterCount] = useState(4);
+  const [targetChapterCount, setTargetChapterCount] = useState<number | undefined>(undefined);
   const [selectedChapterId, setSelectedChapterId] = useState("chapter_01");
   const [chapterArtifact, setChapterArtifact] = useState<StoryWorkflowArtifact | null>(null);
   const [isChapterArtifactLoading, setIsChapterArtifactLoading] = useState(false);
@@ -482,8 +482,8 @@ function StoryPlanningBoard({
           <div className="script-step-inner">
             <strong>{stage === "series" ? "1" : <CheckCircle2 size={17} />}</strong>
             <div>
-              <span>全集概要</span>
-              <small>汇总全剧层信息和全集概要产物</small>
+              <span>全剧生产定位与约束</span>
+              <small>先供人审阅项目方向，再确定生产章节和全集约束</small>
             </div>
           </div>
         </button>
@@ -491,8 +491,8 @@ function StoryPlanningBoard({
           <div className="script-step-inner">
             <strong>2</strong>
             <div>
-              <span>章节概要</span>
-              <small>按章节审阅章节概要产物</small>
+              <span>章节生产上下文</span>
+              <small>按章节复核人物、关键道具和场景的跨集信息</small>
             </div>
           </div>
         </button>
@@ -524,10 +524,14 @@ function StoryPlanningBoard({
                 extraAction={
                   activeSeriesNode.id === "story_map" ? (
                     <label className="inline-control compact">
-                      <span>目标章节数</span>
-                      <select value={targetChapterCount} onChange={(event) => setTargetChapterCount(Number(event.target.value))}>
-                        {[2, 3, 4, 5, 6, 7, 8].map((count) => (
-                          <option key={count} value={count}>{count}</option>
+                      <span>划分方式</span>
+                      <select
+                        value={targetChapterCount ?? ""}
+                        onChange={(event) => setTargetChapterCount(event.target.value ? Number(event.target.value) : undefined)}
+                      >
+                        <option value="">自动划分（推荐）</option>
+                        {[1, 2, 3, 4, 5, 6, 7, 8].map((count) => (
+                          <option key={count} value={count}>期望 {count} 章</option>
                         ))}
                       </select>
                     </label>
@@ -544,7 +548,7 @@ function StoryPlanningBoard({
               />
             </>
           ) : (
-            <div className="empty-state">当前没有全集概要阶段节点。</div>
+            <div className="empty-state">当前没有全剧生产定位与约束节点。</div>
           )}
         </section>
       ) : (
@@ -556,10 +560,10 @@ function StoryPlanningBoard({
                 <span>{chapter.episodeRange || chapter.title}</span>
               </button>
             ))}
-            {!chapterTabs.length && <div className="empty-state compact">还没有章节标签，请先生成剧情地图。</div>}
+            {!chapterTabs.length && <div className="empty-state compact">还没有章节标签，请先生成全剧生产定位。</div>}
           </div>
           <StoryNodeActionBar
-            title={chapterNode?.title ?? "章节概要"}
+            title={chapterNode?.title ?? "章节生产上下文"}
             scope={selectedChapter ? `${selectedChapter.label} / ${selectedChapter.episodeRange || selectedChapter.title}` : "章节"}
             status={activeChapterStatus}
             isRunning={runningNodeId === "chapter_summary"}
@@ -570,16 +574,16 @@ function StoryPlanningBoard({
                 if (artifact) setChapterArtifact(artifact);
               });
             }}
-            runLabel="执行当前章节"
+            runLabel="生成当前章节上下文"
             extraAction={
               <button onClick={() => chapterNode && onRunNodes([chapterNode.id], { chapterIds: chapterTabs.map((chapter) => chapter.chapterId) })} disabled={Boolean(runningNodeId || runningBatchLabel || !chapterTabs.length)}>
                 <Sparkles size={16} />
-                执行全部章节概要
+                生成全部章节上下文
               </button>
             }
           />
           <StoryArtifactPanel
-            title="章节概要产物"
+            title="章节生产上下文产物"
             artifact={chapterArtifact}
             status={activeChapterStatus}
             isLoading={isChapterArtifactLoading}
@@ -766,7 +770,7 @@ function StoryWorkflowNodeGrid({
   const runningCount = nodeStatuses.filter((status) => status === "running").length + (runningBatchLabel ? 1 : 0);
   const errorCount = nodeStatuses.filter((status) => status === "error").length;
   const baseLayerCount = variant === "planning" ? nodes.filter((node) => ["story_map", "character_summary", "continuity"].includes(node.id)).length : nodes.filter((node) => !node.dependsOn.length).length;
-  const summaryLayerCount = variant === "planning" ? nodes.filter((node) => ["series_summary", "chapter_summary"].includes(node.id)).length : Math.max(0, nodes.length - baseLayerCount);
+  const summaryLayerCount = variant === "planning" ? nodes.filter((node) => node.id === "chapter_summary").length : Math.max(0, nodes.length - baseLayerCount);
 
   return (
     <>
@@ -793,7 +797,7 @@ function StoryWorkflowNodeGrid({
             const status = runningNodeId === node.id ? "running" : artifact?.status ?? "idle";
             const showStatus = node.id !== "chapter_summary" || runningNodeId === node.id;
             const previousNode = nodes[index - 1];
-            const shouldShowSummaryGroup = node.id === "series_summary" && previousNode?.id !== "series_summary";
+            const shouldShowSummaryGroup = node.id === "chapter_summary" && previousNode?.id !== "chapter_summary";
             return (
               <Fragment key={node.id}>
                 {shouldShowSummaryGroup && <div className="story-node-group-title">{overviewCopy.secondGroupLabel}</div>}
@@ -837,7 +841,7 @@ function StoryWorkflowNodeGrid({
                   </button>
                   <button onClick={() => onRunNodes?.([activeNode.id], { chapterIds: chapterTabs.map((chapter) => chapter.chapterId) })} disabled={Boolean(runningNodeId || runningBatchLabel || !chapterTabs.length)}>
                     <Sparkles size={16} />
-                    执行全部章节概要
+                    生成全部章节上下文
                   </button>
                 </>
               ) : (
@@ -878,7 +882,7 @@ function StoryWorkflowNodeGrid({
 }
 
 function buildStoryPlanningSeriesTabs(nodes: StoryWorkflowNode[]) {
-  const order: StoryWorkflowNodeId[] = ["series_summary", "story_map", "character_summary", "continuity"];
+  const order: StoryWorkflowNodeId[] = ["story_map", "character_summary", "continuity"];
   return order.map((nodeId) => nodes.find((node) => node.id === nodeId)).filter((node): node is StoryWorkflowNode => Boolean(node));
 }
 
@@ -913,11 +917,11 @@ function buildWorkflowOverviewCopy(variant: "planning" | "workflow") {
   if (variant === "planning") {
     return {
       totalLabel: "统筹节点",
-      baseLabel: "全剧信息流",
-      summaryLabel: "汇总产物",
+      baseLabel: "全剧定位与约束",
+      summaryLabel: "章节上下文",
       currentLabel: "当前统筹产物",
-      firstGroupLabel: "全剧基础信息",
-      secondGroupLabel: "全集与章节",
+      firstGroupLabel: "全集信息",
+      secondGroupLabel: "章节信息",
       emptyStateTarget: "剧本统筹节点",
     };
   }

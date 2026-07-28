@@ -1111,6 +1111,13 @@ textarea {
   gap: 3px;
 }
 
+.format-check-retry-episode {
+  width: max-content;
+  min-height: 30px;
+  margin-top: 4px;
+  padding: 5px 9px;
+}
+
 .format-check-issues strong,
 .format-check-issues span,
 .format-check-issues li {
@@ -5281,6 +5288,11 @@ blockquote {
 .chapter-review-card span {
   color: var(--text-muted);
   white-space: nowrap;
+}
+
+.chapter-review-card > small {
+  color: var(--text-muted);
+  line-height: 1.5;
 }
 
 .episode-title-list {

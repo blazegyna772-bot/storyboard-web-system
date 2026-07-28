@@ -66,12 +66,18 @@ export interface LlmProviderCatalog {
   allowCustomModel: boolean;
   builtin: boolean;
   hasApiKey: boolean;
+  reasoningControl?: {
+    type: "none" | "model" | "effort";
+    options?: LlmExecutorConfig["reasoningEffort"][];
+    description: string;
+  };
   config: {
     name: string;
     protocol: "openai-chat-completions" | "openai-responses";
     model: string;
     baseUrl: string;
     temperature: number;
+    reasoningEffort: LlmExecutorConfig["reasoningEffort"];
     jsonMode: boolean;
   };
 }

@@ -891,6 +891,9 @@ function LlmConfigForm({
   const [deleteArmedProvider, setDeleteArmedProvider] = useState("");
   const activeProvider = providers.find((provider) => provider.id === draft.provider) ?? providers[0];
   const activeHasApiKey = activeProvider?.hasApiKey ?? backendHasApiKey;
+  const reasoningControl = draft.protocol === "openai-responses"
+    ? { type: "effort" as const, options: ["default", "none", "low", "medium", "high", "xhigh", "max"] as const, description: "按 Responses 接口发送 reasoning.effort；默认表示由模型决定。" }
+    : activeProvider?.reasoningControl;
   useEffect(() => {
     setDraft({ ...config, apiKey: backendHasApiKey ? "******" : "" });
     setIsKeyVisible(false);
@@ -1129,17 +1132,41 @@ function LlmConfigForm({
             {activeHasApiKey ? "当前供应商的 Key 已单独保存；切换供应商不会覆盖。" : "当前供应商尚未保存 Key。"}
           </small>
         </label>
-        <label>
-          Temperature
-          <input
-            type="number"
-            min="0"
-            max="1"
-            step="0.1"
-            value={draft.temperature}
-            onChange={(event) => update({ temperature: Number(event.target.value) })}
-          />
-        </label>
+        {draft.protocol !== "openai-responses" && (
+          <label>
+            Temperature
+            <input
+              type="number"
+              min="0"
+              max="1"
+              step="0.1"
+              value={draft.temperature}
+              onChange={(event) => update({ temperature: Number(event.target.value) })}
+            />
+          </label>
+        )}
+        {reasoningControl?.type === "effort" && (
+          <label>
+            思考强度
+            <select value={draft.reasoningEffort} onChange={(event) => update({ reasoningEffort: event.target.value as LlmExecutorConfig["reasoningEffort"] })}>
+              <option value="default">默认（模型决定）</option>
+              <option value="none">关闭</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+              <option value="xhigh">很高</option>
+              <option value="max">最高</option>
+            </select>
+            <small>{reasoningControl.description}</small>
+          </label>
+        )}
+        {reasoningControl?.type === "model" && (
+          <label className="wide-field">
+            思考模式
+            <input value="由模型决定" readOnly />
+            <small>{reasoningControl.description}</small>
+          </label>
+        )}
         <label className="checkbox-line">
           <input type="checkbox" checked={draft.jsonMode} onChange={(event) => update({ jsonMode: event.target.checked })} />
           JSON Output

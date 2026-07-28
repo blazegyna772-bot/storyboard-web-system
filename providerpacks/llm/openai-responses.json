@@ -8,5 +8,10 @@
   "models": [],
   "defaultModel": "",
   "allowCustomBaseUrl": true,
-  "allowCustomModel": true
+  "allowCustomModel": true,
+  "reasoningControl": {
+    "type": "effort",
+    "options": ["default", "none", "low", "medium", "high", "xhigh", "max"],
+    "description": "按 Responses 接口发送 reasoning.effort；默认表示不传参数，由模型决定。"
+  }
 }
