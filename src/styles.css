@@ -3226,6 +3226,17 @@ textarea {
   background: color-mix(in srgb, var(--text-error) 10%, transparent);
 }
 
+.model-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.model-input-row button {
+  min-height: 40px;
+  white-space: nowrap;
+}
+
 .checkbox-line {
   min-height: 40px;
   display: flex;

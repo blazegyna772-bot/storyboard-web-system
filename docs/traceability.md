@@ -22,7 +22,7 @@
 | R-018 Artifact Store | 项目内节点产物存储 | `artifacts/story_workflow/{node}.json`, `artifacts/story_workflow/{node}.meta.json`, `server/story_workflow/models.py` | 部分完成 | 主 JSON 只保存业务 output；状态、rawText、error、输入摘要放 sidecar meta 或日志；待统一到更通用 Artifact Store |
 | R-019 锁定/重跑模型 | 分镜工作流节点重跑边界 | `docs/architecture.md`, `docs/decisions.md` | 设计确认 | 不设置独立块级节点；后续如需小块重跑作为分块规划内部能力 |
 | R-020 任务状态模型 | 后端运行日志 + 生图任务记录 | `server/logs/*`, `TaskRecordView` | 部分完成 | 已显示 LLM/生图任务记录；缺通用异步任务队列 |
-| R-021 模型执行器可替换 | 后端 LLM 代理 + 文本 providerpack + rulepack Prompt | `providerpacks/llm/*`, `server/llm_providers/*`, `server/llm/service.py`, `server/settings/*`, `server/rulepacks/*` | 部分完成 | 支持多个供应商实例、独立 Key、Chat Completions/Responses 协议和真实连接测试；待节点级模型参数配置 |
+| R-021 模型执行器可替换 | 后端 LLM 代理 + 文本 providerpack + rulepack Prompt | `providerpacks/llm/*`, `server/llm_providers/*`, `server/llm/service.py`, `server/settings/*`, `server/rulepacks/*` | 部分完成 | 支持多个供应商实例、独立 Key、Chat Completions/Responses、真实连接测试和远端模型列表快捷回填；待节点级模型参数配置 |
 | R-022 资产生图 | 图片 providerpack、候选图、真源图 | `providerpacks/`, `server/image_providers/*`, `server/assets/service.py` | 部分完成 | 已接 Geeknow 聚合站配置和候选/真源目录 |
 | R-023 竖屏短剧 LLM 分层工作流 | 分镜工作流分层需求设计与工程骨架 | `docs/vertical-short-drama-workflow.md`, `server/story_workflow/*`, `rulepacks/default/story_workflow_*/prompt.md` | 部分完成 | 全剧统筹拆为剧情地图、角色概要、信息连续性；章节概要负责标题/梗概；测试项目 `测试0011` 已跑完分镜工作流 |
 | R-024 一级页面重构 | 剧本统筹/资产审阅/分镜统筹/视频生成页面边界 | `docs/product-design.md`, `docs/ui-layout.md`, `docs/decisions.md`, `src/main.tsx` | 部分完成 | 辅助信息一级页取消；剧本统筹/分镜统筹/视频生成已可查看节点状态、运行和保存产物 |

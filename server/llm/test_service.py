@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from server.llm.models import ChatMessage, LlmChatRequest
-from server.llm.service import call_llm
+from server.llm.service import _extract_model_ids, _models_endpoint, call_llm, fetch_llm_models
 from server.settings.models import LlmProviderProfile, LlmSettings
 
 
@@ -38,8 +38,33 @@ class FakeAsyncClient:
         self.payload = json
         return self.response
 
+    async def get(self, url: str, *, headers: dict):
+        self.url = url
+        self.payload = headers
+        return self.response
+
 
 class LlmServiceTests(unittest.IsolatedAsyncioTestCase):
+    def test_models_endpoint_and_payload_variants(self):
+        self.assertEqual(_models_endpoint("https://example.com/v1"), "https://example.com/v1/models")
+        self.assertEqual(_models_endpoint("https://example.com/coding/responses"), "https://example.com/coding/models")
+        self.assertEqual(_extract_model_ids({"data": [{"id": "model-a"}, {"id": "model-a"}, {"id": "model-b"}]}), ["model-a", "model-b"])
+        self.assertEqual(_extract_model_ids({"models": ["model-c", {"name": "model-d"}]}), ["model-c", "model-d"])
+
+    async def test_fetch_models_uses_current_base_url_and_key(self):
+        client = FakeAsyncClient(FakeResponse({"data": [{"id": "gpt-a"}, {"id": "gpt-b"}]}))
+
+        with patch("httpx.AsyncClient", return_value=client), patch("server.llm.service.append_llm_log"):
+            endpoint, models = await fetch_llm_models(
+                provider="custom",
+                base_url="https://example.com/coding",
+                api_key="test-key",
+            )
+
+        self.assertEqual(endpoint, "https://example.com/coding/models")
+        self.assertEqual(models, ["gpt-a", "gpt-b"])
+        self.assertEqual(client.payload["Authorization"], "Bearer test-key")
+
     async def test_responses_protocol_uses_responses_endpoint_and_normalizes_output(self):
         response = FakeResponse({
             "id": "resp-1",

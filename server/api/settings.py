@@ -4,7 +4,7 @@ from fastapi import APIRouter, HTTPException
 
 from server.image_providers.registry import list_provider_catalogs
 from server.llm.models import ChatMessage, LlmChatRequest
-from server.llm.service import call_llm
+from server.llm.service import call_llm, fetch_llm_models
 from server.settings.service import create_llm_provider, delete_llm_provider, get_image_api_key, get_llm_api_key, preview_llm_settings, public_llm_provider_catalogs, public_settings, save_general_settings, save_image_settings, save_llm_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -83,6 +83,24 @@ async def test_llm_settings(payload: dict):
         "baseUrl": profile.baseUrl,
         "response": str(content or "").strip()[:200],
     }
+
+
+@router.post("/llm/models")
+async def list_llm_models(payload: dict):
+    try:
+        provider_id, profile = preview_llm_settings(payload)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if not profile.baseUrl:
+        raise HTTPException(status_code=400, detail="Base URL 不能为空")
+    if not profile.apiKey:
+        raise HTTPException(status_code=400, detail="当前供应商缺少 API Key")
+    endpoint, models = await fetch_llm_models(
+        provider=provider_id,
+        base_url=profile.baseUrl,
+        api_key=profile.apiKey,
+    )
+    return {"provider": provider_id, "endpoint": endpoint, "models": models}
 
 
 @router.put("/general")

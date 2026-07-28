@@ -16,6 +16,80 @@ def _llm_endpoint(base_url: str, protocol: str) -> str:
     return base_url if base_url.endswith(suffix) else f"{base_url}{suffix}"
 
 
+def _models_endpoint(base_url: str) -> str:
+    normalized = base_url.rstrip("/")
+    for suffix in ("/chat/completions", "/responses"):
+        if normalized.endswith(suffix):
+            normalized = normalized[:-len(suffix)]
+            break
+    return f"{normalized}/models"
+
+
+def _extract_model_ids(payload: Any) -> list[str]:
+    items = payload if isinstance(payload, list) else payload.get("data") if isinstance(payload, dict) else []
+    if not isinstance(items, list) and isinstance(payload, dict):
+        items = payload.get("models", [])
+    if not isinstance(items, list):
+        return []
+    models: list[str] = []
+    for item in items:
+        if isinstance(item, str):
+            model_id = item.strip()
+        elif isinstance(item, dict):
+            model_id = str(item.get("id") or item.get("name") or item.get("model") or "").strip()
+        else:
+            model_id = ""
+        if model_id and model_id not in models:
+            models.append(model_id)
+    return models[:500]
+
+
+async def fetch_llm_models(*, provider: str, base_url: str, api_key: str) -> tuple[str, list[str]]:
+    import httpx
+
+    endpoint = _models_endpoint(base_url)
+    started = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(
+                endpoint,
+                headers={"Accept": "application/json", "Authorization": f"Bearer {api_key}"},
+            )
+    except Exception as error:
+        duration = round((time.perf_counter() - started) * 1000)
+        append_llm_log({
+            "level": "error",
+            "stageId": "llm-model-list",
+            "label": "读取文本模型列表",
+            "provider": provider,
+            "baseUrl": base_url,
+            "durationMs": duration,
+            "message": "模型列表请求异常",
+            "detail": str(error),
+        })
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+    duration = round((time.perf_counter() - started) * 1000)
+    append_llm_log({
+        "level": "info" if response.is_success else "error",
+        "stageId": "llm-model-list",
+        "label": "读取文本模型列表",
+        "provider": provider,
+        "baseUrl": base_url,
+        "statusCode": response.status_code,
+        "durationMs": duration,
+        "message": "模型列表读取成功" if response.is_success else "模型列表读取失败",
+        "responsePreview": response.text[:1200],
+    })
+    if not response.is_success:
+        raise HTTPException(status_code=response.status_code, detail=response.text[:2000])
+    try:
+        payload = response.json()
+    except Exception as error:
+        raise HTTPException(status_code=502, detail="供应商未返回 JSON 模型列表") from error
+    return endpoint, _extract_model_ids(payload)
+
+
 def _extract_responses_text(response: dict[str, Any]) -> str:
     if isinstance(response.get("output_text"), str):
         return str(response["output_text"])

@@ -84,6 +84,12 @@ export interface LlmConnectionTestResult {
   response: string;
 }
 
+export interface LlmModelListResult {
+  provider: string;
+  endpoint: string;
+  models: string[];
+}
+
 export interface BackendRulepackPrompt {
   id: string;
   name: string;
@@ -238,6 +244,15 @@ export function testBackendLlmSettings(config: LlmExecutorConfig) {
   const { apiKey, ...rest } = config;
   const body = apiKey?.trim() && apiKey !== "******" ? { ...rest, apiKey } : rest;
   return backendRequest<LlmConnectionTestResult>("/api/settings/llm/test", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function listBackendLlmModels(config: LlmExecutorConfig) {
+  const { apiKey, ...rest } = config;
+  const body = apiKey?.trim() && apiKey !== "******" ? { ...rest, apiKey } : rest;
+  return backendRequest<LlmModelListResult>("/api/settings/llm/models", {
     method: "POST",
     body: JSON.stringify(body),
   });

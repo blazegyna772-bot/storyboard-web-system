@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ClipboardList, Edit3, Eye, Image, Layers3, Play, Plus, RefreshCcw, Save, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { ImageApiHealthPanel, RunHealthPanel } from "./HealthPanels";
 import { getBackendPromptDescription, getBackendPromptTitle } from "../lib/promptStageCopy";
-import { getBackendImageApiKey, getBackendLlmApiKey, testBackendLlmSettings, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type LlmProviderCatalog } from "../lib/backendStatusApi";
+import { getBackendImageApiKey, getBackendLlmApiKey, listBackendLlmModels, testBackendLlmSettings, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type LlmProviderCatalog } from "../lib/backendStatusApi";
 import { normalizeImageConfig } from "../lib/imageConfig";
 import { normalizeLlmConfig } from "../lib/llmConfig";
 import type { ImageGenerationConfig, LlmExecutorConfig } from "../lib/providerConfig";
@@ -885,6 +885,8 @@ function LlmConfigForm({
   const [isKeyVisible, setIsKeyVisible] = useState(false);
   const [isLoadingKey, setIsLoadingKey] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [remoteModels, setRemoteModels] = useState<string[]>([]);
   const [isManaging, setIsManaging] = useState(false);
   const [deleteArmedProvider, setDeleteArmedProvider] = useState("");
   const activeProvider = providers.find((provider) => provider.id === draft.provider) ?? providers[0];
@@ -895,6 +897,7 @@ function LlmConfigForm({
   }, [config, backendHasApiKey]);
 
   function update(next: Partial<LlmExecutorConfig>) {
+    if (next.provider || next.baseUrl !== undefined || next.apiKey !== undefined) setRemoteModels([]);
     setDraft((current) => {
       const providerId = next.provider ?? current.provider;
       const provider = providers.find((item) => item.id === providerId);
@@ -949,6 +952,31 @@ function LlmConfigForm({
       setMessage(error instanceof Error ? `连接失败：${error.message}` : "连接失败");
     } finally {
       setIsTesting(false);
+    }
+  }
+
+  async function loadModels() {
+    const apiKey = draft.apiKey === "******" ? "" : draft.apiKey;
+    const normalized = normalizeLlmConfig({ ...draft, apiKey, hasApiKey: activeHasApiKey || Boolean(apiKey?.trim()) });
+    if (!normalized.apiKey?.trim() && !normalized.hasApiKey) {
+      setMessage("缺少 API Key，不能读取模型列表。");
+      return;
+    }
+    if (!normalized.baseUrl?.trim()) {
+      setMessage("Base URL 不能为空。");
+      return;
+    }
+    setIsLoadingModels(true);
+    setMessage("正在读取模型列表……");
+    try {
+      const result = await listBackendLlmModels(normalized);
+      setRemoteModels(result.models);
+      setMessage(result.models.length ? `已读取 ${result.models.length} 个模型，点击列表可回填。` : "接口未返回模型列表，请手动填写 Model。");
+    } catch (error) {
+      setRemoteModels([]);
+      setMessage(error instanceof Error ? `读取模型失败：${error.message}；仍可手动填写。` : "读取模型失败，仍可手动填写。");
+    } finally {
+      setIsLoadingModels(false);
     }
   }
 
@@ -1066,10 +1094,23 @@ function LlmConfigForm({
         </label>
         <label>
           Model
-          <input list="llm-model-options" value={draft.model} onChange={(event) => update({ model: event.target.value })} placeholder="模型 ID" />
+          <div className="model-input-row">
+            <input list="llm-model-options" value={draft.model} onChange={(event) => update({ model: event.target.value })} placeholder="模型 ID" />
+            <button type="button" onClick={() => void loadModels()} disabled={isLoadingModels || isManaging || isTesting}>
+              <RefreshCcw size={15} />
+              {isLoadingModels ? "读取中" : "读取模型"}
+            </button>
+          </div>
           <datalist id="llm-model-options">
             {activeProvider?.models.map((model) => <option value={model.id} key={model.id}>{model.label}</option>)}
+            {remoteModels.map((model) => <option value={model} key={model}>{model}</option>)}
           </datalist>
+          {remoteModels.length > 0 && (
+            <select aria-label="返回的模型列表" value="" onChange={(event) => event.target.value && update({ model: event.target.value })}>
+              <option value="">选择返回的模型…</option>
+              {remoteModels.map((model) => <option value={model} key={model}>{model}</option>)}
+            </select>
+          )}
         </label>
         <label className="wide-field">
           API Key
