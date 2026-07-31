@@ -5,11 +5,13 @@ import { assetKindLabel, assetKindOptions } from "../lib/assetLabels";
 import {
   deleteProjectAssetCandidateImage,
   generateProjectAssetImage,
+  generateProjectCharacterPrompts,
   normalizeAssetReviewBundle,
   selectProjectAssetImage,
   toBackendAssetImageUrl,
   uploadProjectAssetImage,
   type AssetKind,
+  type AssetExtractMode,
   type AssetReviewBundle,
   type AssetTrueSourceItem,
 } from "../lib/assetApi";
@@ -22,7 +24,6 @@ export function AssetReviewView({
   runningExtractKinds,
   onChange,
   onSave,
-  onExtractRecords,
   onExtractChapterAssets,
   onImageEvent,
   onTaskRefresh,
@@ -30,22 +31,20 @@ export function AssetReviewView({
   projectId: string;
   bundle: AssetReviewBundle;
   isDirty: boolean;
-  runningExtractKinds: Array<AssetKind | "chapters">;
+  runningExtractKinds: AssetKind[];
   onChange: (bundle: AssetReviewBundle) => void;
   onSave: (bundle: AssetReviewBundle) => void;
-  onExtractRecords: (kind: AssetKind) => void;
-  onExtractChapterAssets: () => void;
+  onExtractChapterAssets: (kind: AssetKind, mode: AssetExtractMode) => void;
   onImageEvent: (level: DevLogLevel, message: string, detail?: string) => void;
   onTaskRefresh: () => void;
 }) {
   const [activeKind, setActiveKind] = useState<AssetKind>("characters");
+  const [preserveExisting, setPreserveExisting] = useState(true);
   const [recordPreview, setRecordPreview] = useState<{ title: string; rows: Record<string, string>[] } | null>(null);
   const [isAssetImageZoomEnabled, setIsAssetImageZoomEnabled] = useLocalState("asset-image-zoom-enabled", "false");
   const normalizedBundle = normalizeAssetReviewBundle(bundle);
   const records = normalizedBundle.records[activeKind];
   const trueSources = normalizedBundle.trueSources[activeKind];
-  const isCurrentKindExtracting = runningExtractKinds.includes(activeKind);
-  const isChapterExtracting = runningExtractKinds.includes("chapters");
   const lockedCount = Object.values(normalizedBundle.trueSources).flat().filter((item) => item.status === "locked").length;
   const confirmedCount = Object.values(normalizedBundle.trueSources).flat().filter((item) => item.status === "confirmed").length;
 
@@ -60,7 +59,18 @@ export function AssetReviewView({
   }
 
   function addAssetCard() {
-    updateTrueSources([...trueSources, createBlankTrueSource(activeKind, trueSources.length)]);
+    updateTrueSources([...trueSources, createBlankTrueSource(activeKind, trueSources)]);
+  }
+
+  function extractAssetKind(kind: AssetKind) {
+    if (isDirty) {
+      onImageEvent("warning", "请先保存资产文件", "当前有未保存的人工修改，为避免重新分析覆盖修改，请先保存。");
+      return;
+    }
+    const mode: AssetExtractMode = preserveExisting ? "preserve" : "overwrite";
+    const hasExisting = normalizedBundle.trueSources[kind].length > 0;
+    if (mode === "overwrite" && hasExisting && !window.confirm(`重新提取${assetKindLabel(kind)}资产会替换现有 ID 和图片。确认继续？`)) return;
+    onExtractChapterAssets(kind, mode);
   }
 
   return (
@@ -70,14 +80,21 @@ export function AssetReviewView({
           <h2>资产审阅</h2>
         </div>
         <div className="header-actions">
-          <button className="primary-button" onClick={onExtractChapterAssets} disabled={isChapterExtracting}>
-            <Sparkles size={16} />
-            {isChapterExtracting ? "按章节提取中" : "按章节提取资产"}
-          </button>
-          <button onClick={() => onExtractRecords(activeKind)} disabled={isCurrentKindExtracting}>
-            <Sparkles size={16} />
-            {isCurrentKindExtracting ? "提取中" : `提取${assetKindLabel(activeKind)}记录`}
-          </button>
+          <label className="asset-image-zoom-switch">
+            <input type="checkbox" checked={preserveExisting} onChange={(event) => setPreserveExisting(event.target.checked)} />
+            <span className="switch-track" aria-hidden="true"><span className="switch-thumb" /></span>
+            <span>保留现有 ID 和图片</span>
+          </label>
+          {assetKindOptions.map((kind) => {
+            const isRunning = runningExtractKinds.includes(kind.id);
+            const hasExisting = normalizedBundle.trueSources[kind.id].length > 0;
+            return (
+              <button key={kind.id} className="primary-button" onClick={() => extractAssetKind(kind.id)} disabled={isRunning}>
+                <Sparkles size={16} />
+                {isRunning ? `${kind.label}提取中` : hasExisting ? `重新分析${kind.label}` : `提取${kind.label}资产`}
+              </button>
+            );
+          })}
           <button onClick={() => setRecordPreview({ title: `${assetKindLabel(activeKind)}记录`, rows: records })}>
             <Eye size={16} />
             查看记录
@@ -94,10 +111,10 @@ export function AssetReviewView({
       </div>
 
       <div className="work-status-grid">
-        <ReviewStat label="角色资产" value={normalizedBundle.trueSources.characters.length} tone="normal" />
-        <ReviewStat label="角色记录" value={normalizedBundle.records.characters.length} tone="muted" />
-        <ReviewStat label="场景资产" value={normalizedBundle.trueSources.scenes.length} tone="normal" />
-        <ReviewStat label="道具资产" value={normalizedBundle.trueSources.props.length} tone="normal" />
+        <ReviewStat label="角色主体 / 版本" value={assetCountLabel(normalizedBundle.trueSources.characters)} tone="normal" />
+        <ReviewStat label="场景主体 / 版本" value={assetCountLabel(normalizedBundle.trueSources.scenes)} tone="normal" />
+        <ReviewStat label="道具主体 / 版本" value={assetCountLabel(normalizedBundle.trueSources.props)} tone="normal" />
+        <ReviewStat label="提取记录" value={Object.values(normalizedBundle.records).flat().length} tone="muted" />
         <ReviewStat label="已确认" value={confirmedCount + lockedCount} tone="muted" />
       </div>
 
@@ -119,6 +136,7 @@ export function AssetReviewView({
       <AssetCardList
         projectId={projectId}
         kind={activeKind}
+        isDirty={isDirty}
         rows={trueSources}
         records={records}
         imageZoomEnabled={isAssetImageZoomEnabled === "true"}
@@ -147,6 +165,7 @@ export function AssetReviewView({
 function AssetCardList({
   projectId,
   kind,
+  isDirty,
   rows,
   records,
   imageZoomEnabled,
@@ -158,6 +177,7 @@ function AssetCardList({
 }: {
   projectId: string;
   kind: AssetKind;
+  isDirty: boolean;
   rows: Record<string, string>[];
   records: Record<string, string>[];
   imageZoomEnabled: boolean;
@@ -174,6 +194,9 @@ function AssetCardList({
   const [candidateMenu, setCandidateMenu] = useState<{ x: number; y: number; candidate: AssetImageReviewCandidate } | null>(null);
   const [selectedCandidateUrl, setSelectedCandidateUrl] = useState("");
   const [imagePreview, setImagePreview] = useState<{ url: string; x: number; y: number; label: string } | null>(null);
+  const [selectedPromptVersionIds, setSelectedPromptVersionIds] = useState<string[]>([]);
+  const [revisionNotes, setRevisionNotes] = useState<Record<string, string>>({});
+  const [runningPromptVersionIds, setRunningPromptVersionIds] = useState<string[]>([]);
   const imageFileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedRow = rows[selectedRowIndex] ?? rows[0];
 
@@ -185,6 +208,7 @@ function AssetCardList({
   useEffect(() => {
     setSelectedCandidateUrl("");
     setCandidateMenu(null);
+    setSelectedPromptVersionIds([]);
   }, [selectedRowIndex, kind]);
 
   useEffect(() => {
@@ -219,6 +243,12 @@ function AssetCardList({
     onChange(rows.map((row, index) => (index === selectedRowIndex ? { ...row, ...values } : row)));
   }
 
+  function requireSavedAssetFile(action: string) {
+    if (!isDirty) return true;
+    onImageEvent("warning", "请先保存资产文件", `当前有未保存的人工修改，保存后再${action}，避免旧文件覆盖修改。`);
+    return false;
+  }
+
   function persistSelectedCells(values: Record<string, string>) {
     if (!selectedRow) return;
     onPersist(rows.map((row, index) => (index === selectedRowIndex ? { ...row, ...values } : row)));
@@ -236,6 +266,7 @@ function AssetCardList({
   async function selectImageCandidate(candidate: AssetImageReviewCandidate) {
     if (!candidate.url) return;
     if (!selectedRow || runningCandidateUrl) return;
+    if (!requireSavedAssetFile("确认图片")) return;
     setCandidateMenu(null);
     setRunningCandidateUrl(candidate.url);
     try {
@@ -261,6 +292,7 @@ function AssetCardList({
 
   async function deleteImageCandidate(candidate: AssetImageReviewCandidate) {
     if (!candidate.url || !selectedRow || runningCandidateUrl) return;
+    if (!requireSavedAssetFile("删除候选图")) return;
     setCandidateMenu(null);
     if (!window.confirm(`删除候选图「${candidate.label}」？此操作只删除候选文件，不影响已确认真源图。`)) return;
     setRunningCandidateUrl(candidate.url);
@@ -291,6 +323,7 @@ function AssetCardList({
 
   async function importAssetImage(file: File | undefined) {
     if (!file || !selectedRow || isImportingImage) return;
+    if (!requireSavedAssetFile("导入图片")) return;
     setIsImportingImage(true);
     try {
       const uploaded = await uploadProjectAssetImage(projectId, kind, selectedRow.id || selectedRow.name || "asset", file.name, await readFileAsDataUrl(file));
@@ -320,6 +353,7 @@ function AssetCardList({
   async function generateSelectedAssetImage() {
     const assetId = selectedRow.id || selectedRow.name || "asset";
     if (!selectedRow || generatingAssetIds.includes(assetId)) return;
+    if (!requireSavedAssetFile("生成图片")) return;
     const prompt = selectedRow.image_prompt || formatAssetDescription(kind, selectedRow);
     if (!prompt.trim()) {
       onImageEvent("error", "缺少生图提示词", selectedRow.name || assetId);
@@ -331,7 +365,7 @@ function AssetCardList({
     try {
       const result = await generateProjectAssetImage(projectId, kind, assetId, prompt);
       onPersist(normalizeAssetReviewBundle(result.bundle).trueSources[kind]);
-      onImageEvent("success", "图片已生成并更新真源", `${selectedRow.name || assetId} -> ${result.selected.path}`);
+      onImageEvent("success", "图片已生成，首张已设为默认图", `${selectedRow.name || assetId} -> ${result.selected.path}；当前仍为待审状态。`);
     } catch (error) {
       onImageEvent("error", "图片生成失败", error instanceof Error ? error.message : "未知错误");
     } finally {
@@ -340,12 +374,57 @@ function AssetCardList({
     }
   }
 
+  async function generateCharacterPrompts(targetVersionIds: string[]) {
+    if (kind !== "characters" || runningPromptVersionIds.length) return;
+    if (!requireSavedAssetFile("生成角色提示词")) return;
+    const allVersionIds = rows.map((row) => row.version_id || row.id).filter(Boolean);
+    const normalizedTargets = Array.from(new Set(targetVersionIds.filter(Boolean)));
+    const generatedIds = normalizedTargets.length ? normalizedTargets : allVersionIds;
+    if (!generatedIds.length) {
+      onImageEvent("error", "没有可生成提示词的角色版本");
+      return;
+    }
+    if (!normalizedTargets.length && rows.some((row) => row.visual_design?.trim())) {
+      if (!window.confirm("重新生成全部角色提示词会覆盖现有角色美术设计和提示词。确认继续？")) return;
+    }
+    const feedbackByVersion = Object.fromEntries(
+      generatedIds
+        .map((versionId) => [versionId, revisionNotes[versionId]?.trim() || ""])
+        .filter(([, feedback]) => feedback),
+    );
+    setRunningPromptVersionIds(generatedIds);
+    onTaskRefresh();
+    window.setTimeout(onTaskRefresh, 1200);
+    try {
+      const result = await generateProjectCharacterPrompts(projectId, normalizedTargets, feedbackByVersion);
+      onPersist(normalizeAssetReviewBundle(result.bundle).trueSources.characters);
+      setRevisionNotes((current) => Object.fromEntries(Object.entries(current).filter(([versionId]) => !result.generatedVersionIds.includes(versionId))));
+      setSelectedPromptVersionIds((current) => current.filter((versionId) => !result.generatedVersionIds.includes(versionId)));
+      onImageEvent(
+        "success",
+        normalizedTargets.length ? "选中角色提示词已重做" : "全部角色提示词已生成",
+        `本次更新 ${result.generatedVersionIds.length} 个角色版本。`,
+      );
+    } catch (error) {
+      onImageEvent("error", "角色提示词生成失败", error instanceof Error ? error.message : "未知错误");
+    } finally {
+      setRunningPromptVersionIds([]);
+      onTaskRefresh();
+    }
+  }
+
+  function togglePromptSelection(versionId: string, checked: boolean) {
+    setSelectedPromptVersionIds((current) => checked
+      ? Array.from(new Set([...current, versionId]))
+      : current.filter((item) => item !== versionId));
+  }
+
   if (!rows.length) {
     return (
       <div className="empty-state">
         {records.length
-          ? `已有 ${records.length} 条${assetKindLabel(kind)}记录，但当前没有资产卡片。可以重新提取记录，或手动新增资产。`
-          : `暂无${assetKindLabel(kind)}资产。可以先提取记录，或手动新增资产。`}
+          ? `已有 ${records.length} 条${assetKindLabel(kind)}记录，但当前没有资产卡片。可以重新按章节提取资产，或手动新增资产。`
+          : `暂无${assetKindLabel(kind)}资产。可以先按章节提取资产，或手动新增资产。`}
       </div>
     );
   }
@@ -355,13 +434,17 @@ function AssetCardList({
   const selectedCandidate = selectedCandidates.find((candidate) => candidate.url === selectedCandidateUrl) ?? null;
   const selectedVersionName = selectedRow ? getAssetVersionDisplayValue(kind, selectedRow) : "";
   const selectedAssetId = selectedRow?.id || selectedRow?.name || "asset";
+  const selectedVersionId = selectedRow?.version_id || selectedRow?.id || "";
   const isSelectedGenerating = generatingAssetIds.includes(selectedAssetId);
+  const isPromptGenerating = runningPromptVersionIds.length > 0;
+  const selectedDesignContexts = uniqueNonEmpty(selectedRelatedRecords.map((row) => row.design_context));
   const sortedRows = buildAssetDisplayRows(rows, kind);
 
   return (
     <section className="asset-review-split">
       <section className="asset-table-workbench asset-list-workbench">
-        <div className="asset-table-head asset-list-head" role="row">
+        <div className={`asset-table-head asset-list-head ${kind === "characters" ? "with-prompt-selection" : ""}`} role="row">
+          {kind === "characters" && <span>重做</span>}
           <span>已选图片</span>
           <span>资产主体</span>
           <span>当前版本</span>
@@ -377,11 +460,21 @@ function AssetCardList({
           const versionValue = getAssetVersionDisplayValue(kind, row);
           return (
             <article
-              className={`asset-table-row asset-list-row ${isSubVersion ? "sub-version" : ""} ${selectedRowIndex === rowIndex ? "selected" : ""}`}
+              className={`asset-table-row asset-list-row ${kind === "characters" ? "with-prompt-selection" : ""} ${isSubVersion ? "sub-version" : ""} ${selectedRowIndex === rowIndex ? "selected" : ""}`}
               data-group={groupIndex % 6}
               key={`${row.id || row.name || rowIndex}-${rowIndex}`}
               onClick={() => setSelectedRowIndex(rowIndex)}
             >
+              {kind === "characters" && (
+                <div className="asset-cell asset-prompt-select-cell" onClick={(event) => event.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    aria-label={`选择重做 ${row.name || row.version_id || "角色版本"}`}
+                    checked={selectedPromptVersionIds.includes(row.version_id || row.id)}
+                    onChange={(event) => togglePromptSelection(row.version_id || row.id, event.target.checked)}
+                  />
+                </div>
+              )}
               <div className="asset-cell asset-list-image-cell">
                 <div
                   className={`asset-list-image-preview ${selectedImage ? "has-image" : ""}`}
@@ -447,15 +540,23 @@ function AssetCardList({
         <aside className="asset-detail-panel">
           <div className="asset-detail-title">
             <div>
-              <span>{assetKindLabel(kind)}生图工作区</span>
+              <span>{kind === "characters" ? "角色设计与生图" : `${assetKindLabel(kind)}生图工作区`}</span>
               <strong>{selectedRow.name || selectedRow.base_name || "未命名资产"}</strong>
               <small>{selectedRow.id || "待生成 ID"}</small>
             </div>
-            <span
-              className={`asset-status-pill ${selectedRow.status === "confirmed" || selectedRow.status === "locked" ? "confirmed" : "draft"}`}
-            >
-              {selectedRow.status === "confirmed" || selectedRow.status === "locked" ? "已确认" : "待审"}
-            </span>
+            <div className="asset-detail-title-actions">
+              <span
+                className={`asset-status-pill ${selectedRow.status === "confirmed" || selectedRow.status === "locked" ? "confirmed" : "draft"}`}
+              >
+                {selectedRow.status === "confirmed" || selectedRow.status === "locked" ? "已确认" : "待审"}
+              </span>
+              {kind === "characters" && (
+                <button className="asset-action-button asset-generate-button" disabled={isPromptGenerating} onClick={() => void generateCharacterPrompts([])}>
+                  <Sparkles size={15} />
+                  {isPromptGenerating && runningPromptVersionIds.length === rows.length ? "全部生成中" : "生成全部提示词"}
+                </button>
+              )}
+            </div>
           </div>
 
           <label className="asset-detail-field">
@@ -463,16 +564,65 @@ function AssetCardList({
             <input value={selectedVersionName} onChange={(event) => updateSelectedCell("version_name", event.target.value)} />
           </label>
 
+          {kind === "characters" && (
+            <>
+              <section className="asset-design-context-panel">
+                <div>
+                  <span>设计语义</span>
+                  <button onClick={() => onOpenRecord(selectedRow)}>查看全部依据 {selectedRelatedRecords.length}</button>
+                </div>
+                <p>{selectedDesignContexts.length ? selectedDesignContexts.join("\n") : "当前记录没有可用的设计语义。"}</p>
+              </section>
+
+              <label className="asset-detail-field asset-visual-design-editor">
+                <span>角色美术设计</span>
+                <textarea
+                  value={selectedRow.visual_design ?? ""}
+                  onChange={(event) => updateSelectedCell("visual_design", event.target.value)}
+                  placeholder="生成后会在这里形成完整的角色外观、服装、材质与配色设计。"
+                  spellCheck={false}
+                />
+              </label>
+            </>
+          )}
+
           <label className="asset-detail-field asset-prompt-editor">
             <span>生图提示词</span>
             <textarea value={selectedRow.image_prompt ?? ""} onChange={(event) => updateSelectedCell("image_prompt", event.target.value)} spellCheck={false} />
           </label>
 
+          {kind === "characters" && (
+            <>
+              <label className="asset-detail-field asset-revision-editor">
+                <span>修改意见</span>
+                <textarea
+                  value={revisionNotes[selectedVersionId] ?? ""}
+                  onChange={(event) => setRevisionNotes((current) => ({ ...current, [selectedVersionId]: event.target.value }))}
+                  placeholder="例如：减少华丽感，保留武将身份但更年轻；不要修改玉佩。"
+                  spellCheck={false}
+                />
+                <small>修改意见只用于下一次重做，不写入资产事实。</small>
+              </label>
+
+              <div className="asset-prompt-actions">
+                <button className="asset-action-button asset-generate-button" disabled={isPromptGenerating || !selectedVersionId} onClick={() => void generateCharacterPrompts([selectedVersionId])}>
+                  <Sparkles size={15} />
+                  根据意见重做当前
+                </button>
+                <button className="asset-action-button" disabled={isPromptGenerating || !selectedPromptVersionIds.length} onClick={() => void generateCharacterPrompts(selectedPromptVersionIds)}>
+                  重做选中 {selectedPromptVersionIds.length || ""}
+                </button>
+              </div>
+            </>
+          )}
+
           <div className="asset-detail-actions">
-            <button className="asset-action-button" onClick={() => onOpenRecord(selectedRow)}>
-              <Eye size={15} />
-              查看依据 {selectedRelatedRecords.length}
-            </button>
+            {kind !== "characters" && (
+              <button className="asset-action-button" onClick={() => onOpenRecord(selectedRow)}>
+                <Eye size={15} />
+                查看依据 {selectedRelatedRecords.length}
+              </button>
+            )}
             <button className="asset-action-button asset-generate-button" disabled={isSelectedGenerating} onClick={() => void generateSelectedAssetImage()}>
               <Sparkles size={15} />
               {isSelectedGenerating ? "生成中" : "生成图片"}
@@ -627,6 +777,7 @@ const assetColumnLabels: Record<string, string> = {
   trigger: "触发原因",
   appearance_source: "外观依据",
   plot_source: "剧情依据",
+  design_context: "设计语义",
   visual_description: "视觉描述",
   fixed_elements: "固定元素",
   visual_source: "视觉依据",
@@ -647,54 +798,16 @@ export function countAssetBundleRows(bundle: AssetReviewBundle) {
   return Object.values(normalized.records).flat().length + Object.values(normalized.trueSources).flat().length;
 }
 
-export function buildTrueSourceFromRecord(kind: AssetKind, record: Record<string, string>, index: number): AssetTrueSourceItem {
+function createBlankTrueSource(kind: AssetKind, rows: AssetTrueSourceItem[]): AssetTrueSourceItem {
+  const serial = String(nextManualAssetSerial(kind, rows)).padStart(4, "0");
   if (kind === "characters") {
-    const baseName = record.version_of || inferBaseName(record.name) || record.name || "";
+    const assetId = `CHAR_MANUAL_${serial}`;
+    const versionId = `${assetId}_v01`;
     return {
-      id: record.id || buildAssetId("CHAR", baseName, record.name, index),
-      name: record.name || "",
-      base_name: baseName,
-      appearance: record.appearance || "",
-      outfit: record.outfit || "",
-      image_prompt: [record.appearance, record.outfit].filter(Boolean).join("，"),
-      continuity: "保持同一版本的年龄感、发型、脸型、服装结构和关键配饰一致。",
-      status: "draft",
-    };
-  }
-  if (kind === "scenes") {
-    return {
-      id: record.id || buildAssetId("SCENE", record.name, record.name, index),
-      name: record.name || "",
-      description: record.visual_description || "",
-      fixed_elements: record.fixed_elements || "",
-      aliases: record.aliases || "",
-      first_seen: record.first_seen || "",
-      state_trigger: record.state_trigger || "",
-      image_prompt: [record.name, record.visual_description, record.fixed_elements].filter(Boolean).join("，"),
-      continuity: "保持空间结构、固定陈设、光源方向和可复用角度一致。",
-      status: "draft",
-    };
-  }
-  return {
-    id: record.id || buildAssetId("PROP", record.name, record.name, index),
-    name: record.name || "",
-    description: [record.appearance, record.state_changes].filter(Boolean).join("，"),
-    appearance: record.appearance || "",
-    aliases: record.aliases || "",
-    holder_or_location: record.holder_or_location || "",
-    state_changes: record.state_changes || "",
-    first_seen: record.first_seen || "",
-    plot_role: record.plot_role || "",
-    image_prompt: [record.name, record.appearance].filter(Boolean).join("，"),
-    continuity: "保持外观、材质、尺寸、持有人和状态变化一致。",
-    status: "draft",
-  };
-}
-
-function createBlankTrueSource(kind: AssetKind, index: number): AssetTrueSourceItem {
-  if (kind === "characters") {
-    return {
-      id: `CHAR_MANUAL_${String(index + 1).padStart(4, "0")}`,
+      id: versionId,
+      asset_id: assetId,
+      version_id: versionId,
+      version_name: "默认版",
       name: "",
       base_name: "",
       appearance: "",
@@ -705,8 +818,13 @@ function createBlankTrueSource(kind: AssetKind, index: number): AssetTrueSourceI
     };
   }
   if (kind === "scenes") {
+    const assetId = `SCENE_MANUAL_${serial}`;
+    const versionId = `${assetId}_v01`;
     return {
-      id: `SCENE_MANUAL_${String(index + 1).padStart(4, "0")}`,
+      id: versionId,
+      asset_id: assetId,
+      version_id: versionId,
+      version_name: "默认版",
       name: "",
       description: "",
       fixed_elements: "",
@@ -715,8 +833,13 @@ function createBlankTrueSource(kind: AssetKind, index: number): AssetTrueSourceI
       status: "draft",
     };
   }
+  const assetId = `PROP_MANUAL_${serial}`;
+  const versionId = `${assetId}_v01`;
   return {
-    id: `PROP_MANUAL_${String(index + 1).padStart(4, "0")}`,
+    id: versionId,
+    asset_id: assetId,
+    version_id: versionId,
+    version_name: "默认版",
     name: "",
     description: "",
     image_prompt: "",
@@ -725,16 +848,15 @@ function createBlankTrueSource(kind: AssetKind, index: number): AssetTrueSourceI
   };
 }
 
-function buildAssetId(prefix: string, baseName = "", assetName = "", index: number) {
-  const slugSource = baseName || inferBaseName(assetName) || assetName || "ASSET";
-  const slug = toAssetSlug(slugSource);
-  return `${prefix}_${slug}_${String(index + 1).padStart(3, "0")}`;
-}
-
-function toAssetSlug(value: string) {
-  const ascii = value.trim().replace(/[^\u4e00-\u9fa5A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-  if (!ascii) return "ASSET";
-  return Array.from(ascii).slice(0, 12).join("").toUpperCase();
+function nextManualAssetSerial(kind: AssetKind, rows: AssetTrueSourceItem[]) {
+  const prefix = kind === "characters" ? "CHAR" : kind === "scenes" ? "SCENE" : "PROP";
+  const pattern = new RegExp(`^${prefix}_MANUAL_(\\d+)$`, "i");
+  const highest = rows.reduce((current, row) => {
+    const assetId = (row.asset_id || row.id || "").replace(/_v\d+$/i, "");
+    const match = assetId.match(pattern);
+    return match ? Math.max(current, Number(match[1])) : current;
+  }, 0);
+  return highest + 1;
 }
 
 function inferBaseName(name = "") {
@@ -796,6 +918,10 @@ function findRelatedRecords(kind: AssetKind, row: Record<string, string>, record
 
 function splitAliases(value = "") {
   return value.split(/[,，、/]/).map((item) => item.trim()).filter(Boolean);
+}
+
+function uniqueNonEmpty(values: string[]) {
+  return Array.from(new Set(values.map((value) => value.trim()).filter(Boolean)));
 }
 
 function buildAssetDisplayRows(rows: Record<string, string>[], kind: AssetKind) {
@@ -919,13 +1045,18 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
-function ReviewStat({ label, value, tone }: { label: string; value: number; tone: "normal" | "warning" | "muted" }) {
+function ReviewStat({ label, value, tone }: { label: string; value: number | string; tone: "normal" | "warning" | "muted" }) {
   return (
     <div className={`review-stat ${tone}`}>
       <span>{label}</span>
       <strong>{value}</strong>
     </div>
   );
+}
+
+function assetCountLabel(rows: Record<string, string>[]) {
+  const subjects = new Set(rows.map((row) => row.asset_id || row.id).filter(Boolean)).size;
+  return `${subjects} / ${rows.length}`;
 }
 
 function useLocalState(key: string, defaultValue: string) {

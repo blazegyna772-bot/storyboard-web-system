@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { AppNav, TopBar, buildRunningTopTasks, buildTopMetrics } from "./components/AppShellParts";
-import { AssetReviewView, buildTrueSourceFromRecord, countAssetBundleRows } from "./components/AssetReviewView";
+import { AssetReviewView, countAssetBundleRows } from "./components/AssetReviewView";
 import { PipelineConfigView, ToolDrawer } from "./components/ConfigViews";
 import { DevLogPanel, createDevLog, type DevLogEntry, type DevLogLevel } from "./components/DevLogPanel";
 import { DeleteProjectDialog, ProjectManagementView, ProjectNameDialog, ProjectRootDialog, RemoveRootDialog } from "./components/ProjectManagementView";
@@ -43,10 +43,10 @@ import {
 import {
   emptyAssetReviewBundle,
   extractProjectChapterAssets,
-  extractProjectAssetRecords,
   loadProjectAssetReview,
   normalizeAssetReviewBundle,
   saveProjectAssetReview,
+  type AssetExtractMode,
   type AssetKind,
   type AssetReviewBundle,
 } from "./lib/assetApi";
@@ -198,7 +198,7 @@ function App() {
   const [isLogCollapsed, setIsLogCollapsed] = useLocalState("feedback-collapsed", "true");
   const [assetReviewBundle, setAssetReviewBundle] = useState<AssetReviewBundle>(emptyAssetReviewBundle);
   const [isAssetReviewDirty, setIsAssetReviewDirty] = useState(false);
-  const [runningAssetExtractKinds, setRunningAssetExtractKinds] = useState<Array<AssetKind | "chapters">>([]);
+  const [runningAssetExtractKinds, setRunningAssetExtractKinds] = useState<AssetKind[]>([]);
   const [storyWorkflow, setStoryWorkflow] = useState<StoryWorkflowState | null>(null);
   const [runningStoryNodeId, setRunningStoryNodeId] = useState<StoryWorkflowNodeId | "">("");
   const [runningStoryBatchLabel, setRunningStoryBatchLabel] = useState("");
@@ -607,55 +607,50 @@ function App() {
     }
   }
 
-  async function handleExtractAssetRecords(kind: AssetKind) {
+  async function handleExtractChapterAssets(kind: AssetKind, mode: AssetExtractMode = "preserve") {
     if (!activeProject.projectId || runningAssetExtractKinds.includes(kind)) return;
+    const projectId = activeProject.projectId;
+    const kindLabel = assetKindLabel(kind);
     setRunningAssetExtractKinds((current) => current.includes(kind) ? current : [...current, kind]);
-    appendLog("asset-review", "info", `开始提取${assetKindLabel(kind)}记录`, `读取当前项目全集剧本，写入 records/${kind}_extract.json。`);
+    const isOverwrite = mode === "overwrite";
+    appendLog(
+      "asset-review",
+      "info",
+      isOverwrite ? `开始重新提取${kindLabel}资产` : `开始按章节提取${kindLabel}资产`,
+      isOverwrite
+        ? `忽略现有${kindLabel}资产并重新分析；失败后可从本类检查点续跑。`
+        : `保留现有${kindLabel} ID 和图片；本类按章节串行，失败后可从检查点续跑。`,
+    );
     try {
-      const bundle = normalizeAssetReviewBundle(await extractProjectAssetRecords(activeProject.projectId, kind));
+      const result = await extractProjectChapterAssets(projectId, kind, mode);
+      const bundle = normalizeAssetReviewBundle(result.bundle);
+      if (projectId !== activeProject.projectId) return;
       setAssetReviewBundle((current) => {
         const normalizedCurrent = normalizeAssetReviewBundle(current);
-        return normalizeAssetReviewBundle({
-          records: {
-            ...normalizedCurrent.records,
-            [kind]: bundle.records[kind],
-          },
-          trueSources: {
-            ...normalizedCurrent.trueSources,
-            [kind]: bundle.trueSources[kind],
-          },
-        });
+        return {
+          records: { ...normalizedCurrent.records, [kind]: bundle.records[kind] },
+          trueSources: { ...normalizedCurrent.trueSources, [kind]: bundle.trueSources[kind] },
+        };
       });
-      void refreshBackendStatus();
-      appendLog("asset-review", "success", `${assetKindLabel(kind)}记录提取完成`, `${bundle.records[kind].length} 条${assetKindLabel(kind)}记录。`);
-      showToast(`${assetKindLabel(kind)}记录和初始资产已保存`);
-    } catch (error) {
-      appendLog("asset-review", "error", `${assetKindLabel(kind)}记录提取失败`, error instanceof Error ? error.message : "未知错误");
-      showToast(`${assetKindLabel(kind)}记录提取失败`);
-    } finally {
-      setRunningAssetExtractKinds((current) => current.filter((item) => item !== kind));
-    }
-  }
-
-  async function handleExtractChapterAssets() {
-    if (!activeProject.projectId || runningAssetExtractKinds.includes("chapters")) return;
-    const projectId = activeProject.projectId;
-    setRunningAssetExtractKinds((current) => current.includes("chapters") ? current : [...current, "chapters"]);
-    appendLog("asset-review", "info", "开始按章节提取资产", "按生产章节顺序执行，写入 records 与 true_sources。");
-    try {
-      await extractProjectChapterAssets(projectId);
-      const bundle = normalizeAssetReviewBundle(await loadProjectAssetReview(projectId));
-      if (projectId !== activeProject.projectId) return;
-      setAssetReviewBundle(bundle);
       setIsAssetReviewDirty(false);
       void refreshBackendStatus();
-      appendLog("asset-review", "success", "按章节提取资产完成", `${countAssetBundleRows(bundle)} 条记录/真源。`);
-      showToast("按章节资产提取完成");
+      const resumedCount = result.execution.resumedChapters.length;
+      const executedCount = result.execution.executedChapters.length;
+      const executionDetail = resumedCount
+        ? `从检查点恢复 ${resumedCount} 章，新调用 LLM ${executedCount} 章。`
+        : `新调用 LLM ${executedCount} 章。`;
+      appendLog(
+        "asset-review",
+        "success",
+        `${kindLabel}资产提取完成`,
+        `${executionDetail}${bundle.records[kind].length} 条记录，${bundle.trueSources[kind].length} 条真源。`,
+      );
+      showToast(resumedCount && !executedCount ? `${kindLabel}资产已从检查点恢复` : `${kindLabel}资产提取完成`);
     } catch (error) {
-      appendLog("asset-review", "error", "按章节提取资产失败", error instanceof Error ? error.message : "未知错误");
-      showToast("按章节资产提取失败");
+      appendLog("asset-review", "error", `${kindLabel}资产提取失败`, error instanceof Error ? error.message : "未知错误");
+      showToast(`${kindLabel}资产提取失败`);
     } finally {
-      setRunningAssetExtractKinds((current) => current.filter((item) => item !== "chapters"));
+      setRunningAssetExtractKinds((current) => current.filter((item) => item !== kind));
     }
   }
 
@@ -757,10 +752,29 @@ function App() {
     appendLog("story-workflow", "info", "开始执行本集全部场次", `${episodeId}：${uniqueSceneIds.join(" -> ")}`);
     try {
       let artifactCount = 0;
-      for (const sceneId of uniqueSceneIds) {
+      const episodeNodeIds = nodeIds.filter((nodeId) => nodeId === "episode_summary");
+      const sceneNodeIds = nodeIds.filter((nodeId) => nodeId !== "episode_summary");
+      if (episodeNodeIds.length) {
         const result = await runStoryWorkflowAll(activeProject.projectId, {
-          nodeId: nodeIds[0],
-          nodeIds,
+          nodeId: episodeNodeIds[0],
+          nodeIds: episodeNodeIds,
+          episodeId,
+          sceneId: uniqueSceneIds[0],
+          executionMode: options.executionMode,
+        });
+        artifactCount += result.artifacts.length;
+        setStoryWorkflow((current) => {
+          if (!current) return current;
+          const nextArtifacts = { ...current.artifacts };
+          for (const artifact of result.artifacts) nextArtifacts[artifact.nodeId] = artifact;
+          return { ...current, artifacts: nextArtifacts };
+        });
+      }
+      for (const sceneId of uniqueSceneIds) {
+        if (!sceneNodeIds.length) break;
+        const result = await runStoryWorkflowAll(activeProject.projectId, {
+          nodeId: sceneNodeIds[0],
+          nodeIds: sceneNodeIds,
           episodeId,
           sceneId,
           executionMode: options.executionMode,
@@ -777,7 +791,7 @@ function App() {
       }
       void refreshBackendStatus();
       void loadStoryWorkflowForProject(activeProject.projectId);
-      appendLog("story-workflow", "success", "本集全部场次执行完成", `${uniqueSceneIds.length} 个场次，${artifactCount} 个节点产物已按集场保存。`);
+      appendLog("story-workflow", "success", "本集全部场次执行完成", `单集上下文分析 1 次，${uniqueSceneIds.length} 个场次分别处理，共写入 ${artifactCount} 个节点产物。`);
       showToast("本集全部场次执行完成");
     } catch (error) {
       appendLog("story-workflow", "error", "本集全部场次执行失败", error instanceof Error ? error.message : "未知错误");
@@ -1307,8 +1321,7 @@ function App() {
               runningExtractKinds={runningAssetExtractKinds}
               onChange={updateAssetReviewBundle}
               onSave={(bundle) => void handleSaveAssetReview(bundle)}
-              onExtractRecords={(kind) => void handleExtractAssetRecords(kind)}
-              onExtractChapterAssets={() => void handleExtractChapterAssets()}
+              onExtractChapterAssets={(kind, mode) => void handleExtractChapterAssets(kind, mode)}
               onImageEvent={(level, message, detail) => {
                 appendLog("asset-image", level, message, detail);
                 showToast(message);

@@ -3762,6 +3762,11 @@ blockquote {
   grid-template-columns: 235px 150px 150px minmax(260px, 1fr);
 }
 
+.asset-list-head.with-prompt-selection,
+.asset-list-row.with-prompt-selection {
+  grid-template-columns: 48px 210px 150px 150px minmax(260px, 1fr);
+}
+
 .asset-table-head {
   position: sticky;
   top: 0;
@@ -3930,6 +3935,22 @@ blockquote {
   padding: 0;
 }
 
+.asset-prompt-select-cell {
+  place-items: center;
+  align-content: center;
+  padding: 0;
+  background: color-mix(in srgb, var(--bg-muted) 46%, transparent);
+}
+
+.asset-prompt-select-cell input {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  cursor: pointer;
+  accent-color: var(--accent-main);
+}
+
 .asset-list-image-preview {
   width: 100%;
   height: 100%;
@@ -4057,6 +4078,9 @@ blockquote {
   padding: 14px;
   background: var(--bg-surface);
   box-shadow: 0 1px 2px var(--shadow-main);
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .asset-detail-title {
@@ -4086,6 +4110,17 @@ blockquote {
   line-height: 1.25;
 }
 
+.asset-detail-title-actions {
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+}
+
+.asset-detail-title-actions .asset-action-button {
+  min-height: 34px;
+  white-space: nowrap;
+}
+
 .asset-detail-field {
   display: grid;
   gap: 7px;
@@ -4111,6 +4146,77 @@ blockquote {
   padding: 12px;
   resize: vertical;
   line-height: 1.5;
+}
+
+.asset-visual-design-editor textarea {
+  min-height: 176px;
+  padding: 12px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+.asset-revision-editor textarea {
+  min-height: 92px;
+  padding: 11px 12px;
+  resize: vertical;
+  line-height: 1.5;
+  border-style: dashed;
+}
+
+.asset-revision-editor small {
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.asset-design-context-panel {
+  display: grid;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-soft);
+  border-left: 3px solid var(--accent-main);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--accent-main) 5%, var(--bg-panel));
+}
+
+.asset-design-context-panel > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.asset-design-context-panel span {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.asset-design-context-panel button {
+  min-height: 30px;
+  padding: 0 9px;
+  border: 0;
+  color: var(--text-accent);
+  background: transparent;
+  font-size: 12px;
+}
+
+.asset-design-context-panel p {
+  margin: 0;
+  color: var(--text-main);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.asset-prompt-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.asset-prompt-actions .asset-action-button {
+  min-height: 38px;
 }
 
 .asset-detail-actions {

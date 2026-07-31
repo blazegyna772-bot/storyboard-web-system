@@ -112,7 +112,7 @@ NODES: list[WorkflowNode] = [
         inputSummary="本场剧本 + 当前场次概要 + 资产索引",
         outputSummary="视频块、剧本真源、估时、结束状态、块级补充信息",
         promptPath="story_workflow_storyboard_design/prompt.md",
-        dependsOn=["episode_summary"],
+        dependsOn=["scene_summary"],
     ),
     WorkflowNode(
         id="video_prompt",
@@ -144,7 +144,26 @@ def get_workflow_state(project_id: str) -> WorkflowState:
         artifact = read_workflow_artifact(base, node)
         if artifact:
             artifacts[node.id] = artifact
-    return WorkflowState(projectId=project_id, nodes=NODES, episodes=build_episode_refs(episodes), artifacts=artifacts)
+    return WorkflowState(
+        projectId=project_id,
+        nodes=NODES,
+        episodes=build_episode_refs(episodes),
+        artifacts=artifacts,
+        videoBlockCount=count_storyboard_blocks(base),
+    )
+
+
+def count_storyboard_blocks(base: Path) -> int:
+    storyboard_dir = base / "storyboard_design"
+    if not storyboard_dir.exists():
+        return 0
+    count = 0
+    for path in storyboard_dir.glob("*.json"):
+        if path.name.endswith(".meta.json"):
+            continue
+        output = read_json(path, {})
+        count += len(as_list(as_dict(output).get("video_blocks")))
+    return count
 
 
 def get_workflow_artifact(
@@ -184,6 +203,7 @@ async def run_workflow_node(project_id: str, body: RunWorkflowNodeBody) -> Workf
 
     state = get_workflow_state(project_id)
     context_artifacts = workflow_artifacts_for_context(base, state.artifacts, body.episodeId, body.sceneId)
+    context_artifacts = load_current_chapter_summary_for_context(base, context_artifacts, episodes, body)
     require_node_dependencies(node, context_artifacts)
     variables = build_node_variables(base, script, episodes, context_artifacts, body)
     input_summary = summarize_variables_for_log(variables, node)
@@ -256,21 +276,25 @@ async def run_workflow_node(project_id: str, body: RunWorkflowNodeBody) -> Workf
                 output=episode_output,
                 rawText=content,
             )
-            scene_node = require_node("scene_summary")
-            scene_artifact = WorkflowArtifact(
-                nodeId=scene_node.id,
-                title=scene_node.title,
-                status="done",
-                updatedAt=artifact.updatedAt,
-                inputSummary=input_summary,
-                output=scene_output,
-                rawText=content,
+            write_integrated_scene_summary_outputs(
+                base,
+                variables.get("当前集编号") or "EP01",
+                scene_output,
+                artifact.updatedAt,
+                input_summary,
+                content,
             )
-            write_scoped_workflow_output(base, scene_artifact, variables.get("当前集编号"), variables.get("当前场编号"))
         else:
+            if node.id == "storyboard_design":
+                parsed = normalize_storyboard_design_output(parsed, variables)
             if node.id == "video_prompt":
                 parsed = normalize_video_prompt_output(parsed, variables.get("当前分块规划", ""))
-                parsed = merge_video_prompt_output(context_artifacts.get("video_prompt"), parsed, replace_all=is_full_scene_video_prompt(body))
+                parsed = merge_video_prompt_output(
+                    context_artifacts.get("video_prompt"),
+                    parsed,
+                    replace_all=is_full_scene_video_prompt(body),
+                    valid_block_ids=storyboard_block_ids(context_artifacts.get("storyboard_design")),
+                )
             artifact = WorkflowArtifact(
                 nodeId=node.id,
                 title=node.title,
@@ -302,6 +326,33 @@ async def run_workflow_node(project_id: str, body: RunWorkflowNodeBody) -> Workf
         write_scoped_workflow_output(base, artifact, variables.get("当前集编号"), variables.get("当前场编号"))
     else:
         write_workflow_output(base, artifact)
+    if node.id == "scene_summary":
+        previous = context_artifacts.get("scene_summary")
+        if previous and previous.output != artifact.output:
+            mark_scoped_workflow_artifact_stale(
+                base,
+                "storyboard_design",
+                variables.get("当前集编号"),
+                variables.get("当前场编号"),
+                "场次概要已更新，请重新执行分块规划。",
+            )
+            mark_scoped_workflow_artifact_stale(
+                base,
+                "video_prompt",
+                variables.get("当前集编号"),
+                variables.get("当前场编号"),
+                "场次概要已更新，请重新执行分块规划和视频提示词。",
+            )
+    if node.id == "storyboard_design":
+        previous = context_artifacts.get("storyboard_design")
+        if previous and previous.output != artifact.output:
+            mark_scoped_workflow_artifact_stale(
+                base,
+                "video_prompt",
+                variables.get("当前集编号"),
+                variables.get("当前场编号"),
+                "分块规划已更新，请重新生成视频提示词。",
+            )
     return artifact
 
 
@@ -454,9 +505,11 @@ def read_scoped_workflow_artifact(base: Path, node: WorkflowNode, episode_id: st
     output_path = scoped_artifact_path(base, node.id, episode_id, scene_id)
     meta_path = scoped_artifact_meta_path(base, node.id, episode_id, scene_id)
     artifact = read_workflow_artifact_from_paths(node, output_path, meta_path)
-    if artifact:
-        return artifact
-    return read_workflow_artifact(base, node)
+    if not artifact:
+        artifact = read_workflow_artifact(base, node)
+    if artifact and node.id == "storyboard_design":
+        artifact.output = clean_storyboard_source_metadata_in_output(artifact.output)
+    return artifact
 
 
 def write_scoped_workflow_output(base: Path, artifact: WorkflowArtifact, episode_id: str | None, scene_id: str | None) -> None:
@@ -481,6 +534,36 @@ def write_scoped_workflow_meta(base: Path, artifact: WorkflowArtifact, episode_i
     )
 
 
+def mark_scoped_workflow_artifact_stale(
+    base: Path,
+    node_id: str,
+    episode_id: str | None,
+    scene_id: str | None,
+    reason: str,
+) -> None:
+    node = require_node(node_id)
+    if not scoped_artifact_path(base, node.id, episode_id, scene_id).exists():
+        return
+    current = read_scoped_workflow_artifact(base, node, episode_id, scene_id)
+    if not current or not current.output:
+        return
+    write_scoped_workflow_meta(
+        base,
+        WorkflowArtifact(
+            nodeId=node.id,
+            title=node.title,
+            status="error",
+            updatedAt=now_iso(),
+            inputSummary=current.inputSummary,
+            output=current.output,
+            rawText=current.rawText,
+            error=reason,
+        ),
+        episode_id,
+        scene_id,
+    )
+
+
 def workflow_artifacts_for_context(
     base: Path,
     artifacts: dict[str, WorkflowArtifact],
@@ -494,6 +577,31 @@ def workflow_artifacts_for_context(
         if scoped:
             context[node_id] = scoped
     return context
+
+
+def load_current_chapter_summary_for_context(
+    base: Path,
+    artifacts: dict[str, WorkflowArtifact],
+    episodes: list[dict[str, str]],
+    body: RunWorkflowNodeBody,
+) -> dict[str, WorkflowArtifact]:
+    if not episodes:
+        return artifacts
+    selected_episode = select_episode_text(episodes, body.episodeId)
+    chapter_ref = select_chapter_ref(
+        artifacts,
+        episodes,
+        selected_episode["episodeId"],
+        body.chapterId,
+    )
+    chapter_artifact = read_single_chapter_summary_artifact(
+        base,
+        require_node("chapter_summary"),
+        text_value(chapter_ref.get("chapter_id")),
+    )
+    if not chapter_artifact:
+        return artifacts
+    return {**artifacts, "chapter_summary": chapter_artifact}
 
 
 def read_workflow_artifact(base: Path, node: WorkflowNode) -> WorkflowArtifact | None:
@@ -920,15 +1028,150 @@ def normalize_episode_scene_output(parsed: dict[str, Any], variables: dict[str, 
     incoming_scenes = as_list(parsed.get("scene_summaries"))
     if not incoming_scenes and parsed.get("scene_summary"):
         incoming_scenes = [parsed.get("scene_summary")]
+    expected_scene_ids = [
+        text_value(line.split("：", 1)[0].split(":", 1)[0])
+        for line in variables.get("当前集场次列表", "").splitlines()
+        if text_value(line)
+    ]
     scene_summaries: list[dict[str, Any]] = []
+    seen_scene_ids: set[str] = set()
     for index, item in enumerate(incoming_scenes, start=1):
         scene = as_dict(item)
         if not scene:
             continue
         scene["episode_id"] = str(scene.get("episode_id") or episode_id)
         scene["scene_id"] = str(scene.get("scene_id") or f"SC{index:02d}")
+        scene_id = text_value(scene.get("scene_id"))
+        if scene_id in seen_scene_ids:
+            raise ValueError(f"集场一体输出重复场次：{scene_id}。")
+        seen_scene_ids.add(scene_id)
         scene_summaries.append(normalize_scene_summary_item(scene))
+    if expected_scene_ids:
+        missing = [scene_id for scene_id in expected_scene_ids if scene_id not in seen_scene_ids]
+        unexpected = [scene_id for scene_id in seen_scene_ids if scene_id not in expected_scene_ids]
+        if missing or unexpected:
+            details = []
+            if missing:
+                details.append(f"遗漏 {', '.join(missing)}")
+            if unexpected:
+                details.append(f"多出 {', '.join(sorted(unexpected))}")
+            raise ValueError(f"集场一体输出未完整对应本集场次：{'；'.join(details)}。")
+        scene_summaries.sort(key=lambda scene: expected_scene_ids.index(text_value(scene.get("scene_id"))))
     return episode_output, {"episode_id": episode_id, "scene_summaries": scene_summaries}
+
+
+def write_integrated_scene_summary_outputs(
+    base: Path,
+    episode_id: str,
+    scene_output: dict[str, Any],
+    updated_at: str,
+    input_summary: str,
+    raw_text: str,
+) -> None:
+    scene_node = require_node("scene_summary")
+    for scene in as_list(scene_output.get("scene_summaries")):
+        scene_item = as_dict(scene)
+        scene_id = text_value(scene_item.get("scene_id"))
+        if not scene_id:
+            raise ValueError("集场一体输出存在无场次编号的场次概要。")
+        previous = read_scoped_workflow_artifact(base, scene_node, episode_id, scene_id)
+        scene_artifact = WorkflowArtifact(
+            nodeId=scene_node.id,
+            title=scene_node.title,
+            status="done",
+            updatedAt=updated_at,
+            inputSummary=input_summary,
+            output=scene_item,
+            rawText=raw_text,
+        )
+        write_scoped_workflow_output(base, scene_artifact, episode_id, scene_id)
+        if previous and previous.output != scene_item:
+            mark_scoped_workflow_artifact_stale(
+                base,
+                "storyboard_design",
+                episode_id,
+                scene_id,
+                "场次概要已更新，请重新执行分块规划。",
+            )
+            mark_scoped_workflow_artifact_stale(
+                base,
+                "video_prompt",
+                episode_id,
+                scene_id,
+                "场次概要已更新，请重新执行分块规划和视频提示词。",
+            )
+
+
+def normalize_storyboard_design_output(parsed: Any, variables: dict[str, str]) -> dict[str, Any]:
+    parsed_dict = as_dict(parsed)
+    raw_blocks = [as_dict(item) for item in as_list(parsed_dict.get("video_blocks")) if as_dict(item)]
+    if not raw_blocks:
+        raise ValueError("分块规划没有有效视频块。")
+    blocks: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for index, block in enumerate(raw_blocks, start=1):
+        block_id = text_value(block.get("block_id")) or f"VB{index:03d}"
+        if block_id in seen_ids:
+            raise ValueError(f"分块规划存在重复块编号：{block_id}。")
+        seen_ids.add(block_id)
+        source_text = strip_storyboard_source_metadata(text_value(block.get("source_text")))
+        end_state = text_value(block.get("end_state"))
+        try:
+            estimated_seconds = int(block.get("estimated_seconds"))
+        except (TypeError, ValueError):
+            raise ValueError(f"{block_id} 缺少有效 estimated_seconds。")
+        if not 1 <= estimated_seconds <= 15:
+            raise ValueError(f"{block_id} 时长必须在 1-15 秒之间。")
+        if not source_text:
+            raise ValueError(f"{block_id} 缺少剧本原文 source_text。")
+        if not end_state:
+            raise ValueError(f"{block_id} 缺少结束状态 end_state。")
+        flow_overrides = as_dict(block.get("flow_overrides"))
+        blocks.append({
+            "block_id": block_id,
+            "source_text": source_text,
+            "estimated_seconds": estimated_seconds,
+            "end_state": end_state,
+            "flow_overrides": {
+                "narrative": text_value(flow_overrides.get("narrative")),
+                "character_state": text_value(flow_overrides.get("character_state")),
+                "asset_refs": normalize_asset_refs(flow_overrides.get("asset_refs")),
+                "space_state": text_value(flow_overrides.get("space_state")),
+                "visual_tone": text_value(flow_overrides.get("visual_tone")),
+            },
+        })
+    return {
+        "episode_id": variables.get("当前集编号") or text_value(parsed_dict.get("episode_id")),
+        "scene_id": variables.get("当前场编号") or text_value(parsed_dict.get("scene_id")),
+        "block_max_seconds": 15,
+        "video_blocks": blocks,
+    }
+
+
+def strip_storyboard_source_metadata(source_text: str) -> str:
+    metadata_patterns = (
+        r"^\s*第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*集\s*[：:]?.*$",
+        r"^\s*[0-9０-９]+\s*[-－—.]\s*[0-9０-９]+\s*(?:【.*】|\[.*\]|$).*$",
+        r"^\s*人物\s*[：:].*$",
+        r"^\s*(?:场景数|情绪定位|核心冲突)\s*[：:].*$",
+    )
+    lines = [
+        line
+        for line in source_text.splitlines()
+        if not any(re.match(pattern, line) for pattern in metadata_patterns)
+    ]
+    return "\n".join(lines).strip()
+
+
+def clean_storyboard_source_metadata_in_output(output: dict[str, Any]) -> dict[str, Any]:
+    cleaned = dict(output)
+    blocks: list[dict[str, Any]] = []
+    for item in as_list(output.get("video_blocks")):
+        block = dict(as_dict(item))
+        block["source_text"] = strip_storyboard_source_metadata(text_value(block.get("source_text")))
+        blocks.append(block)
+    cleaned["video_blocks"] = blocks
+    return cleaned
 
 
 def normalize_scene_summary_item(scene: dict[str, Any]) -> dict[str, Any]:
@@ -1111,7 +1354,7 @@ def compact_asset_index_rows(path: Path, asset_type: str) -> list[dict[str, Any]
         name = text_value(record.get("name"))
         base_name = text_value(record.get("base_name"))
         item = {
-            "asset_id": text_value(record.get("id")),
+            "asset_id": text_value(record.get("asset_id") or record.get("id")),
             "version_id": text_value(record.get("version_id") or record.get("id")),
             "name": name,
             "base_name": base_name,
@@ -1258,12 +1501,17 @@ def filter_video_blocks_for_request(artifacts: dict[str, WorkflowArtifact], outp
         return output
     selected_ids = requested_block_ids(blocks, body)
     if not selected_ids:
+        if body.blockId or body.blockStart or body.blockEnd:
+            requested = text_value(body.blockId) or f"{text_value(body.blockStart)}-{text_value(body.blockEnd)}".strip("-")
+            raise ValueError(f"请求的视频块不存在：{requested}。请刷新后按当前分块规划重试。")
         return output
     selected_set = set(selected_ids)
     previous_prompt = previous_video_prompt_for_block(artifacts, output, selected_ids[0])
+    previous_block_context = previous_video_block_context(output, selected_ids[0])
     return {
         **output,
         "video_blocks": [block for block in blocks if text_value(block.get("block_id")) in selected_set],
+        "previous_block_context": previous_block_context,
         "previous_video_prompt": previous_prompt,
         "requested_block_range": {
             "block_start": selected_ids[0],
@@ -1310,12 +1558,43 @@ def previous_video_prompt_for_block(artifacts: dict[str, WorkflowArtifact], outp
     return f"上一块编号：{previous_id}\n{prompt}"
 
 
-def merge_video_prompt_output(existing_artifact: WorkflowArtifact | None, parsed: Any, replace_all: bool = False) -> Any:
+def previous_video_block_context(output: dict[str, Any], block_id: str) -> dict[str, Any]:
+    blocks = [as_dict(item) for item in as_list(output.get("video_blocks")) if as_dict(item)]
+    ids = [text_value(block.get("block_id")) for block in blocks]
+    if block_id not in ids:
+        return {}
+    index = ids.index(block_id)
+    if index <= 0:
+        return {}
+    previous = blocks[index - 1]
+    return {
+        "block_id": text_value(previous.get("block_id")),
+        "end_state": text_value(previous.get("end_state")),
+        "flow_overrides": as_dict(previous.get("flow_overrides")),
+    }
+
+
+def storyboard_block_ids(artifact: WorkflowArtifact | None) -> list[str]:
+    if not artifact or not artifact.output:
+        return []
+    return [
+        text_value(as_dict(item).get("block_id"))
+        for item in as_list(artifact.output.get("video_blocks"))
+        if text_value(as_dict(item).get("block_id"))
+    ]
+
+
+def merge_video_prompt_output(
+    existing_artifact: WorkflowArtifact | None,
+    parsed: Any,
+    replace_all: bool = False,
+    valid_block_ids: list[str] | None = None,
+) -> Any:
     parsed_dict = as_dict(parsed)
     new_prompts = video_prompt_items(parsed_dict)
     if replace_all:
         return parsed
-    if not existing_artifact or not existing_artifact.output or not new_prompts:
+    if not existing_artifact or existing_artifact.status != "done" or not existing_artifact.output or not new_prompts:
         return parsed
     existing_prompts = video_prompt_items(existing_artifact.output)
     if not existing_prompts:
@@ -1329,7 +1608,14 @@ def merge_video_prompt_output(existing_artifact: WorkflowArtifact | None, parsed
         block_id = text_value(item.get("block_id"))
         if block_id:
             merged_by_id[block_id] = item
-    order = [text_value(item.get("block_id")) for item in existing_prompts]
+    allowed_ids = set(valid_block_ids or [])
+    if allowed_ids:
+        merged_by_id = {block_id: item for block_id, item in merged_by_id.items() if block_id in allowed_ids}
+    order = [
+        text_value(item.get("block_id"))
+        for item in existing_prompts
+        if not allowed_ids or text_value(item.get("block_id")) in allowed_ids
+    ]
     for item in new_prompts:
         block_id = text_value(item.get("block_id"))
         if block_id and block_id not in order:
@@ -1371,12 +1657,11 @@ def normalize_video_prompt_output(parsed: Any, block_plan_text: str) -> dict[str
         if not prompt:
             prompt = text_value(prompt_item.get("prompt"))
         block_overrides = as_dict(block.get("flow_overrides"))
-        prompt_asset_refs = normalize_asset_refs(prompt_item.get("asset_refs"))
         block_asset_refs = normalize_asset_refs(block_overrides.get("asset_refs") or block.get("asset_refs"))
         video_prompts.append({
             "block_id": block_id,
             "prompt": prompt,
-            "asset_refs": prompt_asset_refs or block_asset_refs,
+            "asset_refs": block_asset_refs,
         })
     if not video_prompts:
         raise ValueError("视频提示词输出无有效块，请检查 LLM JSON 输出。")
@@ -1534,7 +1819,7 @@ def summarize_variables_for_log(variables: dict[str, str], node: WorkflowNode) -
         "episode_summary": ["当前集剧本", "当前章节生产上下文", "前后集概要"],
         "scene_summary": ["当前场剧本", "当前单集概要", "前后场概要"],
         "storyboard_design": ["当前场剧本", "当前场次概要", "资产真源"],
-        "video_prompt": ["当前分块规划", "当前场次概要", "上一块视频提示词", "资产真源"],
+        "video_prompt": ["当前分块规划", "当前场次概要", "上一块视频提示词"],
     }
     keys = keys_by_node.get(node.id, [])
     summaries: list[str] = []

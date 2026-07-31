@@ -255,10 +255,17 @@ def build_project_stats(base: Path) -> dict[str, int]:
     episode_files = sorted((base / "input" / "episodes").glob("*.txt"))
     episode_texts = [path.read_text(encoding="utf-8").strip() for path in episode_files]
     total_characters = len("\n".join(text for text in episode_texts if text))
-    asset_count = 0
+    asset_ids: set[str] = set()
     for kind in ("characters", "scenes", "props"):
         rows = read_json(base / "true_sources" / f"{kind}.json", [])
-        asset_count += len(rows) if isinstance(rows, list) else 0
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            asset_id = str(row.get("asset_id") or row.get("id") or "").strip()
+            if asset_id:
+                asset_ids.add(asset_id)
 
     shot_count = 0
     storyboard_dir = base / "artifacts" / "story_workflow" / "storyboard_design"
@@ -271,7 +278,7 @@ def build_project_stats(base: Path) -> dict[str, int]:
 
     return {
         "episodeCount": len(episode_files),
-        "assetCount": asset_count,
+        "assetCount": len(asset_ids),
         "shotCount": shot_count,
         "totalCharacters": total_characters,
     }

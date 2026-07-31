@@ -48,6 +48,7 @@ export interface StoryWorkflowState {
   nodes: StoryWorkflowNode[];
   episodes: StoryWorkflowEpisodeRef[];
   artifacts: Partial<Record<StoryWorkflowNodeId, StoryWorkflowArtifact>>;
+  videoBlockCount: number;
 }
 
 export interface RunStoryWorkflowNodeInput {

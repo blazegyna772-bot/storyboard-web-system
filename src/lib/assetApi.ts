@@ -1,6 +1,7 @@
 import { backendApiBaseUrl, backendRequest } from "./backendApi";
 
 export type AssetKind = "characters" | "scenes" | "props";
+export type AssetExtractMode = "preserve" | "overwrite";
 
 export type AssetRecordItem = Record<string, string>;
 export type AssetTrueSourceItem = Record<string, string>;
@@ -8,6 +9,23 @@ export type AssetTrueSourceItem = Record<string, string>;
 export interface AssetReviewBundle {
   records: Record<AssetKind, AssetRecordItem[]>;
   trueSources: Record<AssetKind, AssetTrueSourceItem[]>;
+}
+
+export interface AssetExtractExecution {
+  kind: AssetKind;
+  mode: AssetExtractMode;
+  resumedChapters: string[];
+  executedChapters: string[];
+}
+
+export interface AssetExtractResponse {
+  bundle: AssetReviewBundle;
+  execution: AssetExtractExecution;
+}
+
+export interface AssetPromptGenerateResponse {
+  bundle: AssetReviewBundle;
+  generatedVersionIds: string[];
 }
 
 export const emptyAssetReviewBundle: AssetReviewBundle = {
@@ -49,27 +67,21 @@ export function saveProjectAssetReview(projectId: string, bundle: AssetReviewBun
   });
 }
 
-export function extractProjectCharacterRecords(projectId: string) {
-  return extractProjectAssetRecords(projectId, "characters");
-}
-
-export function extractProjectSceneRecords(projectId: string) {
-  return extractProjectAssetRecords(projectId, "scenes");
-}
-
-export function extractProjectPropRecords(projectId: string) {
-  return extractProjectAssetRecords(projectId, "props");
-}
-
-export function extractProjectAssetRecords(projectId: string, kind: AssetKind) {
-  return backendRequest<AssetReviewBundle>(`/api/projects/${encodeURIComponent(projectId)}/assets/extract/${kind}`, {
+export function extractProjectChapterAssets(projectId: string, kind: AssetKind, mode: AssetExtractMode = "preserve") {
+  return backendRequest<AssetExtractResponse>(`/api/projects/${encodeURIComponent(projectId)}/assets/extract/chapters`, {
     method: "POST",
+    body: JSON.stringify({ kind, mode }),
   });
 }
 
-export function extractProjectChapterAssets(projectId: string) {
-  return backendRequest<AssetReviewBundle>(`/api/projects/${encodeURIComponent(projectId)}/assets/extract/chapters`, {
+export function generateProjectCharacterPrompts(
+  projectId: string,
+  targetVersionIds: string[] = [],
+  feedbackByVersion: Record<string, string> = {},
+) {
+  return backendRequest<AssetPromptGenerateResponse>(`/api/projects/${encodeURIComponent(projectId)}/assets/prompts/characters/generate`, {
     method: "POST",
+    body: JSON.stringify({ targetVersionIds, feedbackByVersion }),
   });
 }
 

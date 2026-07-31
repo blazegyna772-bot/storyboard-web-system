@@ -96,6 +96,7 @@ class WorkflowState(BaseModel):
     nodes: list[WorkflowNode]
     episodes: list[WorkflowEpisodeRef] = Field(default_factory=list)
     artifacts: dict[str, WorkflowArtifact] = Field(default_factory=dict)
+    videoBlockCount: int = 0
 
 
 class RunWorkflowNodeBody(BaseModel):

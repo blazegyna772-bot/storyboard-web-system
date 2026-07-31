@@ -4,28 +4,30 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi import HTTPException
+
 from server.llm.models import ChatMessage, LlmChatRequest
 from server.llm.service import _extract_model_ids, _models_endpoint, call_llm, fetch_llm_models
 from server.settings.models import LlmProviderProfile, LlmSettings
 
 
 class FakeResponse:
-    is_success = True
-    status_code = 200
-
-    def __init__(self, payload: dict):
+    def __init__(self, payload: dict, *, status_code: int = 200, text: str = "ok"):
         self.payload = payload
-        self.text = "ok"
+        self.status_code = status_code
+        self.is_success = 200 <= status_code < 300
+        self.text = text
 
     def json(self):
         return self.payload
 
 
 class FakeAsyncClient:
-    def __init__(self, response: FakeResponse):
-        self.response = response
+    def __init__(self, response: FakeResponse | list[FakeResponse]):
+        self.responses = response if isinstance(response, list) else [response]
         self.url = ""
         self.payload = None
+        self.post_count = 0
 
     async def __aenter__(self):
         return self
@@ -36,12 +38,14 @@ class FakeAsyncClient:
     async def post(self, url: str, *, headers: dict, json: dict):
         self.url = url
         self.payload = json
-        return self.response
+        response = self.responses[min(self.post_count, len(self.responses) - 1)]
+        self.post_count += 1
+        return response
 
     async def get(self, url: str, *, headers: dict):
         self.url = url
         self.payload = headers
-        return self.response
+        return self.responses[0]
 
 
 class LlmServiceTests(unittest.IsolatedAsyncioTestCase):
@@ -176,6 +180,59 @@ class LlmServiceTests(unittest.IsolatedAsyncioTestCase):
             ))
 
         self.assertNotIn("max_tokens", client.payload)
+
+    async def test_retries_transient_upstream_errors_three_times_with_five_second_delay(self):
+        failed = FakeResponse({}, status_code=503, text='{"error":{"message":"资源不足"}}')
+        succeeded = FakeResponse({"choices": [{"message": {"content": "OK"}}]})
+        client = FakeAsyncClient([failed, failed, failed, succeeded])
+        profile = LlmProviderProfile(
+            name="重试线路",
+            protocol="openai-chat-completions",
+            baseUrl="https://example.com/v1",
+            model="test-model",
+            apiKey="test-key",
+        )
+        settings = LlmSettings(provider="custom", **profile.model_dump(), profiles={"custom": profile})
+
+        with patch("server.llm.service.get_settings", return_value=SimpleNamespace(llm=settings)), \
+             patch("httpx.AsyncClient", return_value=client), \
+             patch("server.llm.service.asyncio.sleep") as sleep_mock, \
+             patch("server.llm.service.append_llm_log") as log_mock:
+            result = await call_llm(LlmChatRequest(
+                provider="custom",
+                messages=[ChatMessage(role="user", content="ping")],
+            ))
+
+        self.assertEqual(result["choices"][0]["message"]["content"], "OK")
+        self.assertEqual(client.post_count, 4)
+        self.assertEqual([call.args[0] for call in sleep_mock.await_args_list], [5, 5, 5])
+        self.assertEqual(log_mock.call_args.args[0]["retryCount"], 3)
+
+    async def test_does_not_retry_non_transient_http_errors(self):
+        failed = FakeResponse({}, status_code=400, text='{"error":{"message":"bad request"}}')
+        client = FakeAsyncClient(failed)
+        profile = LlmProviderProfile(
+            name="测试线路",
+            protocol="openai-chat-completions",
+            baseUrl="https://example.com/v1",
+            model="test-model",
+            apiKey="test-key",
+        )
+        settings = LlmSettings(provider="custom", **profile.model_dump(), profiles={"custom": profile})
+
+        with patch("server.llm.service.get_settings", return_value=SimpleNamespace(llm=settings)), \
+             patch("httpx.AsyncClient", return_value=client), \
+             patch("server.llm.service.asyncio.sleep") as sleep_mock, \
+             patch("server.llm.service.append_llm_log"):
+            with self.assertRaises(HTTPException) as context:
+                await call_llm(LlmChatRequest(
+                    provider="custom",
+                    messages=[ChatMessage(role="user", content="ping")],
+                ))
+
+        self.assertEqual(context.exception.status_code, 400)
+        self.assertEqual(client.post_count, 1)
+        sleep_mock.assert_not_awaited()
 
 
 if __name__ == "__main__":

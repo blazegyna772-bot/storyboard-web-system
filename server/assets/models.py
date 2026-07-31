@@ -10,6 +10,28 @@ class AssetReviewBundle(BaseModel):
     trueSources: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
 
 
+class AssetExtractExecution(BaseModel):
+    kind: str
+    mode: str
+    resumedChapters: list[str] = Field(default_factory=list)
+    executedChapters: list[str] = Field(default_factory=list)
+
+
+class AssetExtractResult(BaseModel):
+    bundle: AssetReviewBundle
+    execution: AssetExtractExecution
+
+
+class AssetPromptGenerateRequest(BaseModel):
+    targetVersionIds: list[str] = Field(default_factory=list)
+    feedbackByVersion: dict[str, str] = Field(default_factory=dict)
+
+
+class AssetPromptGenerateResult(BaseModel):
+    bundle: AssetReviewBundle
+    generatedVersionIds: list[str] = Field(default_factory=list)
+
+
 class AssetImageGenerateRequest(BaseModel):
     kind: str
     assetId: str

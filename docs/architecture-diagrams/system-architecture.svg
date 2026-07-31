@@ -1,0 +1,266 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2200" height="1480" viewBox="0 0 2200 1480">
+  <defs>
+    <style>
+      .bg{fill:#f5f3ee}.frame{fill:#fff;stroke:#d8d3c9;stroke-width:2}.title{font:700 46px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;fill:#202a33}.subtitle{font:400 20px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;fill:#68747f}.section{font:600 27px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;fill:#26313b}.card-title{font:600 23px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;fill:#1f2933}.label{font:600 17px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;fill:#26313b}.text{font:400 16px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;fill:#596672}.small{font:400 14px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;fill:#6e7a85}.mono{font:500 14px ui-monospace,SFMono-Regular,Menlo,monospace;fill:#45515d}.flow-card{stroke-width:2;rx:18}.source{fill:#edf5ff;stroke:#9dc2e6}.check{fill:#f2f7ff;stroke:#abc7e2}.planning{fill:#eef9f2;stroke:#98c9aa}.assets{fill:#fff7e8;stroke:#dfba70}.storyboard{fill:#f6f0ff;stroke:#b9a0dc}.video{fill:#fdf0f3;stroke:#d7a4af}.inner{fill:#fff;stroke:#d7d2c9;stroke-width:1.4;rx:10}.layer-ui{fill:#eef5ff;stroke:#9dc2e6}.layer-backend{fill:#eef9f2;stroke:#98c9aa}.layer-data{fill:#fff7e8;stroke:#dfba70}.layer-external{fill:#f6f0ff;stroke:#b9a0dc}.arrow{stroke:#788692;stroke-width:3;fill:none;marker-end:url(#arrow)}.arrow-soft{stroke:#a1acb5;stroke-width:2.2;fill:none;marker-end:url(#arrow-soft)}.arrow-blue{stroke:#28718f;stroke-width:4;fill:none;marker-end:url(#arrow-blue)}.dash{stroke-dasharray:8 7}.pill{fill:#26313d;rx:14}.pill-text{font:600 14px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;fill:#fff}.boundary{fill:#fff7f3;stroke:#d8a48f;stroke-width:1.6;stroke-dasharray:7 6;rx:12}.boundary-text{font:600 15px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;fill:#8a4f3d}
+    </style>
+    <marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M2 2L10 6L2 10Z" fill="#788692"/></marker>
+    <marker id="arrow-soft" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M2 2L10 6L2 10Z" fill="#a1acb5"/></marker>
+    <marker id="arrow-blue" markerWidth="13" markerHeight="13" refX="11" refY="6.5" orient="auto"><path d="M2 2L11 6.5L2 11Z" fill="#28718f"/></marker>
+  </defs>
+
+  <rect class="bg" width="2200" height="1480"/>
+  <text x="64" y="68" class="title">剧本资产与分镜系统 · 当前实现架构</text>
+  <text x="66" y="105" class="subtitle">React 操作台 + FastAPI 本地后端 + 文件真源 + 可配置文本/图像 Provider；当前生产终点为视频提示词</text>
+
+  <!-- Production pipeline -->
+  <rect x="48" y="138" width="2104" height="526" class="frame" rx="22"/>
+  <text x="76" y="180" class="section">核心生产链</text>
+  <text x="2010" y="180" class="small" text-anchor="end">上游只作补充；越靠近当前集/场，局部判断优先</text>
+
+  <g transform="translate(68 210)">
+    <rect width="294" height="414" class="flow-card source"/>
+    <text x="22" y="38" class="card-title">1. 项目与剧本真源</text>
+    <rect x="20" y="66" width="254" height="70" class="inner"/>
+    <text x="36" y="94" class="label">导入与分集</text>
+    <text x="36" y="119" class="mono">input/episodes/EPxx.txt</text>
+    <rect x="20" y="154" width="254" height="90" class="inner"/>
+    <text x="36" y="182" class="label">项目参数</text>
+    <text x="36" y="207" class="text">题材 / 导演倾向 / 画幅</text>
+    <text x="36" y="230" class="mono">project.json</text>
+    <rect x="20" y="262" width="254" height="118" class="inner"/>
+    <text x="36" y="290" class="label">原则</text>
+    <text x="36" y="317" class="text">原始分集稿是唯一源文本</text>
+    <text x="36" y="342" class="text">后续分析独立落盘</text>
+    <text x="36" y="367" class="text">不把推断写回剧本</text>
+  </g>
+
+  <path d="M362 417H397" class="arrow"/>
+  <g transform="translate(397 210)">
+    <rect width="294" height="414" class="flow-card check"/>
+    <text x="22" y="38" class="card-title">2. 剧本校验</text>
+    <rect x="20" y="66" width="254" height="76" class="inner"/>
+    <text x="36" y="94" class="label">程序确定性检查</text>
+    <text x="36" y="120" class="text">集结构 / 格式 / 原文对照</text>
+    <rect x="20" y="160" width="254" height="92" class="inner"/>
+    <text x="36" y="188" class="label">逐集 LLM 格式校检</text>
+    <text x="36" y="214" class="text">单集重试 · 二元通过状态</text>
+    <text x="36" y="237" class="text">人工编辑后可落盘</text>
+    <rect x="20" y="270" width="254" height="110" class="inner"/>
+    <text x="36" y="298" class="label">有效校检稿</text>
+    <text x="36" y="324" class="mono">artifacts/script_check/</text>
+    <text x="36" y="349" class="mono">episodes/EPxx.txt</text>
+    <text x="36" y="373" class="text">所有下游的剧本文本入口</text>
+  </g>
+
+  <path d="M691 417H726" class="arrow"/>
+  <g transform="translate(726 210)">
+    <rect width="294" height="414" class="flow-card planning"/>
+    <text x="22" y="38" class="card-title">3. 剧本统筹</text>
+    <rect x="20" y="66" width="254" height="66" class="inner"/>
+    <text x="36" y="94" class="label">全剧生产定位</text>
+    <text x="36" y="118" class="text">风格研判 + 生产章节划分</text>
+    <path d="M147 132V151" class="arrow-soft"/>
+    <rect x="20" y="154" width="118" height="78" class="inner"/>
+    <text x="32" y="181" class="label">角色约束</text>
+    <text x="32" y="206" class="small">身份与跨章版本</text>
+    <rect x="156" y="154" width="118" height="78" class="inner"/>
+    <text x="168" y="181" class="label">视觉连续性</text>
+    <text x="168" y="206" class="small">道具 / 场景状态</text>
+    <text x="147" y="253" class="small" text-anchor="middle">两次调用可并行</text>
+    <path d="M147 259V278" class="arrow-soft"/>
+    <rect x="20" y="281" width="254" height="99" class="inner"/>
+    <text x="36" y="309" class="label">章节生产上下文</text>
+    <text x="36" y="334" class="text">按章并行生成</text>
+    <text x="36" y="359" class="text">收敛全集信息到章内状态</text>
+  </g>
+
+  <path d="M1020 417H1055" class="arrow"/>
+  <g transform="translate(1055 210)">
+    <rect width="294" height="414" class="flow-card assets"/>
+    <text x="22" y="38" class="card-title">4. 资产审阅</text>
+    <rect x="20" y="66" width="254" height="86" class="inner"/>
+    <text x="36" y="94" class="label">角色 / 场景 / 道具</text>
+    <text x="36" y="120" class="text">三类独立启动；互不锁定</text>
+    <text x="36" y="143" class="text">同类按章节串行继承索引</text>
+    <rect x="20" y="170" width="254" height="82" class="inner"/>
+    <text x="36" y="198" class="label">事实与过程分层</text>
+    <text x="36" y="223" class="mono">records/ + true_sources/</text>
+    <text x="36" y="245" class="small">保留 ID / 图片或整体覆盖</text>
+    <rect x="20" y="270" width="254" height="110" class="inner"/>
+    <text x="36" y="298" class="label">角色视觉设计</text>
+    <text x="36" y="323" class="text">群像上下文生成全部提示词</text>
+    <text x="36" y="348" class="text">单条 / 选中重做 + 用户意见</text>
+    <text x="36" y="372" class="small">候选图与确认图写回资产真源</text>
+  </g>
+
+  <path d="M1349 417H1384" class="arrow"/>
+  <g transform="translate(1384 210)">
+    <rect width="294" height="414" class="flow-card storyboard"/>
+    <text x="22" y="38" class="card-title">5. 分镜统筹</text>
+    <rect x="20" y="66" width="254" height="90" class="inner"/>
+    <text x="36" y="94" class="label">集场一体概要</text>
+    <text x="36" y="120" class="text">单集调用一次</text>
+    <text x="36" y="144" class="text">同步落每场 scene_summary</text>
+    <path d="M147 156V175" class="arrow-soft"/>
+    <rect x="20" y="178" width="254" height="88" class="inner"/>
+    <text x="36" y="206" class="label">逐场分块规划</text>
+    <text x="36" y="232" class="text">剧本真源 / 估时 / 结束状态</text>
+    <text x="36" y="255" class="mono">video_blocks</text>
+    <rect x="20" y="284" width="254" height="96" class="inner"/>
+    <text x="36" y="312" class="label">局部重跑保护</text>
+    <text x="36" y="337" class="text">集 / 场产物隔离保存</text>
+    <text x="36" y="362" class="text">上游改变则标记下游失效</text>
+  </g>
+
+  <path d="M1678 417H1713" class="arrow"/>
+  <g transform="translate(1713 210)">
+    <rect width="294" height="414" class="flow-card video"/>
+    <text x="22" y="38" class="card-title">6. 视频提示词</text>
+    <rect x="20" y="66" width="254" height="92" class="inner"/>
+    <text x="36" y="94" class="label">生成范围</text>
+    <text x="36" y="120" class="text">整场 / 区间 / 单个视频块</text>
+    <text x="36" y="144" class="text">保留其他已认可提示词</text>
+    <rect x="20" y="176" width="254" height="100" class="inner"/>
+    <text x="36" y="204" class="label">输入上下文</text>
+    <text x="36" y="229" class="text">当前块 + 场信息流 + 资产 ID</text>
+    <text x="36" y="253" class="text">上一块状态与已有提示词</text>
+    <rect x="20" y="294" width="254" height="86" class="boundary"/>
+    <text x="36" y="323" class="boundary-text">当前开发边界</text>
+    <text x="36" y="348" class="text">提示词落盘即完成</text>
+    <text x="36" y="371" class="small">视频模型 / 队列 / 候选管理未接入</text>
+  </g>
+
+  <!-- Runtime architecture -->
+  <rect x="48" y="700" width="2104" height="694" class="frame" rx="22"/>
+  <text x="76" y="744" class="section">运行架构与数据边界</text>
+
+  <g transform="translate(72 782)">
+    <rect width="400" height="548" class="flow-card layer-ui"/>
+    <text x="24" y="40" class="card-title">React 操作台</text>
+    <text x="24" y="68" class="text">TypeScript + Vite；只负责交互与审阅</text>
+    <g transform="translate(22 95)">
+      <rect width="356" height="54" class="inner"/><text x="16" y="33" class="label">项目管理 · 剧本导入/校验</text>
+    </g>
+    <g transform="translate(22 165)">
+      <rect width="356" height="54" class="inner"/><text x="16" y="33" class="label">剧本统筹 · 资产审阅</text>
+    </g>
+    <g transform="translate(22 235)">
+      <rect width="356" height="54" class="inner"/><text x="16" y="33" class="label">分镜统筹 · 视频提示词</text>
+    </g>
+    <g transform="translate(22 305)">
+      <rect width="356" height="54" class="inner"/><text x="16" y="33" class="label">流程配置 · Prompt 版本</text>
+    </g>
+    <g transform="translate(22 375)">
+      <rect width="356" height="54" class="inner"/><text x="16" y="33" class="label">任务记录 · 调用排查</text>
+    </g>
+    <rect x="22" y="459" width="356" height="61" class="pill"/>
+    <text x="200" y="486" class="pill-text" text-anchor="middle">HTTP JSON API</text>
+    <text x="200" y="508" class="pill-text" text-anchor="middle">前端不直接读写项目文件或调用模型</text>
+  </g>
+
+  <path d="M472 1055H522" class="arrow-blue"/>
+
+  <g transform="translate(522 782)">
+    <rect width="744" height="548" class="flow-card layer-backend"/>
+    <text x="24" y="40" class="card-title">FastAPI 本地后端</text>
+    <text x="24" y="68" class="text">接口边界、工作流调度、文件落盘、模型适配与日志追踪</text>
+    <g transform="translate(22 96)">
+      <rect width="334" height="92" class="inner"/>
+      <text x="16" y="29" class="label">projects / script_import / script_check</text>
+      <text x="16" y="56" class="text">项目根目录、分集稿、校检稿</text>
+      <text x="16" y="78" class="small">程序规则 + 按集 LLM</text>
+    </g>
+    <g transform="translate(388 96)">
+      <rect width="334" height="92" class="inner"/>
+      <text x="16" y="29" class="label">story_workflow</text>
+      <text x="16" y="56" class="text">全剧 / 章节 / 集 / 场 / 分块</text>
+      <text x="16" y="78" class="small">依赖检查、并行调度、失效标记</text>
+    </g>
+    <g transform="translate(22 208)">
+      <rect width="334" height="92" class="inner"/>
+      <text x="16" y="29" class="label">assets</text>
+      <text x="16" y="56" class="text">按章提取、ID/版本归并、提示词</text>
+      <text x="16" y="78" class="small">候选图、确认图、检查点续跑</text>
+    </g>
+    <g transform="translate(388 208)">
+      <rect width="334" height="92" class="inner"/>
+      <text x="16" y="29" class="label">settings / rulepacks</text>
+      <text x="16" y="56" class="text">多文本配置、Prompt 版本</text>
+      <text x="16" y="78" class="small">Provider catalog + 本地用户配置</text>
+    </g>
+    <g transform="translate(22 320)">
+      <rect width="334" height="92" class="inner"/>
+      <text x="16" y="29" class="label">llm / llm_providers</text>
+      <text x="16" y="56" class="text">Chat Completions / Responses</text>
+      <text x="16" y="78" class="small">模型发现、思考强度、503 退避重试</text>
+    </g>
+    <g transform="translate(388 320)">
+      <rect width="334" height="92" class="inner"/>
+      <text x="16" y="29" class="label">image_providers / logs</text>
+      <text x="16" y="56" class="text">图像适配、落盘、LLM/图像日志</text>
+      <text x="16" y="78" class="small">输入、输出、规则版本可追踪</text>
+    </g>
+    <rect x="22" y="436" width="700" height="84" class="inner"/>
+    <text x="38" y="466" class="label">storage / core</text>
+    <text x="38" y="493" class="text">统一 JSON 读写、路径约束、应用配置目录和本地项目根目录</text>
+  </g>
+
+  <path d="M1266 962H1316" class="arrow"/>
+  <path d="M1266 1160H1777" class="arrow-soft dash"/>
+
+  <g transform="translate(1316 782)">
+    <rect width="424" height="548" class="flow-card layer-data"/>
+    <text x="24" y="40" class="card-title">本地持久化</text>
+    <text x="24" y="68" class="text">项目数据和应用配置分离</text>
+    <g transform="translate(22 96)">
+      <rect width="380" height="112" class="inner"/>
+      <text x="16" y="29" class="label">项目根目录</text>
+      <text x="16" y="55" class="mono">project.json + input/episodes/</text>
+      <text x="16" y="79" class="mono">artifacts/script_check/</text>
+      <text x="16" y="101" class="mono">artifacts/story_workflow/</text>
+    </g>
+    <g transform="translate(22 228)">
+      <rect width="380" height="112" class="inner"/>
+      <text x="16" y="29" class="label">资产真源</text>
+      <text x="16" y="55" class="mono">records/*_extract.json</text>
+      <text x="16" y="79" class="mono">true_sources/*.json</text>
+      <text x="16" y="101" class="mono">assets/candidates|selected/</text>
+    </g>
+    <g transform="translate(22 360)">
+      <rect width="380" height="138" class="inner"/>
+      <text x="16" y="29" class="label">应用配置与日志</text>
+      <text x="16" y="55" class="mono">~/.script-storyboard-system/</text>
+      <text x="16" y="80" class="text">文本/图像 Provider 配置</text>
+      <text x="16" y="104" class="text">Prompt 用户版本</text>
+      <text x="16" y="128" class="text">LLM / 图像调用与任务日志</text>
+    </g>
+  </g>
+
+  <path d="M1740 992H1790" class="arrow"/>
+  <g transform="translate(1790 782)">
+    <rect width="338" height="548" class="flow-card layer-external"/>
+    <text x="24" y="40" class="card-title">外部模型能力</text>
+    <text x="24" y="68" class="text">由 Provider 配置接入</text>
+    <g transform="translate(22 96)">
+      <rect width="294" height="132" class="inner"/>
+      <text x="16" y="29" class="label">文本模型 API</text>
+      <text x="16" y="56" class="text">多个配置可切换</text>
+      <text x="16" y="80" class="text">OpenAI Chat Completions</text>
+      <text x="16" y="104" class="text">OpenAI Responses</text>
+      <text x="16" y="124" class="small">DeepSeek 与第三方兼容地址</text>
+    </g>
+    <g transform="translate(22 250)">
+      <rect width="294" height="100" class="inner"/>
+      <text x="16" y="29" class="label">图像模型 API</text>
+      <text x="16" y="56" class="text">Providerpack 模型适配</text>
+      <text x="16" y="80" class="text">URL / Base64 / inlineData 落盘</text>
+    </g>
+    <rect x="22" y="380" width="294" height="118" class="boundary"/>
+    <text x="38" y="410" class="boundary-text">尚未接入</text>
+    <text x="38" y="438" class="text">视频模型调用</text>
+    <text x="38" y="463" class="text">视频任务队列与版本管理</text>
+    <text x="38" y="487" class="small">当前只生成并保存视频提示词</text>
+  </g>
+
+  <text x="66" y="1440" class="small">依据当前 server/、src/、rulepacks/ 与项目落盘结构绘制；不把预留的视频生产能力标成已实现。</text>
+</svg>

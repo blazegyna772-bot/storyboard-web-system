@@ -91,18 +91,20 @@ export function TopBar({
 
 export function buildTopMetrics(analysis: ScriptAnalysis, bundle: AssetReviewBundle, workflow: StoryWorkflowState | null): TopMetrics {
   const normalizedBundle = normalizeAssetReviewBundle(bundle);
-  const storyboardOutput = workflow?.artifacts.storyboard_design?.output;
+  const assetCount = new Set(
+    Object.values(normalizedBundle.trueSources)
+      .flat()
+      .map((row) => row.asset_id || row.id)
+      .filter(Boolean),
+  ).size;
   const storyMapOutput = workflow?.artifacts.story_map?.output;
   const chapterCount = asArray(storyMapOutput?.chapter_map).length;
   return {
     chapterCount,
     episodeCount: analysis.episodes.length,
     sceneCount: (workflow?.episodes ?? []).reduce((sum, episode) => sum + episode.scenes.length, 0),
-    assetCount:
-      normalizedBundle.trueSources.characters.length +
-      normalizedBundle.trueSources.scenes.length +
-      normalizedBundle.trueSources.props.length,
-    videoBlockCount: asArray(storyboardOutput?.video_blocks).length,
+    assetCount,
+    videoBlockCount: workflow?.videoBlockCount ?? 0,
   };
 }
 
@@ -127,7 +129,7 @@ export function buildRunningTopTasks({
   imageTasks,
   llmLogs,
 }: {
-  runningAssetExtractKinds: Array<AssetKind | "chapters">;
+  runningAssetExtractKinds: AssetKind[];
   runningStoryNodeId: StoryWorkflowNodeId | "";
   runningStoryBatchLabel: string;
   imageTasks: BackendImageTask[];
@@ -137,7 +139,7 @@ export function buildRunningTopTasks({
   for (const kind of runningAssetExtractKinds) {
     tasks.push({
       id: `asset-extract-${kind}`,
-      name: kind === "chapters" ? "LLM 按章节提取资产中" : `LLM 提取${assetKindLabel(kind)}资产中`,
+      name: `LLM 按章节提取${assetKindLabel(kind)}资产中`,
       category: "llm",
     });
   }

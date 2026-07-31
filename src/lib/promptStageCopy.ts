@@ -1,11 +1,9 @@
 export const backendPromptStageCopy: Record<string, { title: string; description: string }> = {
   script_check: { title: "剧本格式化校检", description: "只修正明显错别字和场次、动作、台词格式。" },
-  asset_extract_characters: { title: "角色资产识别", description: "从剧本文本提取角色资产候选。" },
-  asset_extract_scenes: { title: "场景资产识别", description: "从剧本文本提取空间、场景资产候选。" },
-  asset_extract_props: { title: "道具资产识别", description: "从剧本文本提取关键道具资产候选。" },
   asset_extract_chapter_characters: { title: "按章角色资产识别", description: "按章节增量提取角色资产和角色版本。" },
   asset_extract_chapter_scenes: { title: "按章场景资产识别", description: "按章节增量提取空间、场景和场景状态。" },
   asset_extract_chapter_props: { title: "按章道具资产识别", description: "按章节增量提取关键道具和道具状态。" },
+  asset_prompt_characters: { title: "角色视觉设计与生图提示词", description: "统一完成角色群像设计并生成角色版本生图提示词。" },
   story_workflow_story_map: { title: "全剧生产定位", description: "生成供人审阅的项目风格研判，并按实际集数划分生产章节。" },
   story_workflow_character_summary: { title: "全集角色生产约束", description: "确定跨章角色事实和身份逻辑带来的生产约束。" },
   story_workflow_continuity: { title: "全集视觉连续性约束", description: "确定关键道具和场景的跨章、跨集承接状态。" },

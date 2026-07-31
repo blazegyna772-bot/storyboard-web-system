@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from pathlib import Path
 from typing import Any
 import base64
@@ -10,40 +11,17 @@ import secrets
 import shutil
 from datetime import datetime, timezone
 
-from server.assets.models import AssetReviewBundle
+from server.assets.models import AssetExtractExecution, AssetExtractResult, AssetPromptGenerateResult, AssetReviewBundle
 from server.image_providers.service import generate_image_bytes
 from server.logs.image_tasks import upsert_image_task
 from server.projects.service import list_projects, project_dir
 from server.rulepacks.service import read_prompt
-from server.script_check.service import read_checked_episode_texts, read_checked_script_text
+from server.script_check.service import read_checked_episode_texts
 from server.storage.json_io import read_json, write_json
 from server.llm.models import ChatMessage, LlmChatRequest
 from server.llm.service import call_llm
 
 ASSET_KINDS = ("characters", "scenes", "props")
-ASSET_EXTRACT_CONFIG = {
-    "characters": {
-        "prompt": "default:asset_extract_characters/prompt.md",
-        "stage": "asset_extract_characters",
-        "label": "全集角色记录提取",
-        "root": "characters",
-        "file": "characters_extract.json",
-    },
-    "scenes": {
-        "prompt": "default:asset_extract_scenes/prompt.md",
-        "stage": "asset_extract_scenes",
-        "label": "全集场景记录提取",
-        "root": "scenes",
-        "file": "scenes_extract.json",
-    },
-    "props": {
-        "prompt": "default:asset_extract_props/prompt.md",
-        "stage": "asset_extract_props",
-        "label": "全集道具记录提取",
-        "root": "props",
-        "file": "props_extract.json",
-    },
-}
 CHAPTER_ASSET_EXTRACT_CONFIG = {
     "characters": {
         "prompt": "default:asset_extract_chapter_characters/prompt.md",
@@ -68,6 +46,19 @@ CHAPTER_ASSET_KIND_ROOTS = {
     "characters": "CHAR",
     "scenes": "SCENE",
     "props": "PROP",
+}
+ASSET_EXTRACT_CHECKPOINT_DIR = "chapter_asset_checkpoints"
+IMAGE_PRESERVED_FIELDS = {
+    "selected_image",
+    "image_url",
+    "image_path",
+    "image_updated_at",
+    "image_candidates",
+}
+CHARACTER_PROMPT_CONFIG = {
+    "prompt": "default:asset_prompt_characters/prompt.md",
+    "stage": "asset_prompt_characters",
+    "label": "角色视觉设计与生图提示词",
 }
 
 
@@ -102,10 +93,102 @@ def read_asset_bundle(root_path: Path, project_id: str) -> AssetReviewBundle:
 
 def write_asset_bundle(root_path: Path, project_id: str, bundle: AssetReviewBundle) -> AssetReviewBundle:
     base = get_project_base(root_path, project_id)
+    normalized_records = {
+        kind: _normalize_list(bundle.records.get(kind))
+        for kind in ASSET_KINDS
+    }
+    normalized_true_sources = {
+        kind: _normalize_list(bundle.trueSources.get(kind))
+        for kind in ASSET_KINDS
+    }
     for kind in ASSET_KINDS:
-        write_json(base / "records" / f"{kind}_extract.json", _normalize_list(bundle.records.get(kind)))
-        write_json(base / "true_sources" / f"{kind}.json", _normalize_list(bundle.trueSources.get(kind)))
+        validate_true_source_ids(kind, normalized_true_sources[kind])
+    for kind in ASSET_KINDS:
+        write_json(base / "records" / f"{kind}_extract.json", normalized_records[kind])
+        write_json(base / "true_sources" / f"{kind}.json", normalized_true_sources[kind])
     return read_asset_bundle(root_path, project_id)
+
+
+async def generate_character_asset_prompts(
+    root_path: Path,
+    project_id: str,
+    target_version_ids: list[str] | None = None,
+    feedback_by_version: dict[str, str] | None = None,
+) -> AssetPromptGenerateResult:
+    base = get_project_base(root_path, project_id)
+    bundle = read_asset_bundle(root_path, project_id)
+    character_rows = _normalize_list(bundle.trueSources.get("characters"))
+    character_records = _normalize_list(bundle.records.get("characters"))
+    if not character_rows:
+        raise ValueError("请先完成角色资产提取")
+
+    row_by_version = {
+        str(row.get("version_id") or row.get("id") or "").strip(): row
+        for row in character_rows
+        if str(row.get("version_id") or row.get("id") or "").strip()
+    }
+    requested_ids = unique_strings(target_version_ids or [])
+    target_ids = requested_ids or list(row_by_version)
+    missing_ids = [version_id for version_id in target_ids if version_id not in row_by_version]
+    if missing_ids:
+        raise ValueError(f"目标角色版本不存在：{', '.join(missing_ids)}")
+    if not target_ids:
+        raise ValueError("没有可生成提示词的角色版本")
+
+    feedback = {
+        version_id: str((feedback_by_version or {}).get(version_id) or "").strip()
+        for version_id in target_ids
+        if str((feedback_by_version or {}).get(version_id) or "").strip()
+    }
+    is_revision = bool(requested_ids)
+    prompt_detail = read_prompt(CHARACTER_PROMPT_CONFIG["prompt"])
+    system_prompt = render_asset_prompt(
+        prompt_detail["content"],
+        {
+            "执行模式": "重做选中角色" if is_revision else "生成全部角色提示词",
+            "项目美术方案": character_art_direction_text(base),
+            "角色资产真源": compact_json([character_fact_row(row) for row in character_rows]),
+            "角色设计语义记录": compact_json([character_design_record(row) for row in character_records]),
+            "现有角色设计结果": compact_json(character_existing_designs(character_rows, include_placeholders=is_revision)),
+            "目标角色版本": compact_json([character_target_row(row_by_version[version_id]) for version_id in target_ids]),
+            "用户修改意见": compact_json(feedback),
+        },
+    )
+    response = await call_llm(
+        LlmChatRequest(
+            stageId=CHARACTER_PROMPT_CONFIG["stage"],
+            label=CHARACTER_PROMPT_CONFIG["label"] if not is_revision else f"{CHARACTER_PROMPT_CONFIG['label']}（选中 {len(target_ids)} 项）",
+            promptId=prompt_detail.get("version", {}).get("id") or CHARACTER_PROMPT_CONFIG["prompt"],
+            jsonMode=True,
+            messages=[
+                ChatMessage(role="system", content=system_prompt),
+                ChatMessage(role="user", content="请按系统提示词输出 JSON。"),
+            ],
+        )
+    )
+    generated = parse_character_prompt_results(response, target_ids, row_by_version)
+    updated_at = datetime.now(timezone.utc).isoformat()
+    generated_by_version = {row["version_id"]: row for row in generated}
+    next_rows: list[dict[str, Any]] = []
+    for row in character_rows:
+        version_id = str(row.get("version_id") or row.get("id") or "")
+        result = generated_by_version.get(version_id)
+        if not result:
+            next_rows.append(dict(row))
+            continue
+        next_rows.append({
+            **row,
+            "visual_design": result["visual_design"],
+            "image_prompt": result["image_prompt"],
+            "prompt_updated_at": updated_at,
+        })
+
+    validate_true_source_ids("characters", next_rows)
+    write_json(base / "true_sources" / "characters.json", next_rows)
+    return AssetPromptGenerateResult(
+        bundle=read_asset_bundle(root_path, project_id),
+        generatedVersionIds=target_ids,
+    )
 
 
 def store_asset_image(root_path: Path, project_id: str, kind: str, asset_id: str, filename: str, data_url: str) -> dict[str, str]:
@@ -183,7 +266,7 @@ async def generate_asset_image(root_path: Path, project_id: str, kind: str, asse
             row["image_path"] = selected["path"]
             row["image_updated_at"] = updated_at
             row["image_candidates"] = json_stringify_candidates((candidates + existing)[:12])
-            row["status"] = "confirmed"
+            row["status"] = "draft"
             break
     write_json(base / "true_sources" / f"{kind}.json", rows)
     if task_id:
@@ -194,7 +277,7 @@ async def generate_asset_image(root_path: Path, project_id: str, kind: str, asse
             "assetId": asset_id,
             "assetKind": kind,
             "projectId": project_id,
-            "message": "生图任务成功，真源图片已更新",
+            "message": "生图任务成功，首张已设为默认图并等待确认",
         })
     return {
         "selected": selected,
@@ -346,107 +429,260 @@ def json_stringify_candidates(value: list[dict[str, Any]]) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-async def extract_character_records(root_path: Path, project_id: str) -> AssetReviewBundle:
-    return await extract_asset_records(root_path, project_id, "characters")
-
-
-async def extract_scene_records(root_path: Path, project_id: str) -> AssetReviewBundle:
-    return await extract_asset_records(root_path, project_id, "scenes")
-
-
-async def extract_prop_records(root_path: Path, project_id: str) -> AssetReviewBundle:
-    return await extract_asset_records(root_path, project_id, "props")
-
-
-async def extract_chapter_asset_records(root_path: Path, project_id: str) -> AssetReviewBundle:
+async def extract_chapter_asset_records(
+    root_path: Path,
+    project_id: str,
+    kind: str,
+    mode: str = "preserve",
+) -> AssetExtractResult:
+    if kind not in ASSET_KINDS:
+        raise ValueError("不支持的资产类别")
+    if mode not in {"preserve", "overwrite"}:
+        raise ValueError("不支持的资产提取模式")
     base = get_project_base(root_path, project_id)
     episodes = read_checked_episode_texts(base)
     if not any(episode["text"].strip() for episode in episodes):
         raise ValueError("当前项目没有可用于资产提取的剧本")
     chapter_refs = asset_chapter_refs(base, episodes)
-    bundle = empty_asset_bundle()
-    records: dict[str, list[dict[str, Any]]] = {kind: [] for kind in ASSET_KINDS}
-    true_sources: dict[str, list[dict[str, Any]]] = {kind: [] for kind in ASSET_KINDS}
+    chapter_inputs: list[dict[str, Any]] = []
     for chapter_ref in chapter_refs:
         chapter_script = "\n\n".join(episode["text"] for episode in episodes if episode["episodeId"] in set(chapter_ref["episode_ids"]))
         if not chapter_script.strip():
-            continue
-        chapter_context = asset_chapter_context_text(base, chapter_ref["chapter_id"])
-        for kind in ASSET_KINDS:
-            config = CHAPTER_ASSET_EXTRACT_CONFIG[kind]
-            prompt_detail = read_prompt(config["prompt"])
+            raise ValueError(f"{chapter_ref['chapter_id']} 没有可用于资产提取的剧本")
+        chapter_inputs.append({
+            "chapter_ref": chapter_ref,
+            "script": chapter_script,
+            "context": asset_chapter_context_text(
+                base,
+                chapter_ref["chapter_id"],
+                required=True,
+                expected_episode_ids=chapter_ref["episode_ids"],
+            ),
+        })
+
+    existing_bundle = read_asset_bundle(root_path, project_id)
+    existing_rows = existing_bundle.trueSources[kind] if mode == "preserve" else []
+    result = await extract_chapter_asset_kind_chain(base, kind, chapter_inputs, existing_rows, mode)
+    records = _normalize_list(result.get("records"))
+    extracted_rows = _normalize_list(result.get("true_sources"))
+    true_sources = merge_reviewed_true_sources(extracted_rows, existing_bundle.trueSources[kind]) if mode == "preserve" else extracted_rows
+    validate_true_source_ids(kind, true_sources)
+
+    write_json(base / "records" / f"{kind}_extract.json", records)
+    write_json(base / "true_sources" / f"{kind}.json", true_sources)
+    (base / "records" / "chapter_asset_extract.json").unlink(missing_ok=True)
+    clear_asset_extract_checkpoints(base, (kind,))
+    return AssetExtractResult(
+        bundle=read_asset_bundle(root_path, project_id),
+        execution=AssetExtractExecution(
+            kind=kind,
+            mode=mode,
+            resumedChapters=_normalize_string_list(result.get("resumed_chapters")),
+            executedChapters=_normalize_string_list(result.get("executed_chapters")),
+        ),
+    )
+
+
+async def extract_chapter_asset_kind_chain(
+    base: Path,
+    kind: str,
+    chapter_inputs: list[dict[str, Any]],
+    existing_rows: list[dict[str, Any]],
+    mode: str,
+) -> dict[str, Any]:
+    config = CHAPTER_ASSET_EXTRACT_CONFIG[kind]
+    prompt_detail = read_prompt(config["prompt"])
+    fingerprint = asset_extract_fingerprint(kind, prompt_detail, chapter_inputs, existing_rows, mode)
+    checkpoint = read_asset_extract_checkpoint(base, kind, fingerprint, chapter_inputs)
+    records = _normalize_list(checkpoint.get("records"))
+    true_sources = _normalize_list(checkpoint.get("true_sources"))
+    completed = [str(item) for item in checkpoint.get("completed_chapters", []) if item]
+    resumed_chapters = list(completed)
+    executed_chapters: list[str] = []
+
+    for chapter_input in chapter_inputs[len(completed):]:
+        chapter_ref = chapter_input["chapter_ref"]
+        chapter_id = chapter_ref["chapter_id"]
+        try:
             system_prompt = render_asset_prompt(
                 prompt_detail["content"],
                 {
-                    "当前章节编号": chapter_ref["chapter_id"],
-                    "当前章节剧本": chapter_script,
-                    "章节生产上下文": chapter_context,
-                    "已有资产索引": asset_registry_index_text({kind: true_sources[kind]}),
+                    "当前章节编号": chapter_id,
+                    "当前章节剧本": chapter_input["script"],
+                    "章节生产上下文": chapter_input["context"],
+                    "已有资产索引": asset_registry_index_text({
+                        kind: merge_asset_registry_rows(true_sources, existing_rows),
+                    }),
                 },
             )
             response = await call_llm(
                 LlmChatRequest(
                     stageId=config["stage"],
-                    label=f"{config['label']} {chapter_ref['chapter_id']}",
+                    label=f"{config['label']} {chapter_id}",
                     promptId=prompt_detail.get("version", {}).get("id") or config["prompt"],
                     jsonMode=True,
-                    maxTokens=12000,
                     messages=[
                         ChatMessage(role="system", content=system_prompt),
                         ChatMessage(role="user", content="请按系统提示词输出 JSON。"),
                     ],
                 )
             )
-            chapter_records = parse_chapter_asset_records(response, chapter_ref["chapter_id"], kind)
-            for record in chapter_records[kind]:
-                merged = merge_chapter_asset_record(kind, record, true_sources[kind], chapter_ref["chapter_id"])
-                records[kind].append(merged["record"])
+            chapter_records = parse_chapter_asset_records(response, chapter_id, kind)[kind]
+            for record in chapter_records:
+                merged = merge_chapter_asset_record(kind, record, true_sources, chapter_id, existing_rows)
+                records.append(merged["record"])
                 if merged["true_source"]:
-                    true_sources[kind].append(merged["true_source"])
-    for kind in ASSET_KINDS:
-        bundle.records[kind] = records[kind]
-        bundle.trueSources[kind] = true_sources[kind]
-        write_json(base / "records" / f"{kind}_extract.json", records[kind])
-        write_json(base / "true_sources" / f"{kind}.json", true_sources[kind])
-    write_json(base / "records" / "chapter_asset_extract.json", {"chapters": chapter_refs, "records": records})
-    return read_asset_bundle(root_path, project_id)
+                    true_sources.append(merged["true_source"])
+            completed.append(chapter_id)
+            executed_chapters.append(chapter_id)
+            write_asset_extract_checkpoint(base, kind, fingerprint, completed, records, true_sources)
+        except Exception as exc:
+            raise ValueError(f"{config['label']} {chapter_id} 失败：{exc}") from exc
+    return {
+        "records": records,
+        "true_sources": true_sources,
+        "resumed_chapters": resumed_chapters,
+        "executed_chapters": executed_chapters,
+    }
 
 
-async def extract_asset_records(root_path: Path, project_id: str, kind: str) -> AssetReviewBundle:
-    config = ASSET_EXTRACT_CONFIG.get(kind)
-    if not config:
-        raise ValueError("Unsupported asset kind")
-    base = get_project_base(root_path, project_id)
-    script = read_checked_script_text(base)
-    if not script.strip():
-        raise ValueError("当前项目没有可用于资产提取的剧本")
-    prompt_detail = read_prompt(config["prompt"])
-    prompt = prompt_detail["content"]
-    system_prompt = render_asset_prompt(prompt, {
-        "全集剧本": script,
-        "角色概要": read_story_workflow_artifact_text(base, "character_summary") if kind == "characters" else "",
-        "信息连续性": read_story_workflow_artifact_text(base, "continuity") if kind in {"scenes", "props"} else "",
+def asset_extract_fingerprint(
+    kind: str,
+    prompt_detail: dict[str, Any],
+    chapter_inputs: list[dict[str, Any]],
+    existing_rows: list[dict[str, Any]],
+    mode: str,
+) -> str:
+    payload = {
+        "kind": kind,
+        "mode": mode,
+        "prompt_version": str(prompt_detail.get("version", {}).get("id") or ""),
+        "prompt": str(prompt_detail.get("content") or ""),
+        "chapters": [
+            {
+                "chapter_id": item["chapter_ref"]["chapter_id"],
+                "episode_ids": item["chapter_ref"]["episode_ids"],
+                "script": item["script"],
+                "context": item["context"],
+            }
+            for item in chapter_inputs
+        ],
+        "existing_index": [compact_asset_registry_row(row, kind) for row in existing_rows],
+    }
+    source = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()
+
+
+def asset_extract_checkpoint_path(base: Path, kind: str) -> Path:
+    return base / "records" / ASSET_EXTRACT_CHECKPOINT_DIR / f"{kind}.json"
+
+
+def read_asset_extract_checkpoint(
+    base: Path,
+    kind: str,
+    fingerprint: str,
+    chapter_inputs: list[dict[str, Any]],
+) -> dict[str, Any]:
+    checkpoint = read_json(asset_extract_checkpoint_path(base, kind), {})
+    if not isinstance(checkpoint, dict) or checkpoint.get("fingerprint") != fingerprint:
+        return {}
+    completed = checkpoint.get("completed_chapters")
+    if not isinstance(completed, list):
+        return {}
+    expected = [item["chapter_ref"]["chapter_id"] for item in chapter_inputs[:len(completed)]]
+    if completed != expected:
+        return {}
+    return checkpoint
+
+
+def write_asset_extract_checkpoint(
+    base: Path,
+    kind: str,
+    fingerprint: str,
+    completed: list[str],
+    records: list[dict[str, Any]],
+    true_sources: list[dict[str, Any]],
+) -> None:
+    write_json(asset_extract_checkpoint_path(base, kind), {
+        "fingerprint": fingerprint,
+        "completed_chapters": completed,
+        "records": records,
+        "true_sources": true_sources,
     })
-    response = await call_llm(
-        LlmChatRequest(
-            stageId=config["stage"],
-            label=config["label"],
-            promptId=prompt_detail.get("version", {}).get("id") or config["prompt"],
-            jsonMode=True,
-            maxTokens=12000,
-            messages=[
-                ChatMessage(role="system", content=system_prompt),
-                ChatMessage(role="user", content="请按系统提示词输出 JSON。"),
-            ],
-        )
-    )
-    records = parse_asset_records(response, kind)
-    bundle = read_asset_bundle(root_path, project_id)
-    bundle.records[kind] = records
-    bundle.trueSources[kind] = [build_true_source_from_record(kind, record, index) for index, record in enumerate(records)]
-    write_json(base / "records" / config["file"], records)
-    write_json(base / "true_sources" / f"{kind}.json", bundle.trueSources[kind])
-    return read_asset_bundle(root_path, project_id)
+
+
+def clear_asset_extract_checkpoints(base: Path, kinds: tuple[str, ...] = ASSET_KINDS) -> None:
+    for kind in kinds:
+        path = asset_extract_checkpoint_path(base, kind)
+        if path.exists():
+            path.unlink()
+
+
+def _normalize_string_list(value: Any) -> list[str]:
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def merge_reviewed_true_sources(
+    extracted_rows: list[dict[str, Any]],
+    existing_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    existing_by_version = {
+        str(row.get("version_id") or row.get("id") or ""): row
+        for row in existing_rows
+        if str(row.get("version_id") or row.get("id") or "")
+    }
+    merged_rows: list[dict[str, Any]] = []
+    used_versions: set[str] = set()
+    for row in extracted_rows:
+        version_id = str(row.get("version_id") or row.get("id") or "")
+        previous = existing_by_version.get(version_id)
+        merged = dict(row)
+        if previous:
+            for field in IMAGE_PRESERVED_FIELDS:
+                if field in previous:
+                    merged[field] = previous[field]
+        merged_rows.append(merged)
+        used_versions.add(version_id)
+    for row in existing_rows:
+        version_id = str(row.get("version_id") or row.get("id") or "")
+        if version_id in used_versions:
+            continue
+        merged_rows.append(dict(row))
+    return merged_rows
+
+
+def merge_asset_registry_rows(
+    extracted_rows: list[dict[str, Any]],
+    existing_rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    merged = [dict(row) for row in extracted_rows]
+    seen_versions = {
+        str(row.get("version_id") or row.get("id") or "")
+        for row in merged
+        if str(row.get("version_id") or row.get("id") or "")
+    }
+    for row in existing_rows:
+        version_id = str(row.get("version_id") or row.get("id") or "")
+        if version_id and version_id not in seen_versions:
+            merged.append(dict(row))
+            seen_versions.add(version_id)
+    return merged
+
+
+def validate_true_source_ids(kind: str, rows: list[dict[str, Any]]) -> None:
+    seen_versions: set[str] = set()
+    for index, row in enumerate(rows, 1):
+        legacy_id = str(row.get("id") or "").strip()
+        asset_id = str(row.get("asset_id") or legacy_id).strip()
+        version_id = str(row.get("version_id") or row.get("id") or "").strip()
+        if not asset_id or not version_id:
+            raise ValueError(f"{asset_kind_cn(kind)}真源第 {index} 项缺少 asset_id 或 version_id")
+        if version_id in seen_versions:
+            raise ValueError(f"{asset_kind_cn(kind)}真源出现重复 version_id：{version_id}")
+        seen_versions.add(version_id)
+        row["id"] = version_id
+        row["asset_id"] = asset_id
+        row["version_id"] = version_id
 
 
 def render_asset_prompt(template: str, variables: dict[str, str]) -> str:
@@ -456,97 +692,242 @@ def render_asset_prompt(template: str, variables: dict[str, str]) -> str:
     return rendered
 
 
-def read_story_workflow_artifact_text(base: Path, node_id: str) -> str:
-    data = read_json(base / "artifacts" / "story_workflow" / f"{node_id}.json", None)
-    if not isinstance(data, dict) or not data:
-        return ""
-    return json.dumps(data, ensure_ascii=False, indent=2)
+def character_art_direction_text(base: Path) -> str:
+    project = read_json(base / "project.json", {})
+    story_map = read_json(base / "artifacts" / "story_workflow" / "story_map.json", {})
+    options = project.get("options") if isinstance(project, dict) and isinstance(project.get("options"), dict) else {}
+    story_map = story_map if isinstance(story_map, dict) else {}
+    return compact_json({
+        "project_options": {
+            "genre_profile": str(options.get("genreProfile") or ""),
+            "director_profile": str(options.get("directorProfile") or ""),
+            "aspect_ratio": str(options.get("aspectRatio") or ""),
+            "content_type": str(options.get("contentType") or ""),
+            "selected_style_package": str(options.get("stylePackage") or options.get("stylePack") or ""),
+        },
+        "series_analysis": {
+            "genre_analysis": str(story_map.get("genre_analysis") or ""),
+            "world_setting_analysis": str(story_map.get("world_setting_analysis") or ""),
+            "art_direction_analysis": str(story_map.get("art_direction_analysis") or ""),
+            "director_direction_analysis": str(story_map.get("director_direction_analysis") or ""),
+            "style_pack_guidance": str(story_map.get("style_pack_guidance") or ""),
+        },
+    })
 
 
-def build_true_source_from_record(kind: str, record: dict[str, Any], index: int) -> dict[str, str]:
-    if kind == "characters":
-        base_name = str(record.get("version_of") or infer_asset_base_name(str(record.get("name") or "")) or record.get("name") or "")
-        name = str(record.get("name") or "")
-        return {
-            "id": str(record.get("id") or build_asset_id("CHAR", base_name, name, index)),
-            "name": name,
-            "base_name": base_name,
-            "appearance": str(record.get("appearance") or ""),
-            "outfit": str(record.get("outfit") or ""),
-            "image_prompt": "，".join(item for item in [str(record.get("appearance") or ""), str(record.get("outfit") or "")] if item),
-            "continuity": "保持同一版本的年龄感、发型、脸型、服装结构和关键配饰一致。",
-            "status": "draft",
-        }
-    if kind == "scenes":
-        name = str(record.get("name") or "")
-        visual_description = str(record.get("visual_description") or "")
-        fixed_elements = str(record.get("fixed_elements") or "")
-        return {
-            "id": str(record.get("id") or build_asset_id("SCENE", name, name, index)),
-            "name": name,
-            "description": visual_description,
-            "fixed_elements": fixed_elements,
-            "aliases": str(record.get("aliases") or ""),
-            "first_seen": str(record.get("first_seen") or ""),
-            "state_trigger": str(record.get("state_trigger") or ""),
-            "image_prompt": "，".join(item for item in [name, visual_description, fixed_elements] if item),
-            "continuity": "保持空间结构、固定陈设、光源方向和可复用角度一致。",
-            "status": "draft",
-        }
-    name = str(record.get("name") or "")
-    appearance = str(record.get("appearance") or "")
-    state_changes = str(record.get("state_changes") or "")
+def character_fact_row(row: dict[str, Any]) -> dict[str, str]:
+    fields = (
+        "asset_id",
+        "version_id",
+        "name",
+        "base_name",
+        "version_name",
+        "appearance",
+        "outfit",
+        "first_seen",
+        "trigger",
+        "appearance_source",
+        "plot_source",
+        "evidence",
+        "aliases",
+        "continuity",
+    )
+    return compact_fields(row, fields)
+
+
+def character_design_record(row: dict[str, Any]) -> dict[str, str]:
+    fields = (
+        "chapter_id",
+        "action",
+        "asset_id",
+        "version_id",
+        "display_name",
+        "name",
+        "version_of",
+        "version_name",
+        "appearance",
+        "outfit",
+        "trigger",
+        "design_context",
+        "appearance_source",
+        "plot_source",
+        "evidence",
+    )
+    return compact_fields(row, fields)
+
+
+def character_existing_designs(rows: list[dict[str, Any]], include_placeholders: bool) -> list[dict[str, str]]:
+    designs: list[dict[str, str]] = []
+    for row in rows:
+        visual_design = str(row.get("visual_design") or "").strip()
+        image_prompt = str(row.get("image_prompt") or "").strip()
+        if not visual_design and not (include_placeholders and image_prompt):
+            continue
+        designs.append(compact_fields(row, (
+            "asset_id",
+            "version_id",
+            "name",
+            "version_name",
+            "visual_design",
+            "image_prompt",
+        )))
+    return designs
+
+
+def character_target_row(row: dict[str, Any]) -> dict[str, str]:
+    return compact_fields(row, ("asset_id", "version_id", "name", "base_name", "version_name"))
+
+
+def compact_fields(row: dict[str, Any], fields: tuple[str, ...]) -> dict[str, str]:
     return {
-        "id": str(record.get("id") or build_asset_id("PROP", name, name, index)),
-        "name": name,
-        "description": "，".join(item for item in [appearance, state_changes] if item),
-        "appearance": appearance,
-        "aliases": str(record.get("aliases") or ""),
-        "holder_or_location": str(record.get("holder_or_location") or ""),
-        "state_changes": state_changes,
-        "first_seen": str(record.get("first_seen") or ""),
-        "plot_role": str(record.get("plot_role") or ""),
-        "image_prompt": "，".join(item for item in [name, appearance] if item),
-        "continuity": "保持外观、材质、尺寸、持有人和状态变化一致。",
-        "status": "draft",
+        field: str(row.get(field) or "").strip()
+        for field in fields
+        if str(row.get(field) or "").strip()
     }
+
+
+def compact_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def unique_strings(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    result: list[str] = []
+    for value in values:
+        normalized = str(value or "").strip()
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        result.append(normalized)
+    return result
+
+
+def parse_character_prompt_results(
+    response: dict[str, Any],
+    target_ids: list[str],
+    row_by_version: dict[str, dict[str, Any]],
+) -> list[dict[str, str]]:
+    content = response.get("choices", [{}])[0].get("message", {}).get("content", "")
+    if not isinstance(content, str):
+        raise ValueError("角色提示词结果缺少文本内容")
+    content = content.strip()
+    fenced = re.search(r"```(?:json)?\s*(.*?)```", content, flags=re.DOTALL)
+    if fenced:
+        content = fenced.group(1).strip()
+    parsed = json.loads(content)
+    rows = parsed.get("characters") if isinstance(parsed, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("角色提示词结果缺少 characters 数组")
+
+    target_set = set(target_ids)
+    seen: set[str] = set()
+    normalized: list[dict[str, str]] = []
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            raise ValueError(f"角色提示词第 {index} 项必须是对象")
+        version_id = str(row.get("version_id") or "").strip()
+        asset_id = str(row.get("asset_id") or "").strip()
+        visual_design = str(row.get("visual_design") or "").strip()
+        image_prompt = str(row.get("image_prompt") or "").strip()
+        if version_id not in target_set:
+            raise ValueError(f"角色提示词输出了非目标版本：{version_id or '空 ID'}")
+        if version_id in seen:
+            raise ValueError(f"角色提示词重复输出版本：{version_id}")
+        expected_asset_id = str(row_by_version[version_id].get("asset_id") or "").strip()
+        if asset_id != expected_asset_id:
+            raise ValueError(f"角色提示词 {version_id} 的 asset_id 不匹配")
+        if not visual_design or not image_prompt:
+            raise ValueError(f"角色提示词 {version_id} 缺少 visual_design 或 image_prompt")
+        seen.add(version_id)
+        normalized.append({
+            "asset_id": asset_id,
+            "version_id": version_id,
+            "visual_design": visual_design,
+            "image_prompt": image_prompt,
+        })
+    missing = [version_id for version_id in target_ids if version_id not in seen]
+    if missing:
+        raise ValueError(f"角色提示词缺少目标版本：{', '.join(missing)}")
+    return normalized
 
 
 def infer_asset_base_name(name: str) -> str:
     return re.split(r"[-－—_/（(]", name.strip(), maxsplit=1)[0].strip()
 
 
-def build_asset_id(prefix: str, base_name: str, name: str, index: int) -> str:
-    raw = base_name or name or str(index + 1)
-    slug = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]+", "", raw).upper()
-    return f"{prefix}-{slug or index + 1}-{index + 1:02d}"
-
-
 def asset_chapter_refs(base: Path, episodes: list[dict[str, str]]) -> list[dict[str, Any]]:
     story_map = read_json(base / "artifacts" / "story_workflow" / "story_map.json", {})
     chapter_map = story_map.get("chapter_map") if isinstance(story_map, dict) else []
+    if not isinstance(chapter_map, list) or not chapter_map:
+        raise ValueError("请先完成当前版全剧生产定位和生产章节划分")
     refs: list[dict[str, Any]] = []
-    for index, item in enumerate(chapter_map if isinstance(chapter_map, list) else []):
+    valid_episode_ids = {episode["episodeId"] for episode in episodes}
+    for index, item in enumerate(chapter_map):
         if not isinstance(item, dict):
-            continue
+            raise ValueError(f"生产章节第 {index + 1} 项格式无效")
         chapter_id = normalize_chapter_id(item.get("chapter_id") or index + 1)
-        episode_ids = episode_ids_from_range(str(item.get("episode_range") or ""), episodes)
+        episode_range = str(item.get("episode_range") or "")
+        declared_episode_ids = declared_episode_ids_from_range(episode_range)
+        unknown_episode_ids = [episode_id for episode_id in declared_episode_ids if episode_id not in valid_episode_ids]
+        if unknown_episode_ids:
+            raise ValueError(f"{chapter_id} 包含当前剧本不存在的集数：{', '.join(unknown_episode_ids)}")
+        episode_ids = episode_ids_from_range(episode_range, episodes)
         if not episode_ids:
-            continue
-        refs.append({"chapter_id": chapter_id, "episode_ids": episode_ids, "episode_range": str(item.get("episode_range") or "")})
-    if refs:
-        return refs
-    return [{"chapter_id": "chapter_01", "episode_ids": [episode["episodeId"] for episode in episodes], "episode_range": ""}]
+            raise ValueError(f"{chapter_id} 没有有效的集数范围")
+        refs.append({"chapter_id": chapter_id, "episode_ids": episode_ids, "episode_range": episode_range})
+    chapter_ids = [ref["chapter_id"] for ref in refs]
+    expected_chapter_ids = [f"chapter_{index:02d}" for index in range(1, len(refs) + 1)]
+    if chapter_ids != expected_chapter_ids:
+        raise ValueError("生产章节编号必须从 chapter_01 开始连续且不能重复")
+    expected_ids = [episode["episodeId"] for episode in episodes]
+    actual_ids = [episode_id for ref in refs for episode_id in ref["episode_ids"]]
+    duplicates = sorted({episode_id for episode_id in actual_ids if actual_ids.count(episode_id) > 1})
+    missing = [episode_id for episode_id in expected_ids if episode_id not in actual_ids]
+    if duplicates:
+        raise ValueError(f"生产章节存在重复集数：{', '.join(duplicates)}")
+    if missing:
+        raise ValueError(f"生产章节遗漏集数：{', '.join(missing)}")
+    if actual_ids != expected_ids:
+        raise ValueError("生产章节集数顺序与剧本真源不一致")
+    return refs
 
 
-def asset_chapter_context_text(base: Path, chapter_id: str) -> str:
-    number = marker_number(normalize_chapter_id(chapter_id)) or 1
+def asset_chapter_context_text(
+    base: Path,
+    chapter_id: str,
+    required: bool = False,
+    expected_episode_ids: list[str] | None = None,
+) -> str:
+    normalized_chapter_id = normalize_chapter_id(chapter_id)
+    number = marker_number(normalized_chapter_id) or 1
     path = base / "artifacts" / "story_workflow" / "chapter_summary" / f"chapter_summary_{number:02d}.json"
+    if required and not path.exists():
+        raise ValueError(f"请先生成 {normalized_chapter_id} 的章节生产上下文")
     output = read_json(path, {})
     if not isinstance(output, dict):
+        if required:
+            raise ValueError(f"{normalized_chapter_id} 的章节生产上下文格式无效")
         return "未找到本章生产上下文。"
+    output_chapter_id = str(output.get("chapter_id") or "").strip()
+    if required and normalize_chapter_id(output_chapter_id) != normalized_chapter_id:
+        raise ValueError(f"{normalized_chapter_id} 的章节生产上下文编号不匹配")
+    if required and expected_episode_ids is not None:
+        output_episode_ids = declared_episode_ids_from_range(str(output.get("episode_range") or ""))
+        if output_episode_ids != expected_episode_ids:
+            raise ValueError(f"{normalized_chapter_id} 的章节生产上下文集数范围不匹配")
     production_context = output.get("production_context")
-    if not isinstance(production_context, list) or not production_context:
+    if not isinstance(production_context, list):
+        if required:
+            raise ValueError(f"{normalized_chapter_id} 缺少 production_context")
+        return "未找到本章生产上下文。"
+    for index, item in enumerate(production_context, 1):
+        if not isinstance(item, dict) or not all(str(item.get(field) or "").strip() for field in ("target", "scope", "note")):
+            raise ValueError(f"{normalized_chapter_id} 的 production_context 第 {index} 项格式无效")
+        if expected_episode_ids is not None:
+            scope_episode_ids = declared_episode_ids_from_range(str(item.get("scope") or ""))
+            if not scope_episode_ids or any(episode_id not in expected_episode_ids for episode_id in scope_episode_ids):
+                raise ValueError(f"{normalized_chapter_id} 的 production_context 第 {index} 项范围无效")
+    if not production_context:
         return "本章没有需要额外继承的生产上下文。"
     return json.dumps({"production_context": production_context}, ensure_ascii=False, separators=(",", ":"))
 
@@ -557,6 +938,12 @@ def normalize_chapter_id(value: Any) -> str:
 
 
 def episode_ids_from_range(episode_range: str, episodes: list[dict[str, str]]) -> list[str]:
+    declared_ids = declared_episode_ids_from_range(episode_range)
+    valid_ids = {episode["episodeId"] for episode in episodes}
+    return [episode_id for episode_id in declared_ids if episode_id in valid_ids]
+
+
+def declared_episode_ids_from_range(episode_range: str) -> list[str]:
     if not episode_range:
         return []
     numbers = [marker_number(match.group(1)) for match in re.finditer(r"(?:EP|第)?\s*([0-9０-９一二三四五六七八九十百零〇两]+)", episode_range, re.I)]
@@ -566,8 +953,7 @@ def episode_ids_from_range(episode_range: str, episodes: list[dict[str, str]]) -
     start, end = (numbers[0], numbers[-1]) if len(numbers) > 1 else (numbers[0], numbers[0])
     if start > end:
         start, end = end, start
-    valid_ids = {episode["episodeId"] for episode in episodes}
-    return [f"EP{number:02d}" for number in range(start, end + 1) if f"EP{number:02d}" in valid_ids]
+    return [f"EP{number:02d}" for number in range(start, end + 1)]
 
 
 def marker_number(value: str) -> int:
@@ -593,37 +979,6 @@ def infer_asset_version_label(name: str, base_name: str) -> str:
     return ""
 
 
-def parse_character_records(response: dict[str, Any]) -> list[dict[str, Any]]:
-    return parse_asset_records(response, "characters")
-
-
-def parse_asset_records(response: dict[str, Any], kind: str) -> list[dict[str, Any]]:
-    import json
-    import re
-
-    content = response.get("choices", [{}])[0].get("message", {}).get("content", "")
-    if not isinstance(content, str):
-        return []
-    content = content.strip()
-    fenced = re.search(r"```(?:json)?\s*(.*?)```", content, flags=re.DOTALL)
-    if fenced:
-        content = fenced.group(1).strip()
-    parsed = json.loads(content)
-    if isinstance(parsed, list):
-        rows = parsed
-    elif isinstance(parsed, dict):
-        rows = parsed.get(ASSET_EXTRACT_CONFIG[kind]["root"], [])
-    else:
-        rows = []
-    if kind == "characters":
-        return normalize_character_records(rows)
-    if kind == "scenes":
-        return normalize_scene_records(rows)
-    if kind == "props":
-        return normalize_prop_records(rows)
-    return _normalize_list(rows)
-
-
 def parse_chapter_asset_records(response: dict[str, Any], chapter_id: str, target_kind: str | None = None) -> dict[str, list[dict[str, Any]]]:
     content = response.get("choices", [{}])[0].get("message", {}).get("content", "")
     if not isinstance(content, str):
@@ -634,8 +989,10 @@ def parse_chapter_asset_records(response: dict[str, Any], chapter_id: str, targe
         content = fenced.group(1).strip()
     parsed = json.loads(content)
     if not isinstance(parsed, dict):
-        return {kind: [] for kind in ASSET_KINDS}
+        raise ValueError(f"{chapter_id} 资产提取结果必须是 JSON 对象")
     if target_kind:
+        if target_kind not in parsed or not isinstance(parsed.get(target_kind), list):
+            raise ValueError(f"{chapter_id} 资产提取结果缺少 {target_kind} 数组")
         return {
             kind: normalize_chapter_asset_rows(parsed.get(kind), kind, chapter_id) if kind == target_kind else []
             for kind in ASSET_KINDS
@@ -648,14 +1005,18 @@ def parse_chapter_asset_records(response: dict[str, Any], chapter_id: str, targe
 
 
 def normalize_chapter_asset_rows(rows: Any, kind: str, chapter_id: str) -> list[dict[str, Any]]:
+    if not isinstance(rows, list):
+        raise ValueError(f"{chapter_id} 的 {kind} 必须是数组")
     normalized: list[dict[str, Any]] = []
-    for row in _normalize_list(rows):
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
+            raise ValueError(f"{chapter_id} 的 {kind} 第 {index} 项必须是对象")
         action = str(row.get("action") or "create_asset").strip()
         if action not in {"use_existing", "create_asset", "create_version"}:
-            action = "create_asset"
+            raise ValueError(f"{chapter_id} 的 {kind} 第 {index} 项 action 无效：{action}")
         display_name = str(row.get("display_name") or row.get("name") or "").strip()
         if not display_name:
-            continue
+            raise ValueError(f"{chapter_id} 的 {kind} 第 {index} 项缺少 name")
         base = {
             "chapter_id": chapter_id,
             "kind": kind,
@@ -679,6 +1040,7 @@ def normalize_chapter_asset_rows(rows: Any, kind: str, chapter_id: str) -> list[
                 "trigger": str(row.get("trigger") or ""),
                 "appearance_source": str(row.get("appearance_source") or ""),
                 "plot_source": str(row.get("plot_source") or ""),
+                "design_context": str(row.get("design_context") or ""),
             })
         elif kind == "scenes":
             base.update({
@@ -705,30 +1067,74 @@ def normalize_chapter_asset_rows(rows: Any, kind: str, chapter_id: str) -> list[
     return normalized
 
 
-def merge_chapter_asset_record(kind: str, record: dict[str, Any], rows: list[dict[str, Any]], chapter_id: str) -> dict[str, Any]:
+def merge_chapter_asset_record(
+    kind: str,
+    record: dict[str, Any],
+    rows: list[dict[str, Any]],
+    chapter_id: str,
+    identity_rows: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    identity_rows = identity_rows or []
     action = str(record.get("action") or "create_asset")
     asset_id = str(record.get("asset_id") or "").strip()
     version_id = str(record.get("version_id") or "").strip()
     display_name = str(record.get("display_name") or "").strip()
+    if action == "use_existing":
+        if not asset_id or not version_id:
+            raise ValueError(f"{chapter_id} 的 {display_name} 使用已有版本时必须填写 asset_id 和 version_id")
+        existing_version = find_asset_row(rows, asset_id, version_id) or find_asset_row(identity_rows, asset_id, version_id)
+        if not existing_version:
+            raise ValueError(f"{chapter_id} 的 {display_name} 引用了不存在的版本 {asset_id}/{version_id}")
+        already_collected = find_asset_row(rows, asset_id, version_id)
+        return {
+            "record": {
+                **record,
+                "asset_id": str(existing_version.get("asset_id") or ""),
+                "version_id": str(existing_version.get("version_id") or existing_version.get("id") or ""),
+            },
+            "true_source": None if already_collected else build_chapter_true_source(
+                kind,
+                record,
+                str(existing_version.get("asset_id") or ""),
+                str(existing_version.get("version_id") or existing_version.get("id") or ""),
+                chapter_id,
+            ),
+        }
+
     existing_asset = find_asset_row(rows, asset_id, "") if asset_id else None
-    if not existing_asset and action != "create_asset" and kind == "characters":
-        existing_asset = find_asset_row_by_base_name(rows, str(record.get("version_of") or infer_asset_base_name(display_name)))
-    if not existing_asset and action != "create_asset" and kind in {"scenes", "props"}:
-        existing_asset = find_asset_row_by_display_name(rows, display_name, str(record.get("aliases") or ""))
-    if action == "create_asset" and existing_asset and looks_like_new_version(kind, record, existing_asset):
-        action = "create_version"
+    if not existing_asset and asset_id:
+        existing_asset = find_asset_row(identity_rows, asset_id, "")
+    if action == "create_version" and not existing_asset and kind == "characters":
+        base_name = str(record.get("version_of") or infer_asset_base_name(display_name))
+        existing_asset = find_asset_row_by_base_name(rows, base_name) or find_asset_row_by_base_name(identity_rows, base_name)
+    if action == "create_version" and not existing_asset and kind in {"scenes", "props"}:
+        aliases = str(record.get("aliases") or "")
+        existing_asset = find_asset_row_by_display_name(rows, display_name, aliases) or find_asset_row_by_display_name(identity_rows, display_name, aliases)
+    if action == "create_version":
+        if not existing_asset:
+            raise ValueError(f"{chapter_id} 的 {display_name} 新增版本时没有可继承的基础资产")
         asset_id = str(existing_asset.get("asset_id") or existing_asset.get("id") or asset_id)
-    if action == "use_existing" and version_id:
-        existing_version = find_asset_row(rows, asset_id, version_id)
-        if existing_version:
-            return {"record": {**record, "asset_id": existing_version.get("asset_id") or existing_version.get("id"), "version_id": existing_version.get("version_id") or existing_version.get("id")}, "true_source": None}
-    if action == "create_version" and existing_asset:
-        asset_id = str(existing_asset.get("asset_id") or existing_asset.get("id") or asset_id)
-    elif not asset_id:
+        previous_version = find_previous_version_identity(kind, record, identity_rows, asset_id)
+        version_id = str(previous_version.get("version_id") or previous_version.get("id") or "") if previous_version else ""
+    else:
+        if asset_id or version_id:
+            raise ValueError(f"{chapter_id} 的新资产 {display_name} 不得自行填写 asset_id 或 version_id")
+        if kind == "characters":
+            duplicate_character = find_asset_row_by_base_name(rows, str(record.get("version_of") or infer_asset_base_name(display_name)))
+            if duplicate_character:
+                raise ValueError(f"{chapter_id} 的角色 {display_name} 已存在，应使用已有版本或新增版本")
+        previous_asset = find_previous_asset_identity(kind, record, identity_rows)
+        if previous_asset:
+            asset_id = str(previous_asset.get("asset_id") or previous_asset.get("id") or "")
+            previous_version = find_previous_version_identity(kind, record, identity_rows, asset_id)
+            version_id = str(previous_version.get("version_id") or previous_version.get("id") or "") if previous_version else ""
+    if not asset_id:
         asset_name = str(record.get("version_of") or display_name) if kind == "characters" else display_name
-        asset_id = build_asset_id(CHAPTER_ASSET_KIND_ROOTS[kind], asset_name, asset_name, len(rows))
+        asset_id = build_stable_asset_id(CHAPTER_ASSET_KIND_ROOTS[kind], asset_name, record, rows + identity_rows)
     if not version_id:
-        version_id = next_version_id(asset_id, rows)
+        version_id = next_version_id(asset_id, rows + identity_rows)
+    if find_asset_row(rows, asset_id, version_id):
+        raise ValueError(f"{chapter_id} 的 {display_name} 生成了重复版本 {version_id}")
     true_source = build_chapter_true_source(kind, record, asset_id, version_id, chapter_id)
     return {"record": {**record, "asset_id": asset_id, "version_id": version_id}, "true_source": true_source}
 
@@ -829,25 +1235,53 @@ def find_asset_row_by_display_name(rows: list[dict[str, Any]], display_name: str
     return None
 
 
-def looks_like_new_version(kind: str, record: dict[str, Any], existing: dict[str, Any]) -> bool:
+def find_previous_asset_identity(kind: str, record: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     if kind == "characters":
-        version_name = str(record.get("version_name") or "")
-        trigger = str(record.get("trigger") or record.get("plot_source") or "")
-        outfit = str(record.get("outfit") or "")
-        existing_outfit = str(existing.get("outfit") or "")
-        return bool(version_name and version_name != "默认版") or bool(trigger) or (bool(outfit) and outfit != existing_outfit)
-    if kind == "props":
-        version_name = str(record.get("version_name") or "")
-        state_changes = str(record.get("state_changes") or "")
-        appearance = str(record.get("appearance") or "")
-        existing_appearance = str(existing.get("appearance") or existing.get("description") or "")
-        state_keywords = "破碎|碎片|修复|烧毁|残缺|裂开|断裂|染血|完整|摔碎"
-        return bool(version_name and version_name != "默认版") or bool(re.search(state_keywords, state_changes + appearance)) or (bool(appearance) and appearance != existing_appearance)
-    version_name = str(record.get("version_name") or "")
-    state_trigger = str(record.get("state_trigger") or "")
-    visual = str(record.get("visual_description") or "")
-    existing_visual = str(existing.get("description") or "")
-    return bool(version_name and version_name != "默认版") or bool(state_trigger) or (bool(visual) and visual != existing_visual)
+        return find_asset_row_by_base_name(rows, str(record.get("version_of") or infer_asset_base_name(str(record.get("display_name") or ""))))
+    target = normalize_asset_name(record.get("display_name") or record.get("name"))
+    if not target:
+        return None
+    for row in rows:
+        if normalize_asset_name(row.get("name") or row.get("display_name")) == target:
+            return row
+    return None
+
+
+def find_previous_version_identity(
+    kind: str,
+    record: dict[str, Any],
+    rows: list[dict[str, Any]],
+    asset_id: str,
+) -> dict[str, Any] | None:
+    target_version = normalize_version_name(record.get("version_name") or "默认版")
+    for row in rows:
+        row_asset_id = str(row.get("asset_id") or row.get("id") or "")
+        if row_asset_id != asset_id:
+            continue
+        base_name = str(row.get("base_name") or "") if kind == "characters" else str(row.get("name") or "")
+        row_version = str(row.get("version_name") or infer_asset_version_label(str(row.get("name") or ""), base_name) or "默认版")
+        if normalize_version_name(row_version) == target_version:
+            return row
+    return None
+
+
+def build_stable_asset_id(prefix: str, asset_name: str, record: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    normalized_name = normalize_asset_name(asset_name) or "ASSET"
+    slug = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]+", "", normalized_name).upper()[:18] or "ASSET"
+    identity_hint = "|".join([
+        prefix,
+        normalized_name,
+        str(record.get("first_seen") or ""),
+    ])
+    digest = hashlib.sha1(identity_hint.encode("utf-8")).hexdigest()[:6].upper()
+    candidate = f"{prefix}-{slug}-{digest}"
+    existing_ids = {str(row.get("asset_id") or row.get("id") or "") for row in rows}
+    if candidate not in existing_ids:
+        return candidate
+    suffix = 2
+    while f"{candidate}-{suffix}" in existing_ids:
+        suffix += 1
+    return f"{candidate}-{suffix}"
 
 
 def normalize_asset_name(value: Any) -> str:
@@ -859,12 +1293,18 @@ def normalize_asset_name(value: Any) -> str:
     return re.sub(r"[\s,，、：:]+", "", text)
 
 
+def normalize_version_name(value: Any) -> str:
+    return re.sub(r"[\s,，、：:_\-/]+", "", str(value or "默认版").strip()) or "默认版"
+
+
 def next_version_id(asset_id: str, rows: list[dict[str, Any]]) -> str:
-    count = 1
+    highest = 0
     for row in rows:
         if str(row.get("asset_id") or row.get("id") or "") == asset_id:
-            count += 1
-    return f"{asset_id}_v{count:02d}"
+            version_id = str(row.get("version_id") or row.get("id") or "")
+            match = re.search(r"_v(\d+)$", version_id, re.I)
+            highest = max(highest, int(match.group(1)) if match else 1)
+    return f"{asset_id}_v{highest + 1:02d}"
 
 
 def asset_registry_index_text(true_sources: dict[str, list[dict[str, Any]]]) -> str:
@@ -896,55 +1336,6 @@ def asset_kind_cn(kind: str) -> str:
 def limit_text(value: Any, max_length: int) -> str:
     text = str(value or "").strip()
     return text[:max_length]
-
-
-def normalize_character_records(rows: Any) -> list[dict[str, Any]]:
-    normalized = []
-    for row in _normalize_list(rows):
-        normalized.append({
-            "name": str(row.get("name") or ""),
-            "version_of": str(row.get("version_of") or row.get("base_name") or ""),
-            "appearance": str(row.get("appearance") or ""),
-            "outfit": str(row.get("outfit") or ""),
-            "first_seen": str(row.get("first_seen") or ""),
-            "trigger": str(row.get("trigger") or ""),
-            "appearance_source": str(row.get("appearance_source") or ""),
-            "plot_source": str(row.get("plot_source") or ""),
-        })
-    return normalized
-
-
-def normalize_scene_records(rows: Any) -> list[dict[str, Any]]:
-    normalized = []
-    for row in _normalize_list(rows):
-        normalized.append({
-            "name": str(row.get("name") or ""),
-            "aliases": normalize_aliases(row.get("aliases")),
-            "visual_description": str(row.get("visual_description") or row.get("description") or ""),
-            "fixed_elements": str(row.get("fixed_elements") or ""),
-            "first_seen": str(row.get("first_seen") or ""),
-            "state_trigger": str(row.get("state_trigger") or ""),
-            "visual_source": str(row.get("visual_source") or row.get("evidence") or ""),
-            "plot_source": str(row.get("plot_source") or ""),
-        })
-    return normalized
-
-
-def normalize_prop_records(rows: Any) -> list[dict[str, Any]]:
-    normalized = []
-    for row in _normalize_list(rows):
-        normalized.append({
-            "name": str(row.get("name") or ""),
-            "aliases": normalize_aliases(row.get("aliases")),
-            "appearance": str(row.get("appearance") or row.get("description") or ""),
-            "holder_or_location": str(row.get("holder_or_location") or ""),
-            "state_changes": str(row.get("state_changes") or row.get("states") or ""),
-            "first_seen": str(row.get("first_seen") or ""),
-            "plot_role": str(row.get("plot_role") or ""),
-            "appearance_source": str(row.get("appearance_source") or row.get("evidence") or ""),
-            "plot_source": str(row.get("plot_source") or ""),
-        })
-    return normalized
 
 
 def normalize_aliases(value: Any) -> str:

@@ -6,11 +6,24 @@ import json
 from pathlib import Path
 
 from server.projects.models import StoryboardProject
-from server.projects.service import read_project_by_folder, summarize_project, write_project
-from server.storage.json_io import read_json
+from server.projects.service import build_project_stats, read_project_by_folder, summarize_project, write_project
+from server.storage.json_io import read_json, write_json
 
 
 class ProjectSummaryTests(unittest.TestCase):
+    def test_project_stats_count_asset_subjects_instead_of_versions(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            write_json(base / "true_sources" / "characters.json", [
+                {"id": "CHAR-A_v01", "asset_id": "CHAR-A", "version_id": "CHAR-A_v01"},
+                {"id": "CHAR-A_v02", "asset_id": "CHAR-A", "version_id": "CHAR-A_v02"},
+                {"id": "CHAR-B_v01", "asset_id": "CHAR-B", "version_id": "CHAR-B_v01"},
+            ])
+
+            stats = build_project_stats(base)
+
+            self.assertEqual(stats["assetCount"], 2)
+
     def test_summary_excludes_heavy_fields_and_keeps_counts(self):
         project = StoryboardProject(
             projectId="PRJ-1",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -9,6 +10,10 @@ from server.llm.models import LlmChatRequest
 from server.llm_providers.registry import SUPPORTED_LLM_PROTOCOLS, SUPPORTED_REASONING_EFFORTS
 from server.logs.service import append_llm_log
 from server.settings.service import get_settings
+
+
+LLM_RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
+LLM_RETRY_DELAYS_SECONDS = (5, 5, 5)
 
 
 def _llm_endpoint(base_url: str, protocol: str) -> str:
@@ -183,13 +188,37 @@ async def call_llm(request: LlmChatRequest) -> dict[str, Any]:
         if request.thinking:
             payload["thinking"] = request.thinking
 
+    response = None
+    retry_count = 0
     try:
         async with httpx.AsyncClient(timeout=120) as client:
-            response = await client.post(
-                _llm_endpoint(base_url, protocol),
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-                json=payload,
-            )
+            for attempt in range(len(LLM_RETRY_DELAYS_SECONDS) + 1):
+                response = await client.post(
+                    _llm_endpoint(base_url, protocol),
+                    headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+                    json=payload,
+                )
+                if response.status_code not in LLM_RETRYABLE_STATUS_CODES or attempt >= len(LLM_RETRY_DELAYS_SECONDS):
+                    break
+                retry_count += 1
+                delay_seconds = LLM_RETRY_DELAYS_SECONDS[attempt]
+                append_llm_log({
+                    "level": "warning",
+                    "stageId": request.stageId,
+                    "label": label,
+                    "promptId": request.promptId,
+                    "provider": provider,
+                    "protocol": protocol,
+                    "model": model,
+                    "baseUrl": base_url,
+                    "statusCode": response.status_code,
+                    "retryAttempt": retry_count,
+                    "maxRetries": len(LLM_RETRY_DELAYS_SECONDS),
+                    "retryDelaySeconds": delay_seconds,
+                    "message": f"LLM 请求失败，{delay_seconds}秒后自动重试（{retry_count}/{len(LLM_RETRY_DELAYS_SECONDS)}）",
+                    "responsePreview": response.text[:1200],
+                })
+                await asyncio.sleep(delay_seconds)
     except Exception as error:
         duration = round((time.perf_counter() - started) * 1000)
         append_llm_log({
@@ -202,10 +231,14 @@ async def call_llm(request: LlmChatRequest) -> dict[str, Any]:
             "model": model,
             "baseUrl": base_url,
             "durationMs": duration,
+            "retryCount": retry_count,
             "message": "LLM 请求异常",
             "detail": str(error),
         })
         raise HTTPException(status_code=502, detail=str(error)) from error
+
+    if response is None:
+        raise HTTPException(status_code=502, detail="LLM 请求未返回响应")
 
     duration = round((time.perf_counter() - started) * 1000)
     text = response.text
@@ -226,6 +259,7 @@ async def call_llm(request: LlmChatRequest) -> dict[str, Any]:
         "baseUrl": base_url,
         "statusCode": response.status_code,
         "durationMs": duration,
+        "retryCount": retry_count,
         "message": "LLM 请求成功" if response.is_success else "LLM 请求失败",
         "request": {
             "messageCount": len(request.messages),
