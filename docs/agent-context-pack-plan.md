@@ -1,5 +1,7 @@
 # Agent 与 Context Pack 改造分析
 
+> **历史研究草案，未实施。** 本文保留用于记录曾讨论的 Agent/Context Pack 方向，其中的模型能力、目录、字段和 `series_summary` 等内容没有同步到 `v0.2.0`，不得作为当前架构、开发任务或供应商能力依据。当前运行真相见 `architecture.md` 和 `vertical-short-drama-workflow.md`。
+
 ## 结论
 
 当前系统适合引入 Agent，但不适合直接变成自由聊天式 Agent。
