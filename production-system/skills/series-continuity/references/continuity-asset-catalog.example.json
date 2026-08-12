@@ -1,0 +1,86 @@
+{
+  "schema_version": "0.1",
+  "project_id": "my-girlfriend-is-a-cat",
+  "source_history": [
+    {
+      "episode_ids": ["EP01", "EP02"],
+      "screenplay_files": ["screenplay/EP01-EP02.txt"],
+      "applied_candidate_ref": "runs/asset-extraction/initial-candidate.json"
+    }
+  ],
+  "assets": {
+    "characters": [
+      {
+        "asset_id": "CHAR-0001",
+        "name": "Luna",
+        "aliases": ["露娜", "白猫"],
+        "basic_description": "隐藏身份进入现代纽约的猫族王室年轻女性。",
+        "first_seen": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP01", "scene_id": "SC01"},
+        "sources": [{"source_type": "explicit", "location": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP01", "scene_id": "SC01"}, "note": "Luna 以受伤白猫身份出现。"}],
+        "versions": [
+          {
+            "version_id": "CHAR-0001-V01",
+            "name": "隐藏身份常服",
+            "first_seen": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP01", "scene_id": "SC03"},
+            "version_trigger": "隐藏猫族身份。",
+            "brief_description": "浅色长发、低调现代常服，不显露猫族特征。",
+            "design_description": "成年自然比例，浅色长发，低调现代常服；猫耳、尾巴和王室纹章隐藏。",
+            "sources": [{"source_type": "explicit", "location": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP01", "scene_id": "SC03"}, "note": "以人类外形隐藏身份。"}]
+          }
+        ]
+      }
+    ],
+    "scenes": [
+      {
+        "asset_id": "SCENE-0001",
+        "name": "Blackwood 庄园主卧",
+        "aliases": ["Ares 的卧室", "庄园卧室"],
+        "basic_description": "Blackwood 庄园内属于 Ares 的私密居住空间。",
+        "first_seen": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP01", "scene_id": "SC02"},
+        "sources": [{"source_type": "explicit", "location": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP01", "scene_id": "SC02"}, "note": "Ares 将白猫带回庄园主卧。"}],
+        "versions": [
+          {
+            "version_id": "SCENE-0001-V01",
+            "name": "默认版",
+            "first_seen": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP01", "scene_id": "SC02"},
+            "version_trigger": "",
+            "brief_description": "入口、床侧和靠窗区关系明确的现代豪门主卧。",
+            "design_description": "主入口连接走廊，床侧疗伤区与靠窗观察区关系稳定。",
+            "sources": [{"source_type": "certain_inference", "location": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP01", "scene_id": "SC02"}, "note": "连续动作需要稳定入口和床侧关系。"}]
+          }
+        ]
+      }
+    ],
+    "props": [
+      {
+        "asset_id": "PROP-0001",
+        "name": "月光石吊坠",
+        "aliases": ["月光石", "猫族信物"],
+        "basic_description": "Luna 随身佩戴的猫族王室信物。",
+        "first_seen": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP02", "scene_id": "SC02"},
+        "sources": [{"source_type": "explicit", "location": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP02", "scene_id": "SC02"}, "note": "吊坠由 Luna 贴身佩戴。"}],
+        "versions": [
+          {
+            "version_id": "PROP-0001-V01",
+            "name": "完整未激活版",
+            "first_seen": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP02", "scene_id": "SC02"},
+            "version_trigger": "",
+            "brief_description": "完整未激活的小型月光石吊坠。",
+            "design_description": "完整月光石主体，银色包边，正面有王室几何纹章。",
+            "sources": [{"source_type": "explicit", "location": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP02", "scene_id": "SC02"}, "note": "吊坠初次露出时保持完整。"}]
+          },
+          {
+            "version_id": "PROP-0001-V02",
+            "name": "裂纹微光版",
+            "first_seen": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP02", "scene_id": "SC02"},
+            "version_trigger": "受到追踪力量影响后形成持续裂纹和微光。",
+            "brief_description": "出现固定裂纹和受控银蓝微光的同一吊坠。",
+            "design_description": "沿用完整吊坠结构，月光石裂纹从边缘延伸到纹章中心，微光只沿裂纹出现。",
+            "sources": [{"source_type": "explicit", "location": {"source_ref": "screenplay/EP01-EP02.txt", "episode_id": "EP02", "scene_id": "SC02"}, "note": "月光石突然裂开一道细纹并持续发光。"}]
+          }
+        ]
+      }
+    ]
+  },
+  "confirmation": {"status": "confirmed", "confirmed_by": "project-owner", "confirmed_at": "2026-08-09T10:00:00+08:00"}
+}

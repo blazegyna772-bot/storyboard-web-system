@@ -1,0 +1,16 @@
+{
+  "schema_version": "project-art-direction/v1",
+  "artifact_type": "current",
+  "project_id": "",
+  "series_title": "",
+  "source_history": [],
+  "art_direction_brief": "",
+  "style_selections": {
+    "character_asset": {"package_ref": "", "project_keywords": "", "reference_image_refs": []},
+    "scene_asset": {"package_ref": "", "project_keywords": "", "reference_image_refs": []},
+    "prop_asset": {"package_ref": "", "project_keywords": "", "reference_image_refs": []},
+    "storyboard_visual": {"package_ref": "", "project_keywords": "", "reference_image_refs": []}
+  },
+  "custom_style_packages": [],
+  "issues": []
+}

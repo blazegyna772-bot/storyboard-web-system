@@ -1,0 +1,4 @@
+interface:
+  display_name: "全集项目美术定调"
+  short_description: "通读全集并形成可审核的美术总指导与四类风格包选择内容"
+  default_prompt: "Use $project-art-direction to analyze the locked screenplay range and produce a reviewable project art-direction candidate."

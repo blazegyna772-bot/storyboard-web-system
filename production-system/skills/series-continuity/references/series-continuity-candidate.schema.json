@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qiying.local/schemas/series-continuity-candidate.schema.json",
+  "title": "全集顺场表待审候选",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "mode", "source_context", "changes", "conflicts", "verification"],
+  "properties": {
+    "schema_version": {"const": "0.1"},
+    "project_id": {"type": "string", "minLength": 1},
+    "mode": {"enum": ["initial", "incremental", "revision"]},
+    "source_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prior_coverage", "current_coverage", "expected_scene_ids", "screenplay_files", "screenplay_manifest_ref", "asset_catalog_ref", "prior_sheet_ref", "user_requirements", "revision_reason"],
+      "properties": {
+        "prior_coverage": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}$"}},
+        "current_coverage": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}$"}},
+        "expected_scene_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}-SC[0-9]{2,}$"}},
+        "screenplay_files": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "screenplay_manifest_ref": {"type": "string", "minLength": 1},
+        "asset_catalog_ref": {"type": "string", "minLength": 1},
+        "prior_sheet_ref": {"type": "string"},
+        "user_requirements": {"type": "string"},
+        "revision_reason": {"type": "string"}
+      }
+    },
+    "changes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["append_scenes", "replace_scenes", "affected_following_scene_ids"],
+      "properties": {
+        "append_scenes": {"type": "array", "items": {"$ref": "https://qiying.local/schemas/continuity-types.schema.json#/$defs/continuity_scene"}},
+        "replace_scenes": {"type": "array", "items": {"$ref": "https://qiying.local/schemas/continuity-types.schema.json#/$defs/continuity_scene"}},
+        "affected_following_scene_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}-SC[0-9]{2,}$"}}
+      }
+    },
+    "conflicts": {"type": "array", "items": {"$ref": "#/$defs/conflict"}},
+    "verification": {"$ref": "#/$defs/verification"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"enum": ["initial", "incremental"]}}},
+      "then": {"properties": {"changes": {"properties": {"append_scenes": {"minItems": 1}, "replace_scenes": {"maxItems": 0}, "affected_following_scene_ids": {"maxItems": 0}}}}}
+    },
+    {
+      "if": {"properties": {"mode": {"const": "revision"}}},
+      "then": {"properties": {"changes": {"properties": {"append_scenes": {"maxItems": 0}, "replace_scenes": {"minItems": 1}}}}}
+    }
+  ],
+  "$defs": {
+    "conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["conflict_id", "conflict_type", "blocking", "target_refs", "scene_ids", "finding", "impact", "recommendation", "review_question", "evidence"],
+      "properties": {
+        "conflict_id": {"type": "string", "pattern": "^CONT-CONFLICT-[0-9]{3}$"},
+        "conflict_type": {"enum": ["missing_asset", "missing_version", "ambiguous_identity", "ambiguous_version", "continuity_break", "missing_scene", "source_ambiguity"]},
+        "blocking": {"type": "boolean"},
+        "target_refs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "scene_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}-SC[0-9]{2,}$"}},
+        "finding": {"type": "string", "minLength": 1},
+        "impact": {"type": "string", "minLength": 1},
+        "recommendation": {"type": "string", "minLength": 1},
+        "review_question": {"type": "string", "minLength": 1},
+        "evidence": {"type": "array", "minItems": 1, "items": {"$ref": "https://qiying.local/schemas/continuity-types.schema.json#/$defs/evidence"}}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"conflict_type": {"const": "missing_asset"}}},
+          "then": {"properties": {"target_refs": {"maxItems": 1}}}
+        }
+      ]
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_refs", "reread_screenplay", "reread_asset_catalog", "checked_scene_coverage", "checked_asset_coverage", "checked_versions", "checked_state_continuity", "checked_references", "ready_for_confirmation", "notes"],
+      "properties": {
+        "session_refs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sequential_scan", "verification"],
+          "properties": {
+            "sequential_scan": {"type": "string", "minLength": 1},
+            "verification": {"type": "string", "minLength": 1}
+          }
+        },
+        "reread_screenplay": {"const": true},
+        "reread_asset_catalog": {"const": true},
+        "checked_scene_coverage": {"const": true},
+        "checked_asset_coverage": {"const": true},
+        "checked_versions": {"const": true},
+        "checked_state_continuity": {"const": true},
+        "checked_references": {"const": true},
+        "ready_for_confirmation": {"type": "boolean"},
+        "notes": {"type": "string"}
+      }
+    }
+  }
+}

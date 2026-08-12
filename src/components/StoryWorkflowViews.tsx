@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, ClipboardList, Layers3, Play, RefreshCcw, Sparkles } from "lucide-react";
-import { loadStoryWorkflowArtifact, type StoryWorkflowArtifact, type StoryWorkflowNode, type StoryWorkflowNodeId, type StoryWorkflowState } from "../lib/storyWorkflowApi";
+import { loadStoryWorkflowArtifact, reviewStoryWorkflowArtifact, type StoryWorkflowArtifact, type StoryWorkflowNode, type StoryWorkflowNodeId, type StoryWorkflowState } from "../lib/storyWorkflowApi";
 import type { EpisodeResult } from "../lib/storyboard";
 import { formatJson } from "../lib/storyboard";
 import { asArray, asRecord, textValue } from "../lib/valueFormat";
@@ -328,12 +328,14 @@ function StoryboardPlanningBoard({
             />
             {isActiveNodeDisabled && disabledNodeReason && <div className="story-node-disabled-note inline">{disabledNodeReason}</div>}
             <StoryArtifactPanel
+              projectId={projectId}
               title={`${activeNode.title}产物`}
               artifact={activeArtifact}
               status={activeArtifactStatus}
               isLoading={isScopedArtifactLoading}
               artifactView={artifactView}
               onArtifactViewChange={setArtifactView}
+              reviewScope={{ episodeId: selectedEpisodeId, sceneId: selectedSceneId || sceneLabel }}
             />
           </>
         ) : (
@@ -539,6 +541,7 @@ function StoryPlanningBoard({
                 }
               />
               <StoryArtifactPanel
+                projectId={projectId}
                 title={`${activeSeriesNode.title}产物`}
                 artifact={activeSeriesArtifact}
                 status={activeSeriesStatus}
@@ -583,6 +586,7 @@ function StoryPlanningBoard({
             }
           />
           <StoryArtifactPanel
+            projectId={projectId}
             title="章节生产上下文产物"
             artifact={chapterArtifact}
             status={activeChapterStatus}
@@ -590,6 +594,7 @@ function StoryPlanningBoard({
             artifactView={artifactView}
             onArtifactViewChange={setArtifactView}
             emptyText="当前章节还没有产物。"
+            reviewScope={{ chapterId: selectedChapter?.chapterId }}
           />
         </section>
       )}
@@ -638,6 +643,7 @@ function StoryNodeActionBar({
 }
 
 function StoryArtifactPanel({
+  projectId,
   title,
   artifact,
   status,
@@ -645,7 +651,9 @@ function StoryArtifactPanel({
   artifactView,
   onArtifactViewChange,
   emptyText = "该节点还没有产物。",
+  reviewScope = {},
 }: {
+  projectId?: string;
   title: string;
   artifact: StoryWorkflowArtifact | null | undefined;
   status: StoryWorkflowArtifact["status"] | "idle" | "running" | undefined;
@@ -653,7 +661,35 @@ function StoryArtifactPanel({
   artifactView: "review" | "json";
   onArtifactViewChange: (view: "review" | "json") => void;
   emptyText?: string;
+  reviewScope?: { chapterId?: string; episodeId?: string; sceneId?: string };
 }) {
+  const [reviewedArtifact, setReviewedArtifact] = useState<StoryWorkflowArtifact | null>(null);
+  const [isReviewing, setIsReviewing] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const visibleArtifact = reviewedArtifact?.updatedAt === artifact?.updatedAt && reviewedArtifact?.nodeId === artifact?.nodeId ? reviewedArtifact : artifact;
+
+  useEffect(() => {
+    setReviewedArtifact(null);
+    setReviewError("");
+  }, [artifact?.nodeId, artifact?.updatedAt, reviewScope.chapterId, reviewScope.episodeId, reviewScope.sceneId]);
+
+  async function toggleReview() {
+    if (!projectId || !visibleArtifact) return;
+    setIsReviewing(true);
+    setReviewError("");
+    try {
+      const result = await reviewStoryWorkflowArtifact(projectId, visibleArtifact.nodeId, {
+        ...reviewScope,
+        confirmed: visibleArtifact.reviewStatus !== "confirmed",
+      });
+      setReviewedArtifact(result.artifact);
+    } catch (error) {
+      setReviewError(error instanceof Error ? error.message : "确认状态保存失败");
+    } finally {
+      setIsReviewing(false);
+    }
+  }
+
   return (
     <article className="panel story-artifact-panel">
       <div className="panel-title">
@@ -661,9 +697,10 @@ function StoryArtifactPanel({
         <span>{title}</span>
         <strong>{isLoading ? "读取中" : status ? storyNodeStatusText(status) : "未生成"}</strong>
       </div>
-      {artifact ? (
+      {visibleArtifact ? (
         <div className="story-artifact-content">
-          {artifact.error && <div className="json-error">{artifact.error}</div>}
+          {visibleArtifact.error && <div className="json-error">{visibleArtifact.error}</div>}
+          {reviewError && <div className="json-error">{reviewError}</div>}
           <div className="story-artifact-toolbar">
             <div className="mode-switch compact" aria-label="节点产物查看模式">
               <button className={artifactView === "review" ? "active" : ""} onClick={() => onArtifactViewChange("review")}>
@@ -673,11 +710,17 @@ function StoryArtifactPanel({
                 JSON
               </button>
             </div>
+            {projectId && visibleArtifact.status === "done" && (
+              <button className={`artifact-review-button ${visibleArtifact.reviewStatus}`} onClick={() => void toggleReview()} disabled={isReviewing}>
+                <CheckCircle2 size={15} />
+                {isReviewing ? "保存中" : visibleArtifact.reviewStatus === "confirmed" ? "已确认·撤回" : visibleArtifact.reviewStatus === "stale" ? "已失效·重新确认" : "确认作为正式产物"}
+              </button>
+            )}
           </div>
           {artifactView === "review" ? (
-            <StoryArtifactReview nodeId={artifact.nodeId} output={artifact.output ?? {}} />
+            <StoryArtifactReview nodeId={visibleArtifact.nodeId} output={visibleArtifact.output ?? {}} />
           ) : (
-            <pre className="story-artifact-json-view">{formatJson(artifact.output && Object.keys(artifact.output).length ? artifact.output : artifact.rawText || {})}</pre>
+            <pre className="story-artifact-json-view">{formatJson(visibleArtifact.output && Object.keys(visibleArtifact.output).length ? visibleArtifact.output : visibleArtifact.rawText || {})}</pre>
           )}
         </div>
       ) : (

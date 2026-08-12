@@ -1,0 +1,116 @@
+{
+  "schema_version": "0.1",
+  "project_id": "my-girlfriend-is-a-cat",
+  "scenes": [
+    {
+      "scene_id": "EP02-SC02",
+      "episode_id": "EP02",
+      "scene_order": 5,
+      "scene_title": "内景·Blackwood 庄园主卧·夜",
+      "script_unit_count": 20,
+      "scene_setting": {
+        "asset_id": "SCENE-0001",
+        "start_version_id": "SCENE-0001-V01",
+        "start_state": {
+          "intrinsic_state": "床侧仍保留临时医疗用品。"
+        },
+        "events": []
+      },
+      "characters": [
+        {
+          "asset_id": "CHAR-0001",
+          "start_version_id": "CHAR-0001-V01",
+          "start_state": {
+            "intrinsic_state": "右肩包扎，抬臂略受限。",
+            "location": "床侧靠窗处"
+          },
+          "events": [
+            {
+              "event_id": "EP02-SC02-E002",
+              "after_script_order": 10,
+              "event_type": "state_change",
+              "state_delta": {
+                "location": "书桌前"
+              }
+            }
+          ]
+        }
+      ],
+      "props": [
+        {
+          "asset_id": "PROP-0001",
+          "start_version_id": "PROP-0001-V01",
+          "start_state": {
+            "intrinsic_state": "",
+            "holder_asset_id": "CHAR-0001",
+            "location": "Luna 领口内"
+          },
+          "events": [
+            {
+              "event_id": "EP02-SC02-E001",
+              "after_script_order": 8,
+              "event_type": "state_change",
+              "state_delta": {
+                "holder_asset_id": "CHAR-0001",
+                "location": "Luna 右手掌心"
+              }
+            },
+            {
+              "event_id": "EP02-SC02-E003",
+              "after_script_order": 16,
+              "event_type": "version_change",
+              "version_id": "PROP-0001-V02"
+            },
+            {
+              "event_id": "EP02-SC02-E004",
+              "after_script_order": 19,
+              "event_type": "state_change",
+              "state_delta": {
+                "holder_asset_id": null,
+                "location": "床侧地毯"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "scene_id": "EP02-SC03",
+      "episode_id": "EP02",
+      "scene_order": 6,
+      "scene_title": "内景·Blackwood 庄园主卧·稍后",
+      "script_unit_count": 9,
+      "scene_setting": {
+        "asset_id": "SCENE-0001",
+        "start_version_id": "SCENE-0001-V01",
+        "start_state": {
+          "intrinsic_state": "床侧仍保留临时医疗用品。"
+        },
+        "events": []
+      },
+      "characters": [
+        {
+          "asset_id": "CHAR-0001",
+          "start_version_id": "CHAR-0001-V01",
+          "start_state": {
+            "intrinsic_state": "右肩包扎，抬臂略受限。",
+            "location": "主卧门口"
+          },
+          "events": []
+        }
+      ],
+      "props": [
+        {
+          "asset_id": "PROP-0001",
+          "start_version_id": "PROP-0001-V02",
+          "start_state": {
+            "intrinsic_state": "",
+            "holder_asset_id": null,
+            "location": "床侧地毯"
+          },
+          "events": []
+        }
+      ]
+    }
+  ]
+}

@@ -30,6 +30,9 @@ export interface StoryWorkflowArtifact {
   output: Record<string, unknown>;
   rawText: string;
   error: string;
+  reviewStatus: "unreviewed" | "confirmed" | "stale";
+  confirmedAt: string;
+  reviewNote: string;
 }
 
 export interface StoryWorkflowSceneRef {
@@ -102,6 +105,17 @@ export function saveStoryWorkflowArtifact(
   input: { output?: Record<string, unknown>; rawText?: string; chapterId?: string; episodeId?: string; sceneId?: string },
 ) {
   return backendRequest<{ artifact: StoryWorkflowArtifact }>(`/api/story-workflow/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(nodeId)}`, {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+export function reviewStoryWorkflowArtifact(
+  projectId: string,
+  nodeId: StoryWorkflowNodeId,
+  input: { confirmed: boolean; note?: string; chapterId?: string; episodeId?: string; sceneId?: string },
+) {
+  return backendRequest<{ artifact: StoryWorkflowArtifact }>(`/api/story-workflow/${encodeURIComponent(projectId)}/artifacts/${encodeURIComponent(nodeId)}/review`, {
     method: "PUT",
     body: JSON.stringify(input),
   });

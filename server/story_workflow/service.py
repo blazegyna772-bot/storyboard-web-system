@@ -16,6 +16,7 @@ from server.projects.service import project_dir, read_project, require_active_ro
 from server.rulepacks.service import read_active_prompt_by_path
 from server.script_check.service import read_checked_episode_texts
 from server.storage.json_io import read_json, write_json
+from server.episode_context.service import read_episode_context_text_for_workflow
 from server.story_workflow.models import (
     ChapterContextOutput,
     CharacterConstraintsOutput,
@@ -23,6 +24,7 @@ from server.story_workflow.models import (
     RunWorkflowNodeBody,
     StoryMapOutput,
     UpdateWorkflowArtifactBody,
+    ReviewWorkflowArtifactBody,
     VisualContinuityOutput,
     WorkflowArtifact,
     WorkflowEpisodeRef,
@@ -450,6 +452,36 @@ def update_workflow_artifact(project_id: str, node_id: str, body: UpdateWorkflow
     return artifact
 
 
+def review_workflow_artifact(project_id: str, node_id: str, body: ReviewWorkflowArtifactBody) -> WorkflowArtifact:
+    node = require_node(node_id)
+    root = require_active_root()
+    project = read_project(root, project_id, include_script=False)
+    base = project_dir(root, project) / "artifacts" / WORKFLOW_DIR
+    if node.id == "chapter_summary":
+        artifact = read_single_chapter_summary_artifact(base, node, normalize_chapter_id(body.chapterId))
+    elif is_scoped_workflow_node(node.id):
+        artifact = read_scoped_workflow_artifact(base, node, body.episodeId, body.sceneId)
+    else:
+        artifact = read_workflow_artifact(base, node)
+    if not artifact or artifact.status != "done" or not artifact.output:
+        raise ValueError("当前产物尚未成功生成，不能确认。")
+    artifact.reviewStatus = "confirmed" if body.confirmed else "unreviewed"
+    artifact.confirmedAt = now_iso() if body.confirmed else ""
+    artifact.reviewNote = body.note.strip()
+    if node.id == "chapter_summary":
+        chapter_ref = {
+            "chapter_id": normalize_chapter_id(body.chapterId or first_chapter_id(artifact.output)),
+            "episode_range": chapter_card_episode_range(artifact.output),
+            "episode_ids": [],
+        }
+        write_chapter_summary_meta(base, node, chapter_ref, artifact)
+    elif is_scoped_workflow_node(node.id):
+        write_scoped_workflow_meta(base, artifact, body.episodeId, body.sceneId)
+    else:
+        write_workflow_meta(base, artifact)
+    return artifact
+
+
 def is_scoped_workflow_node(node_id: str) -> bool:
     return node_id in EPISODE_SCOPED_NODES or node_id in SCENE_SCOPED_NODES
 
@@ -530,6 +562,9 @@ def write_scoped_workflow_meta(base: Path, artifact: WorkflowArtifact, episode_i
             "inputSummary": artifact.inputSummary,
             "rawText": artifact.rawText,
             "error": artifact.error,
+            "reviewStatus": artifact.reviewStatus,
+            "confirmedAt": artifact.confirmedAt,
+            "reviewNote": artifact.reviewNote,
         },
     )
 
@@ -558,6 +593,9 @@ def mark_scoped_workflow_artifact_stale(
             output=current.output,
             rawText=current.rawText,
             error=reason,
+            reviewStatus="stale",
+            confirmedAt=current.confirmedAt,
+            reviewNote=current.reviewNote,
         ),
         episode_id,
         scene_id,
@@ -627,6 +665,9 @@ def read_workflow_artifact_from_paths(node: WorkflowNode, output_path: Path, met
                 output={},
                 rawText=str(meta_data.get("rawText") or ""),
                 error=str(meta_data.get("error") or ""),
+                reviewStatus=workflow_review_status(meta_data),
+                confirmedAt=str(meta_data.get("confirmedAt") or ""),
+                reviewNote=str(meta_data.get("reviewNote") or ""),
             )
         return None
 
@@ -659,7 +700,15 @@ def read_workflow_artifact_from_paths(node: WorkflowNode, output_path: Path, met
         output=output,
         rawText=str(meta_data.get("rawText") or json.dumps(output, ensure_ascii=False, indent=2)),
         error=str(meta_data.get("error") or ""),
+        reviewStatus=workflow_review_status(meta_data),
+        confirmedAt=str(meta_data.get("confirmedAt") or ""),
+        reviewNote=str(meta_data.get("reviewNote") or ""),
     )
+
+
+def workflow_review_status(meta_data: dict[str, Any]) -> str:
+    value = str(meta_data.get("reviewStatus") or "")
+    return value if value in {"unreviewed", "confirmed", "stale"} else "unreviewed"
 
 
 def build_workflow_artifact(base: Path, **updates: Any) -> WorkflowArtifact:
@@ -728,6 +777,9 @@ def write_workflow_meta(base: Path, artifact: WorkflowArtifact) -> None:
             "inputSummary": artifact.inputSummary,
             "rawText": artifact.rawText,
             "error": artifact.error,
+            "reviewStatus": artifact.reviewStatus,
+            "confirmedAt": artifact.confirmedAt,
+            "reviewNote": artifact.reviewNote,
         },
     )
 
@@ -930,6 +982,9 @@ def write_chapter_summary_meta(base: Path, node: WorkflowNode, chapter_ref: dict
             "inputSummary": artifact.inputSummary,
             "rawText": artifact.rawText,
             "error": artifact.error,
+            "reviewStatus": artifact.reviewStatus,
+            "confirmedAt": artifact.confirmedAt,
+            "reviewNote": artifact.reviewNote,
         },
     )
 
@@ -967,6 +1022,9 @@ def read_single_chapter_summary_artifact(base: Path, node: WorkflowNode, chapter
         output=output,
         rawText=str(meta.get("rawText") or json.dumps(output, ensure_ascii=False, indent=2)),
         error=str(meta.get("error") or ""),
+        reviewStatus=workflow_review_status(meta),
+        confirmedAt=str(meta.get("confirmedAt") or ""),
+        reviewNote=str(meta.get("reviewNote") or ""),
     )
 
 
@@ -1289,6 +1347,8 @@ def build_node_variables(
     chapter_ref = select_chapter_ref(artifacts, episodes, selected_episode["episodeId"], body.chapterId)
     chapter_script = build_chapter_script(episodes, chapter_ref)
     current_chapter_summary = chapter_summary_output_text(base, chapter_ref["chapter_id"])
+    if body.nodeId in {"episode_summary", "scene_summary", "storyboard_design", "video_prompt"}:
+        current_chapter_summary = read_episode_context_text_for_workflow(base.parent.parent, selected_episode["episodeId"], selected_episode["text"])
     series_constraints = build_series_constraints(artifacts)
     current_block_plan = video_block_plan_text_for_scene(artifacts, selected_episode["episodeId"], selected_scene["sceneId"], body)
     return {

@@ -1,0 +1,4 @@
+interface:
+  display_name: "全集场记与顺场表"
+  short_description: "按场绑定正式资产版本、起始状态和连续性事件"
+  default_prompt: "请使用 $series-continuity 从锁定剧本与正式资产目录生成全集顺场表待审候选。"

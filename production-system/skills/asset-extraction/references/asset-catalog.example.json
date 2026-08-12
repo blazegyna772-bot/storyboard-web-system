@@ -1,0 +1,191 @@
+{
+  "schema_version": "0.1",
+  "project_id": "my-girlfriend-is-a-cat",
+  "source_history": [
+    {
+      "episode_ids": ["EP01", "EP02", "EP03"],
+      "screenplay_files": ["screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt"],
+      "applied_candidate_ref": "runs/asset-extraction/initial-candidate.json"
+    }
+  ],
+  "assets": {
+    "characters": [
+      {
+        "asset_id": "CHAR-0001",
+        "name": "Luna",
+        "aliases": ["露娜", "白猫"],
+        "basic_description": "猫族王室血脉的年轻女性，隐藏身份进入现代纽约，与月光力量和白猫形态存在稳定关联。",
+        "first_seen": {
+          "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+          "episode_id": "EP01",
+          "scene_id": "SC01"
+        },
+        "sources": [
+          {
+            "source_type": "explicit",
+            "location": {
+              "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+              "episode_id": "EP01",
+              "scene_id": "SC01"
+            },
+            "note": "Luna 以受伤白猫身份出现，后续确认其猫族王室身份。"
+          }
+        ],
+        "versions": [
+          {
+            "version_id": "CHAR-0001-V01",
+            "name": "隐藏身份常服",
+            "first_seen": {
+              "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+              "episode_id": "EP01",
+              "scene_id": "SC03"
+            },
+            "version_trigger": "以普通人类女性身份留在 Blackwood 私域，猫族王室特征需要稳定隐藏。",
+            "brief_description": "年轻女性，警觉克制，浅色柔软轮廓的低调常服；人类形态下不显露猫耳、尾巴和完整王室纹章。",
+            "design_description": "成年女性比例，面部气质敏锐而克制，浅色长发保持柔软清晰轮廓；服装为适合现代纽约豪门私域的低调借穿常服，结构简洁、材质柔软但不过度华贵。月光银蓝只作为极少量稳定识别细节，猫耳、尾巴和完整王室纹章在本版本必须隐藏；若剧情需要暴露身份线索，只允许从规定方向短暂看见局部月光反应。",
+            "sources": [
+              {
+                "source_type": "explicit",
+                "location": {
+                  "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+                  "episode_id": "EP01",
+                  "scene_id": "SC03"
+                },
+                "note": "Luna 需要以人类外形隐藏猫族身份。"
+              },
+              {
+                "source_type": "art_design",
+                "location": {
+                  "source_ref": "art/project-art-direction.json"
+                },
+                "note": "隐藏身份阶段使用浅色柔软轮廓和克制的月光银蓝识别。"
+              }
+            ],
+            "production_views": {
+              "selection_closeup": "胸部以上近景，成年年轻女性，敏锐克制的眼神，浅色长发和清晰柔和骨相；不显示猫耳、尾巴或王室纹章。",
+              "full_body_reference": "成年自然比例，全身低调现代常服，轮廓便于行动，浅色柔软材质配极少量月光银蓝识别细节；鞋履和稳定配饰完整可见。"
+            }
+          }
+        ]
+      }
+    ],
+    "scenes": [
+      {
+        "asset_id": "SCENE-0001",
+        "name": "Blackwood 庄园主卧",
+        "aliases": ["Ares 的卧室", "庄园卧室"],
+        "basic_description": "Blackwood 庄园内属于 Ares 的私密居住空间，与主走廊相连，长期承担疗伤、藏匿和私密对话。",
+        "first_seen": {
+          "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+          "episode_id": "EP01",
+          "scene_id": "SC02"
+        },
+        "sources": [
+          {
+            "source_type": "explicit",
+            "location": {
+              "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+              "episode_id": "EP01",
+              "scene_id": "SC02"
+            },
+            "note": "Ares 将受伤白猫带回自己的庄园卧室安置。"
+          }
+        ],
+        "versions": [
+          {
+            "version_id": "SCENE-0001-V01",
+            "name": "默认版",
+            "first_seen": {
+              "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+              "episode_id": "EP01",
+              "scene_id": "SC02"
+            },
+            "version_trigger": "",
+            "brief_description": "现代豪门私密主卧，秩序克制；入口通向主走廊，睡眠区、临时疗伤区和可隐藏观察区关系明确。",
+            "design_description": "可信的现代纽约豪宅主卧，以深木、黑石、玻璃和克制暗金建立 Blackwood 私域秩序。主入口连接主走廊，进入后先到缓冲区，再分别通向睡眠区、临时疗伤位置和靠窗观察区；床侧与入口之间保留可遮挡视线的固定家具，但不能凭镜头临时制造不存在的藏身处。空间尺度支持 Ares 抱入受伤白猫、照料、门外窥听和近距离对峙，固定陈设和主要动线在跨集画面中保持一致。",
+            "sources": [
+              {
+                "source_type": "certain_inference",
+                "location": {
+                  "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+                  "episode_id": "EP01",
+                  "scene_id": "SC02"
+                },
+                "note": "连续动作要求卧室入口、床侧疗伤位置和门外窥听关系成立。"
+              },
+              {
+                "source_type": "art_design",
+                "location": {
+                  "source_ref": "art/project-art-direction.json"
+                },
+                "note": "Blackwood 私域采用深木、黑石、玻璃和克制暗金。"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "props": [
+      {
+        "asset_id": "PROP-0001",
+        "name": "月光石吊坠",
+        "aliases": ["月光石", "猫族信物"],
+        "basic_description": "Luna 随身佩戴的猫族王室信物，承担身份确认和力量线索功能。",
+        "first_seen": {
+          "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+          "episode_id": "EP02",
+          "scene_id": "SC02"
+        },
+        "sources": [
+          {
+            "source_type": "explicit",
+            "location": {
+              "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+              "episode_id": "EP02",
+              "scene_id": "SC02"
+            },
+            "note": "吊坠由 Luna 贴身佩戴，并作为其猫族身份线索。"
+          }
+        ],
+        "versions": [
+          {
+            "version_id": "PROP-0001-V01",
+            "name": "完整未激活版",
+            "first_seen": {
+              "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+              "episode_id": "EP02",
+              "scene_id": "SC02"
+            },
+            "version_trigger": "",
+            "brief_description": "小型贴身月光石吊坠，完整未激活，通常藏在领口内，只有从正面近距离才会露出。",
+            "design_description": "适合贴身佩戴的小型吊坠，月光石主体具有清楚可辨的猫族王室几何纹章，银色包边克制且符合现代工艺。吊坠尺度必须允许藏在领口内，也能被手指捏住并翻向正面查看；纹章只在正面近距离可读，未激活时不持续发光。",
+            "sources": [
+              {
+                "source_type": "certain_inference",
+                "location": {
+                  "source_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP03.txt",
+                  "episode_id": "EP02",
+                  "scene_id": "SC02"
+                },
+                "note": "剧情要求吊坠可被隐藏、取出并作为身份信物辨认。"
+              },
+              {
+                "source_type": "art_design",
+                "location": {
+                  "source_ref": "art/project-art-direction.json"
+                },
+                "note": "猫族关键道具使用月光银和独立纹章语法，不以随机发光代替结构。"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "confirmation": {
+    "status": "confirmed",
+    "confirmed_by": "project-owner",
+    "confirmed_at": "2026-08-08T10:00:00+08:00"
+  }
+}
+

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "art-style-package/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "package_id", "name", "scope", "status", "design_rules", "prompt_prefix", "avoid"],
+  "properties": {
+    "schema_version": {"const": "art-style-package/v1"},
+    "package_id": {"type": "string", "pattern": "^ART-[A-Z0-9][A-Z0-9-]*$"},
+    "name": {"type": "string", "minLength": 1},
+    "scope": {"enum": ["character_asset", "scene_asset", "prop_asset", "storyboard_visual"]},
+    "status": {"enum": ["trial", "active", "retired"]},
+    "design_rules": {"type": "string", "minLength": 1},
+    "prompt_prefix": {"type": "string", "minLength": 1},
+    "avoid": {"type": "string", "minLength": 1}
+  }
+}

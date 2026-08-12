@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent } from "react";
-import { Database, Eye, Image, Plus, Save, Sparkles, Trash2, Upload, X } from "lucide-react";
+import { Database, Eye, GitBranch, Image, Plus, Save, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { assetKindLabel, assetKindOptions } from "../lib/assetLabels";
 import {
   deleteProjectAssetCandidateImage,
@@ -16,6 +16,7 @@ import {
   type AssetTrueSourceItem,
 } from "../lib/assetApi";
 import type { DevLogLevel } from "./DevLogPanel";
+import { AssetProductionSliceView } from "./AssetProductionSlice";
 
 export function AssetReviewView({
   projectId,
@@ -39,6 +40,7 @@ export function AssetReviewView({
   onTaskRefresh: () => void;
 }) {
   const [activeKind, setActiveKind] = useState<AssetKind>("characters");
+  const [workspaceMode, setWorkspaceMode] = useState<"library" | "production">("library");
   const [preserveExisting, setPreserveExisting] = useState(true);
   const [recordPreview, setRecordPreview] = useState<{ title: string; rows: Record<string, string>[] } | null>(null);
   const [isAssetImageZoomEnabled, setIsAssetImageZoomEnabled] = useLocalState("asset-image-zoom-enabled", "false");
@@ -71,6 +73,21 @@ export function AssetReviewView({
     const hasExisting = normalizedBundle.trueSources[kind].length > 0;
     if (mode === "overwrite" && hasExisting && !window.confirm(`重新提取${assetKindLabel(kind)}资产会替换现有 ID 和图片。确认继续？`)) return;
     onExtractChapterAssets(kind, mode);
+  }
+
+  if (workspaceMode === "production") {
+    return (
+      <section className="page-stack">
+        <div className="page-header work-header">
+          <div><h2>资产审阅</h2></div>
+        </div>
+        <AssetWorkspaceSwitch value={workspaceMode} onChange={setWorkspaceMode} />
+        <AssetProductionSliceView
+          projectId={projectId}
+          onEvent={(level, message, detail) => onImageEvent(level, message, detail)}
+        />
+      </section>
+    );
   }
 
   return (
@@ -109,6 +126,8 @@ export function AssetReviewView({
           </button>
         </div>
       </div>
+
+      <AssetWorkspaceSwitch value={workspaceMode} onChange={setWorkspaceMode} />
 
       <div className="work-status-grid">
         <ReviewStat label="角色主体 / 版本" value={assetCountLabel(normalizedBundle.trueSources.characters)} tone="normal" />
@@ -158,6 +177,15 @@ export function AssetReviewView({
       />
       {recordPreview && <AssetRecordDialog title={recordPreview.title} rows={recordPreview.rows} onClose={() => setRecordPreview(null)} />}
     </section>
+  );
+}
+
+function AssetWorkspaceSwitch({ value, onChange }: { value: "library" | "production"; onChange: (value: "library" | "production") => void }) {
+  return (
+    <div className="asset-workspace-switch" aria-label="资产工作范围">
+      <button className={value === "library" ? "active" : ""} onClick={() => onChange("library")}><Database size={16} />全集资产库</button>
+      <button className={value === "production" ? "active" : ""} onClick={() => onChange("production")}><GitBranch size={16} />使用、状态与本集快照</button>
+    </div>
   );
 }
 

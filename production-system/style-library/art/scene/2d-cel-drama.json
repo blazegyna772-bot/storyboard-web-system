@@ -1,0 +1,10 @@
+{
+  "schema_version": "art-style-package/v1",
+  "package_id": "ART-SCENE-2D-CEL-DRAMA",
+  "name": "2D 赛璐璐短剧场景资产",
+  "scope": "scene_asset",
+  "status": "trial",
+  "design_rules": "用稳定透视、明确大形和可重复的前中后景层次建立场景。颜色分区先服务时间、地点和人物可读性，再加入受控纹理。重要入口、窗、家具和行动区域位置固定，便于连续画面复用。",
+  "prompt_prefix": "2D cel animation environment design, clear perspective and reusable layout, clean architectural shapes, controlled color blocks, readable foreground middle ground and background, production-ready background detail",
+  "avoid": "透视漂移，背景只有色块没有空间，细碎纹理盖过人物，所有边缘同等锐利，过度照片滤镜，入口和家具位置不稳定"
+}

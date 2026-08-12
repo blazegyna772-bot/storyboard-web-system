@@ -28,10 +28,14 @@ import { AssetReviewView, countAssetBundleRows } from "./components/AssetReviewV
 import { PipelineConfigView, ToolDrawer } from "./components/ConfigViews";
 import { DevLogPanel, createDevLog, type DevLogEntry, type DevLogLevel } from "./components/DevLogPanel";
 import { DeleteProjectDialog, ProjectManagementView, ProjectNameDialog, ProjectRootDialog, RemoveRootDialog } from "./components/ProjectManagementView";
+import { SeriesWorkspaceView } from "./components/SeriesWorkspaceView";
+import { loadSeriesPipelineState, type SeriesPipelineState } from "./lib/agentRuntimeApi";
+import { EpisodeWorkspaceView } from "./components/EpisodeWorkspaceView";
 import { ScriptRuleConfigDialog, ScriptWorkspace } from "./components/ScriptWorkspace";
 import { StoryPlanningView, StoryboardPlanningView, type StoryboardExecutionMode, type StoryWorkflowRunOptions } from "./components/StoryWorkflowViews";
 import { TaskRecordView } from "./components/TaskRecordView";
 import { VideoGenerationView } from "./components/VideoGenerationView";
+import { DeploymentPreviewView } from "./components/DeploymentPreviewView";
 import { assetKindLabel } from "./lib/assetLabels";
 import {
   ensureEpisodeHeading,
@@ -148,7 +152,7 @@ const sampleScript = `第1集
 门外传来脚步声，顾沉立刻合上档案，示意林夏躲进暗门。`;
 
 function App() {
-  const [activePage, setActivePage] = useLocalState("active-page", "script");
+  const [activePage, setActivePage] = useLocalState("active-page", "projects");
   const [isNavCollapsed, setIsNavCollapsed] = useLocalState("nav-collapsed", "false");
   const [themeMode, setThemeMode] = useLocalState("theme-mode", "light");
   const [isToolDrawerOpen, setIsToolDrawerOpen] = useState(false);
@@ -200,6 +204,7 @@ function App() {
   const [isAssetReviewDirty, setIsAssetReviewDirty] = useState(false);
   const [runningAssetExtractKinds, setRunningAssetExtractKinds] = useState<AssetKind[]>([]);
   const [storyWorkflow, setStoryWorkflow] = useState<StoryWorkflowState | null>(null);
+  const [seriesPipeline, setSeriesPipeline] = useState<SeriesPipelineState | null>(null);
   const [runningStoryNodeId, setRunningStoryNodeId] = useState<StoryWorkflowNodeId | "">("");
   const [runningStoryBatchLabel, setRunningStoryBatchLabel] = useState("");
   const [selectedWorkflowSceneId, setSelectedWorkflowSceneId] = useLocalState("selected-workflow-scene", "SC01");
@@ -247,7 +252,24 @@ function App() {
     }),
     [runningAssetExtractKinds, runningStoryNodeId, runningStoryBatchLabel, backendImageTasks, backendLlmLogs],
   );
-  const topMetrics = useMemo(() => buildTopMetrics(analysis, assetReviewBundle, storyWorkflow), [analysis, assetReviewBundle, storyWorkflow]);
+  const topMetrics = useMemo(
+    () => buildTopMetrics(analysis, assetReviewBundle, storyWorkflow, seriesPipeline),
+    [analysis, assetReviewBundle, storyWorkflow, seriesPipeline],
+  );
+
+  useEffect(() => {
+    let disposed = false;
+    setSeriesPipeline(null);
+    if (!activeProject.projectId) return () => { disposed = true; };
+    void loadSeriesPipelineState(activeProject.projectId)
+      .then((nextPipeline) => {
+        if (!disposed) setSeriesPipeline(nextPipeline);
+      })
+      .catch(() => {
+        if (!disposed) setSeriesPipeline(null);
+      });
+    return () => { disposed = true; };
+  }, [activeProject.projectId]);
 
   useEffect(() => {
     void initializeBackendRoots();
@@ -446,9 +468,10 @@ function App() {
     }
   }
 
-  async function handleCreateProject() {
+  async function handleCreateProject(createOptions?: { projectType: "series" | "typetale"; template: string; inherit: "none" | "project"; aspectRatio: string; targetShotSeconds: number }) {
     const name = newProjectName.trim() || createDefaultProjectName(projectStore.projects.length);
-    const project = normalizeProject((await createBackendProject(name, fallbackOptions)).project, fallbackOptions);
+    const nextOptions = { ...fallbackOptions, aspectRatio: createOptions?.aspectRatio || fallbackOptions.aspectRatio, targetShotSeconds: createOptions?.targetShotSeconds || fallbackOptions.targetShotSeconds, projectType: createOptions?.projectType || "series", scriptConversionTemplate: createOptions?.template || "faithful_timeboxed", inheritAssets: createOptions?.inherit || "none" };
+    const project = normalizeProject((await createBackendProject(name, nextOptions)).project, fallbackOptions);
     setProjectStore((current) => ({
       activeProjectId: project.projectId,
       projects: [project, ...current.projects],
@@ -457,6 +480,7 @@ function App() {
     setNewProjectName("");
     setIsCreateProjectDialogOpen(false);
     await refreshProjectsFromRoot();
+    setActivePage("series");
   }
 
   async function handleDeleteProject(project: StoryboardProject) {
@@ -542,6 +566,11 @@ function App() {
     if (!project) return;
     setProjectStore((current) => ({ ...current, activeProjectId: projectId }));
     void loadAndApplyProject(project);
+  }
+
+  function openSeriesProject(projectId: string) {
+    handleSelectProject(projectId);
+    setActivePage("series");
   }
 
   async function handleUpdateProjectCover(projectId: string, file: File) {
@@ -1242,7 +1271,7 @@ function App() {
         onToggleTheme={() => setThemeMode(themeMode === "dark" ? "light" : "dark")}
         onOpenTools={() => setIsToolDrawerOpen(true)}
       />
-      <section className={`workspace ${isCollapsed ? "nav-collapsed" : ""}`}>
+      <section className={`workspace ${isCollapsed ? "nav-collapsed" : ""} ${activePage === "episode" ? "episode-mode" : ""}`}>
         <aside className="left-pane">
           <AppNav
             activePage={activePage}
@@ -1276,6 +1305,7 @@ function App() {
                 setIsCreateProjectDialogOpen(true);
               }}
               onSelectProject={handleSelectProject}
+              onOpenSeriesWorkspace={openSeriesProject}
               onRequestDeleteProject={setProjectPendingDelete}
               onUpdateProjectCover={handleUpdateProjectCover}
               onOptionsChange={(nextOptions) =>
@@ -1364,17 +1394,41 @@ function App() {
             <VideoGenerationView
               projectId={activeProject.projectId}
               state={storyWorkflow}
-              assetReviewBundle={assetReviewBundle}
               selectedEpisodeId={selectedEpisodeId}
               onSelectEpisode={setSelectedEpisodeId}
               selectedSceneId={selectedWorkflowSceneId}
               onSelectScene={setSelectedWorkflowSceneId}
-              runningNodeId={runningStoryNodeId}
-              runningBatchLabel={runningStoryBatchLabel}
-              onRunNode={handleRunStoryWorkflowNode}
-              onRefresh={() => void loadStoryWorkflowForProject(activeProject.projectId)}
             />
           )}
+          {activePage === "series" && (
+            <SeriesWorkspaceView
+              project={activeProject}
+              analysis={analysis}
+              onBackToProjects={() => setActivePage("projects")}
+              onOpenGlobalStage={setActivePage}
+              onPipelineChange={setSeriesPipeline}
+              onEnterEpisode={(episodeId) => { setSelectedEpisodeId(episodeId); setActivePage("episode"); }}
+              onOpenDeployment={() => setActivePage("deployment")}
+            />
+          )}
+          {activePage === "episode" && (
+            <EpisodeWorkspaceView
+              project={activeProject}
+              episode={analysis.episodes.find((episode) => episode.episodeId === selectedEpisodeId) ?? analysis.episodes[0]}
+              episodes={analysis.episodes}
+              workflow={storyWorkflow}
+              isScriptTruthReady={isScriptTruthReady === true}
+              onBackToSeries={() => setActivePage("series")}
+              onSelectEpisode={setSelectedEpisodeId}
+              onOpenStage={(stage) => {
+                if (stage === "script") setActivePage("script");
+                else if (stage === "assets") setActivePage("assets");
+                else if (stage === "storyboard") setActivePage("storyboard");
+                else if (stage === "video") setActivePage("video");
+              }}
+            />
+          )}
+          {activePage === "deployment" && <DeploymentPreviewView projectId={activeProject.projectId} />}
           {activePage === "tasks" && (
             <TaskRecordView
               llmLogs={backendLlmLogs}
@@ -1434,7 +1488,7 @@ function App() {
           defaultName={createDefaultProjectName(projectStore.projects.length)}
           onChange={setNewProjectName}
           onCancel={() => setIsCreateProjectDialogOpen(false)}
-          onConfirm={() => void handleCreateProject()}
+          onConfirm={(createOptions) => void handleCreateProject(createOptions)}
         />
       )}
       {isRootDialogOpen && (

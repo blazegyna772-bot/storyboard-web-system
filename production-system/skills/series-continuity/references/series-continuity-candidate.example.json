@@ -1,0 +1,135 @@
+{
+  "schema_version": "0.1",
+  "project_id": "my-girlfriend-is-a-cat",
+  "mode": "initial",
+  "source_context": {
+    "prior_coverage": [],
+    "current_coverage": ["EP02"],
+    "expected_scene_ids": ["EP02-SC02", "EP02-SC03"],
+    "screenplay_files": ["screenplay/EP02.txt"],
+    "screenplay_manifest_ref": "screenplay/manifest.json",
+    "asset_catalog_ref": "assets/asset-catalog.json",
+    "prior_sheet_ref": "",
+    "user_requirements": "吊坠裂纹出现后必须延续到下一场。",
+    "revision_reason": ""
+  },
+  "changes": {
+    "append_scenes": [
+      {
+        "scene_id": "EP02-SC02",
+        "episode_id": "EP02",
+        "scene_order": 5,
+        "scene_title": "内景·Blackwood 庄园主卧·夜",
+        "source_ref": "screenplay/EP02.txt",
+        "script_unit_count": 20,
+        "scene_setting": {
+          "asset_id": "SCENE-0001",
+          "start_version_id": "SCENE-0001-V01",
+          "start_state": {"intrinsic_state": "床侧仍保留临时医疗用品。"},
+          "start_evidence": [{"source_type": "screenplay", "source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": "EP02-SC02", "script_order": 1, "source_quote": "床侧的药和纱布还没收走。", "note": "本场开头明确床侧状态。"}],
+          "events": []
+        },
+        "characters": [
+          {
+            "asset_id": "CHAR-0001",
+            "start_version_id": "CHAR-0001-V01",
+            "start_state": {"intrinsic_state": "右肩包扎，抬臂略受限。", "location": "床侧靠窗处"},
+            "start_evidence": [{"source_type": "screenplay", "source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": "EP02-SC02", "script_order": 2, "source_quote": "Luna 按着包扎好的右肩站在窗边。", "note": "人物入场状态和位置。"}],
+            "events": [
+              {
+                "event_id": "EP02-SC02-E002",
+                "after_script_order": 10,
+                "event_type": "state_change",
+                "state_delta": {"location": "书桌前"},
+                "reason": "Luna 从窗边走到书桌前查看吊坠。",
+                "evidence": [{"source_type": "screenplay", "source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": "EP02-SC02", "script_order": 10, "source_quote": "她走到书桌前，摊开掌心。", "note": "位置变化会承接后续动作。"}]
+              }
+            ]
+          }
+        ],
+        "props": [
+          {
+            "asset_id": "PROP-0001",
+            "start_version_id": "PROP-0001-V01",
+            "start_state": {"intrinsic_state": "", "holder_asset_id": "CHAR-0001", "location": "Luna 领口内"},
+            "start_evidence": [{"source_type": "screenplay", "source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": "EP02-SC02", "script_order": 3, "source_quote": "领口下的月光石贴着她的皮肤。", "note": "吊坠由 Luna 贴身佩戴。"}],
+            "events": [
+              {
+                "event_id": "EP02-SC02-E001",
+                "after_script_order": 8,
+                "event_type": "state_change",
+                "state_delta": {"holder_asset_id": "CHAR-0001", "location": "Luna 右手掌心"},
+                "reason": "Luna 取出吊坠并托在掌心。",
+                "evidence": [{"source_type": "screenplay", "source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": "EP02-SC02", "script_order": 8, "source_quote": "她从领口取出吊坠，托在右手。", "note": "持有人未变，具体位置改变。"}]
+              },
+              {
+                "event_id": "EP02-SC02-E003",
+                "after_script_order": 16,
+                "event_type": "version_change",
+                "version_id": "PROP-0001-V02",
+                "reason": "吊坠出现持续裂纹和微光，之后必须使用正式裂纹版。",
+                "evidence": [{"source_type": "screenplay", "source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": "EP02-SC02", "script_order": 16, "source_quote": "月光石突然裂开一道细纹，银蓝微光沿裂纹亮起。", "note": "稳定视觉版本切换。"}]
+              },
+              {
+                "event_id": "EP02-SC02-E004",
+                "after_script_order": 19,
+                "event_type": "state_change",
+                "state_delta": {"holder_asset_id": null, "location": "床侧地毯"},
+                "reason": "Luna 受惊松手，吊坠落到床侧地毯并延续到下一场。",
+                "evidence": [{"source_type": "screenplay", "source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": "EP02-SC02", "script_order": 19, "source_quote": "吊坠从她手中滑落，掉在床侧地毯上。", "note": "场末持有人和位置变化。"}]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "scene_id": "EP02-SC03",
+        "episode_id": "EP02",
+        "scene_order": 6,
+        "scene_title": "内景·Blackwood 庄园主卧·稍后",
+        "source_ref": "screenplay/EP02.txt",
+        "script_unit_count": 9,
+        "scene_setting": {
+          "asset_id": "SCENE-0001",
+          "start_version_id": "SCENE-0001-V01",
+          "start_state": {"intrinsic_state": "床侧仍保留临时医疗用品。"},
+          "start_evidence": [{"source_type": "inherited", "source_ref": "EP02-SC02#scene-setting-end", "episode_id": "EP02", "scene_id": "EP02-SC02", "note": "同一空间稍后继续，剧本没有清理医疗用品。"}],
+          "events": []
+        },
+        "characters": [
+          {
+            "asset_id": "CHAR-0001",
+            "start_version_id": "CHAR-0001-V01",
+            "start_state": {"intrinsic_state": "右肩包扎，抬臂略受限。", "location": "主卧门口"},
+            "start_evidence": [{"source_type": "screenplay", "source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": "EP02-SC03", "script_order": 1, "source_quote": "Luna 折返回门口，右手仍护着伤肩。", "note": "本场开头明确位置并继承伤势。"}],
+            "events": []
+          }
+        ],
+        "props": [
+          {
+            "asset_id": "PROP-0001",
+            "start_version_id": "PROP-0001-V02",
+            "start_state": {"intrinsic_state": "", "holder_asset_id": null, "location": "床侧地毯"},
+            "start_evidence": [{"source_type": "inherited", "source_ref": "EP02-SC02-E004", "episode_id": "EP02", "scene_id": "EP02-SC02", "script_order": 19, "source_quote": "吊坠从她手中滑落，掉在床侧地毯上。", "note": "继承上一场版本、持有人和位置。"}],
+            "events": []
+          }
+        ]
+      }
+    ],
+    "replace_scenes": [],
+    "affected_following_scene_ids": []
+  },
+  "conflicts": [],
+  "verification": {
+    "session_refs": {"sequential_scan": "session-continuity-scan-001", "verification": "session-continuity-verify-001"},
+    "reread_screenplay": true,
+    "reread_asset_catalog": true,
+    "checked_scene_coverage": true,
+    "checked_asset_coverage": true,
+    "checked_versions": true,
+    "checked_state_continuity": true,
+    "checked_references": true,
+    "ready_for_confirmation": true,
+    "notes": "已核对 EP02-SC02 至 EP02-SC03；吊坠裂纹版、落地位置和 Luna 伤肩状态连续。"
+  }
+}

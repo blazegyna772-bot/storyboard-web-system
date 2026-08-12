@@ -40,6 +40,6 @@ class StoryboardProject(BaseModel):
     script: str = ""
     options: dict[str, Any] = Field(default_factory=dict)
     analysis: dict[str, Any] = Field(default_factory=dict)
-    stats: dict[str, int] = Field(default_factory=dict)
+    stats: dict[str, Any] = Field(default_factory=dict)
 
     model_config = {"extra": "allow"}

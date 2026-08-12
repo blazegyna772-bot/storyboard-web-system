@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qiying.local/schemas/asset-types.schema.json",
+  "title": "全集资产公共类型",
+  "$defs": {
+    "source_location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_ref"],
+      "properties": {
+        "source_ref": {"type": "string", "minLength": 1},
+        "episode_id": {"type": "string"},
+        "scene_id": {"type": "string"}
+      }
+    },
+    "source_note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_type", "location", "note"],
+      "properties": {
+        "source_type": {"enum": ["explicit", "certain_inference", "art_design"]},
+        "location": {"$ref": "#/$defs/source_location"},
+        "note": {"type": "string", "minLength": 1}
+      }
+    },
+    "scene_version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version_id", "name", "first_seen", "version_trigger", "brief_description", "design_description", "sources"],
+      "properties": {
+        "version_id": {"type": "string", "pattern": "^SCENE-[0-9]{4}-V[0-9]{2}$"},
+        "name": {"type": "string", "minLength": 1},
+        "first_seen": {"$ref": "#/$defs/source_location"},
+        "version_trigger": {"type": "string"},
+        "brief_description": {"type": "string", "minLength": 1},
+        "design_description": {"type": "string", "minLength": 1},
+        "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}}
+      }
+    },
+    "prop_version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version_id", "name", "first_seen", "version_trigger", "brief_description", "design_description", "sources"],
+      "properties": {
+        "version_id": {"type": "string", "pattern": "^PROP-[0-9]{4}-V[0-9]{2}$"},
+        "name": {"type": "string", "minLength": 1},
+        "first_seen": {"$ref": "#/$defs/source_location"},
+        "version_trigger": {"type": "string"},
+        "brief_description": {"type": "string", "minLength": 1},
+        "design_description": {"type": "string", "minLength": 1},
+        "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}}
+      }
+    },
+    "character_version": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version_id", "name", "first_seen", "version_trigger", "brief_description", "design_description", "sources"],
+      "properties": {
+        "version_id": {"type": "string", "pattern": "^CHAR-[0-9]{4}-V[0-9]{2}$"},
+        "name": {"type": "string", "minLength": 1},
+        "first_seen": {"$ref": "#/$defs/source_location"},
+        "version_trigger": {"type": "string"},
+        "brief_description": {"type": "string", "minLength": 1},
+        "design_description": {"type": "string", "minLength": 1},
+        "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}},
+        "production_views": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "selection_closeup": {"type": "string", "minLength": 1},
+            "full_body_reference": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
+    "character_asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset_id", "name", "aliases", "basic_description", "first_seen", "sources", "versions"],
+      "properties": {
+        "asset_id": {"type": "string", "pattern": "^CHAR-[0-9]{4}$"},
+        "name": {"type": "string", "minLength": 1},
+        "aliases": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "basic_description": {"type": "string", "minLength": 1},
+        "first_seen": {"$ref": "#/$defs/source_location"},
+        "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}},
+        "versions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/character_version"}}
+      }
+    },
+    "scene_asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset_id", "name", "aliases", "basic_description", "first_seen", "sources", "versions"],
+      "properties": {
+        "asset_id": {"type": "string", "pattern": "^SCENE-[0-9]{4}$"},
+        "name": {"type": "string", "minLength": 1},
+        "aliases": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "basic_description": {"type": "string", "minLength": 1},
+        "first_seen": {"$ref": "#/$defs/source_location"},
+        "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}},
+        "versions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/scene_version"}}
+      }
+    },
+    "prop_asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset_id", "name", "aliases", "basic_description", "first_seen", "sources", "versions"],
+      "properties": {
+        "asset_id": {"type": "string", "pattern": "^PROP-[0-9]{4}$"},
+        "name": {"type": "string", "minLength": 1},
+        "aliases": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "basic_description": {"type": "string", "minLength": 1},
+        "first_seen": {"$ref": "#/$defs/source_location"},
+        "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}},
+        "versions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/prop_version"}}
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": "art-style-package/v1",
+  "package_id": "ART-STORY-3D-GUOMAN-OTOME",
+  "name": "3D 国漫乙女故事板画面",
+  "scope": "storyboard_visual",
+  "status": "trial",
+  "design_rules": "以已确认人物、场景和道具资产为画面真源，保持成年乙女向人物魅力和真实材质。画面在小屏上先读清人物、关系和关键物件，再用景深、光比和色彩层级加强重点。连续画面保持时间、光向、服装、空间和材质一致。",
+  "prompt_prefix": "3D Chinese animation drama frame, otome visual appeal, realistic adult characters, cinematic but readable lighting, coherent production assets, clear focal hierarchy, controlled depth of field, consistent material and color continuity",
+  "avoid": "角色资产漂移，场景结构随镜头改变，过度柔焦磨皮，蓝紫光污染，所有画面同一光位，空泛电影感，无剧情依据的服装和道具变化"
+}

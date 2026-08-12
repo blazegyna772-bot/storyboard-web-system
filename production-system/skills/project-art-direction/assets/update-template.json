@@ -1,0 +1,20 @@
+{
+  "schema_version": "project-art-direction/v1",
+  "artifact_type": "update_candidate",
+  "project_id": "",
+  "prior_context": {"current_art_direction_ref": "", "episode_ids": []},
+  "current_source": {
+    "task_id": "",
+    "screenplay_manifest_ref": "",
+    "screenplay_analysis_ref": "",
+    "project_parameters_ref": "",
+    "episode_ids": [],
+    "user_requirements": "",
+    "style_library_manifest_ref": ""
+  },
+  "art_direction_brief_update": null,
+  "style_selection_updates": [],
+  "custom_style_package_updates": [],
+  "conflicts_with_prior": [],
+  "issues": []
+}

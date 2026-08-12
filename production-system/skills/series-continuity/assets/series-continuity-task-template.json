@@ -1,0 +1,23 @@
+{
+  "task_id": "RUN-series-continuity-001",
+  "project_id": "project-id",
+  "mode": "initial",
+  "project_root": "projects/project-id",
+  "prior_context": {"episode_ids": [], "scene_ids": [], "continuity_sheet_ref": ""},
+  "current_scope": {
+    "episode_ids": ["EP01"],
+    "scene_ids": ["EP01-SC01"],
+    "screenplay_files": ["screenplay/EP01.txt"],
+    "screenplay_manifest_ref": "screenplay/manifest.json"
+  },
+  "asset_catalog_ref": "assets/asset-catalog.json",
+  "user_requirements": "",
+  "revision": {"revision_scene_ids": [], "reason": "", "evidence_refs": []},
+  "session_plan": {
+    "strategy": "sequential_scan_with_independent_verification",
+    "phase_order": ["sequential-scan", "verification"],
+    "checkpoint_by_episode": true,
+    "shared_work_dir": "runs/series-continuity/work"
+  },
+  "output_candidate_ref": "runs/series-continuity/candidate.json"
+}

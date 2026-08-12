@@ -1,0 +1,10 @@
+{
+  "schema_version": "art-style-package/v1",
+  "package_id": "ART-SCENE-3D-GUOMAN-OTOME",
+  "name": "3D 国漫乙女场景资产",
+  "scope": "scene_asset",
+  "status": "trial",
+  "design_rules": "先建立可重复使用的空间结构、入口、动线和尺度，再设计灯光、陈设和氛围。建筑与家具材料保持真实触感，装饰服务时代、地域、阶层和人物关系。场景资产图应清楚呈现主要空间关系，不用镜头特效掩盖结构。",
+  "prompt_prefix": "3D Chinese animation environment design, otome drama atmosphere, coherent reusable architecture, clear entrances and circulation, realistic material response, layered practical lighting, production-ready spatial detail, readable depth",
+  "avoid": "只有气氛没有空间结构，蓝紫霓虹泛滥，材质全部同质化发亮，家具尺度错误，过密装饰阻断动线，概念草图式模糊背景"
+}

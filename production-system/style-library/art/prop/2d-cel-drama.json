@@ -1,0 +1,10 @@
+{
+  "schema_version": "art-style-package/v1",
+  "package_id": "ART-PROP-2D-CEL-DRAMA",
+  "name": "2D 赛璐璐短剧道具资产",
+  "scope": "prop_asset",
+  "status": "trial",
+  "design_rules": "以功能轮廓、握持尺度和少量关键纹样保证道具在小画面中可识别。正背侧结构统一，颜色块与角色和阵营体系协调；只有剧情关键结构使用额外细节。",
+  "prompt_prefix": "2D cel animation prop sheet, clear functional silhouette, controlled linework and cel shading, readable scale and mechanism, consistent orthographic structure, production-ready color blocks",
+  "avoid": "细节密度超过角色，轮廓无法识别，透视结构互相矛盾，复杂渐变金属，随机发光纹样，道具尺寸与手部不匹配"
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": "art-style-package/v1",
+  "package_id": "ART-CHAR-3D-GUOMAN-OTOME",
+  "name": "3D 国漫乙女人物资产",
+  "scope": "character_asset",
+  "status": "trial",
+  "design_rules": "成年写实比例与乙女向精修并存，面部骨相、五官间距和身份气质优先于装饰堆叠。服装轮廓先区分角色身份和阶段，再用可制作的面料、结构、配饰和磨损补足细节。三视图、半身或全身资产保持同一骨相、发型结构、服装层次和稳定识别色。",
+  "prompt_prefix": "3D Chinese animation character design, otome game character appeal, realistic adult proportions, refined facial anatomy, clean silhouette, production-ready costume construction, physically plausible fabric and accessories, controlled material detail, consistent identity",
+  "avoid": "幼态大头比例，塑料皮肤，过度网红妆，服装纹样无结构堆叠，同一角色骨相漂移，不可制作的悬浮配饰"
+}

@@ -9,6 +9,7 @@ import {
   Menu,
   Moon,
   Package,
+  PackageCheck,
   PanelRightOpen,
   Scissors,
   Sun,
@@ -21,6 +22,7 @@ import type { BackendImageTask, BackendLlmLog } from "../lib/backendStatusApi";
 import { getBackendPromptTitle } from "../lib/promptStageCopy";
 import type { ScriptAnalysis } from "../lib/storyboard";
 import type { StoryWorkflowNodeId, StoryWorkflowState } from "../lib/storyWorkflowApi";
+import type { SeriesPipelineState } from "../lib/agentRuntimeApi";
 import { asArray } from "../lib/valueFormat";
 import type { StoryboardProject } from "../lib/projectStore";
 
@@ -71,7 +73,7 @@ export function TopBar({
         <span>{metrics.episodeCount} 集</span>
         <span>{metrics.sceneCount} 场次</span>
         <span>{metrics.assetCount} 资产</span>
-        <span>{metrics.videoBlockCount} 视频块</span>
+        <span>{metrics.videoBlockCount} 剧本块</span>
       </div>
       <RunningTaskStrip tasks={runningTasks} />
       <StatusBar hasDraftChanges={hasDraftChanges} lastGeneratedAt={lastGeneratedAt} />
@@ -89,7 +91,12 @@ export function TopBar({
   );
 }
 
-export function buildTopMetrics(analysis: ScriptAnalysis, bundle: AssetReviewBundle, workflow: StoryWorkflowState | null): TopMetrics {
+export function buildTopMetrics(
+  analysis: ScriptAnalysis,
+  bundle: AssetReviewBundle,
+  workflow: StoryWorkflowState | null,
+  seriesPipeline: SeriesPipelineState | null = null,
+): TopMetrics {
   const normalizedBundle = normalizeAssetReviewBundle(bundle);
   const assetCount = new Set(
     Object.values(normalizedBundle.trueSources)
@@ -98,12 +105,15 @@ export function buildTopMetrics(analysis: ScriptAnalysis, bundle: AssetReviewBun
       .filter(Boolean),
   ).size;
   const storyMapOutput = workflow?.artifacts.story_map?.output;
-  const chapterCount = asArray(storyMapOutput?.chapter_map).length;
+  const legacyChapterCount = asArray(storyMapOutput?.chapter_map).length;
+  const hasFormalScreenplay = seriesPipeline?.stages["series-screenplay"].formal === true;
+  const hasFormalAssets = seriesPipeline?.stages["series-assets"].formal === true;
+  const hasFormalContinuity = seriesPipeline?.stages["series-continuity"].formal === true;
   return {
-    chapterCount,
-    episodeCount: analysis.episodes.length,
-    sceneCount: (workflow?.episodes ?? []).reduce((sum, episode) => sum + episode.scenes.length, 0),
-    assetCount,
+    chapterCount: hasFormalScreenplay ? seriesPipeline.source.chapterCount : legacyChapterCount,
+    episodeCount: seriesPipeline?.source.episodeCount ?? analysis.episodes.length,
+    sceneCount: hasFormalContinuity ? seriesPipeline.source.sceneCount : (workflow?.episodes ?? []).reduce((sum, episode) => sum + episode.scenes.length, 0),
+    assetCount: hasFormalAssets ? seriesPipeline.source.assetCount : assetCount,
     videoBlockCount: workflow?.videoBlockCount ?? 0,
   };
 }
@@ -199,14 +209,10 @@ export function AppNav({
   hasPendingScriptCheck: boolean;
 }) {
   const items = [
-    { id: "projects", label: "项目管理", icon: <FolderKanban size={18} /> },
-    { id: "script", label: "剧本校验", icon: <FileText size={18} /> },
-    { id: "planning", label: "剧本统筹", icon: <Layers3 size={18} /> },
-    { id: "assets", label: "资产审阅", icon: <Package size={18} /> },
-    { id: "storyboard", label: "分镜统筹", icon: <Scissors size={18} /> },
-    { id: "video", label: "视频生成", icon: <Film size={18} /> },
-    { id: "tasks", label: "任务记录", icon: <Terminal size={18} /> },
-    { id: "pipeline", label: "流程配置", icon: <ClipboardList size={18} /> },
+    { id: "projects", group: "项目", label: "项目中心", icon: <FolderKanban size={18} /> },
+    { id: "series", group: "全集", label: "全集工作区", icon: <Layers3 size={18} /> },
+    { id: "tasks", group: "系统", label: "任务记录", icon: <Terminal size={18} /> },
+    { id: "pipeline", group: "系统", label: "流程配置", icon: <ClipboardList size={18} /> },
   ];
 
   return (
@@ -216,20 +222,22 @@ export function AppNav({
         {!isCollapsed && <span>收起</span>}
       </button>
       <div className="nav-list">
-        {items.map((item) => {
-          const requiresScriptTruth = ["planning", "assets", "storyboard", "video"].includes(item.id);
+        {items.map((item, index) => {
+          const requiresScriptTruth = ["planning", "assets", "storyboard", "video", "deployment"].includes(item.id);
           const isLocked = (requiresScriptTruth && !isScriptTruthReady) || (hasPendingScriptCheck && item.id !== "script");
           return (
-            <button
-              key={item.id}
-              className={activePage === item.id ? "active" : ""}
-              onClick={() => setActivePage(item.id)}
-              title={isLocked ? hasPendingScriptCheck ? "请先采用或忽略当前校检结果" : "请先在剧本校检中确认后续真源" : item.label}
-              disabled={isLocked}
-            >
-              {item.icon}
-              {!isCollapsed && <span>{item.label}</span>}
-            </button>
+            <div className="nav-group-item" key={item.id}>
+              {(index === 0 || items[index - 1].group !== item.group) && <span className="nav-group-label">{!isCollapsed ? item.group : ""}</span>}
+              <button
+                className={activePage === item.id ? "active" : ""}
+                onClick={() => setActivePage(item.id)}
+                title={isLocked ? hasPendingScriptCheck ? "请先采用或忽略当前校检结果" : "请先在剧本校检中确认后续真源" : item.label}
+                disabled={isLocked}
+              >
+                {item.icon}
+                {!isCollapsed && <span>{item.label}</span>}
+              </button>
+            </div>
           );
         })}
       </div>

@@ -24,6 +24,23 @@
 |---|---|
 | [资产使用索引改造方案](./asset-usage-index-plan.md) | **未实施**，不代表当前运行逻辑 |
 | [Agent 上下文包研究](./agent-context-pack-plan.md) | **历史研究草案**，不代表 `v0.2.0` 架构 |
+| [全集阶段框架逻辑 v0.2](./series-stage-framework-v0.2.md) | **待复审**，已收敛第一阶段全部人工反馈；不包含 Agent/Skill 正文和字段规范 |
+| [剧本分析师全集部分 v0.3](./screenplay-analyst-series-review-v0.3.md) | **待复核**，使用《我的女友是只猫》40 集示例，定义完整梗概、人物、融合式分集、章节与增量更新 |
+| [剧本分析中文审核示例 v0.3](./screenplay-analysis-human-review-example-v0.3.md) | **本轮主要审核入口**，由结构化示例生成，不需要阅读 JSON 或英文字段 |
+| [剧本分析字段写作规范](../production-system/skills/screenplay-analysis/references/field-writing-guide.md) | **待复核**，逐字段说明写什么、禁止写什么和完成判定 |
+| [导演 Agent 全集部分 v0.2](./director-series-review-v0.2.md) | **待复核**，合并导演与摄影风格包，取消独立表演包，并明确真实下游消费路线 |
+| [项目导演定调中文审核示例 v0.2](./project-direction-human-review-example-v0.2.md) | **本轮主要审核入口**，按全剧默认、阶段切换和执行边界展示可执行导演指导 |
+| [项目导演定调字段写作规范](../production-system/skills/project-direction/references/field-writing-guide.md) | **待复核**，逐项说明总指导、唯一生效风格包、项目专用包和增量更新怎样写 |
+| [美术指导 Agent 全集定调部分 v0.1](./art-director-series-review-v0.1.md) | **待复核**，定义项目美术总指导、四类独立风格选择、项目专用包与真实下游消费路线 |
+| [项目美术定调中文审核示例 v0.1](./project-art-direction-human-review-example-v0.1.md) | **本轮主要审核入口**，用《我的女友是只猫》展示总指导、四类风格包和增量更新 |
+| [项目美术定调字段写作规范](../production-system/skills/project-art-direction/references/field-writing-guide.md) | **待复核**，说明总指导、四类装配范围、项目关键词、参考图和增量更新怎样写 |
+| [导演 Agent 全集部分 v0.1](./director-series-review-v0.1.md) | **历史审核稿**，已被 v0.2 取代 |
+| [项目导演定调中文审核示例 v0.1](./project-direction-human-review-example-v0.1.md) | **历史示例**，已被 v0.2 取代 |
+| [剧本分析师全集部分 v0.2](./screenplay-analyst-series-review-v0.2.md) | **历史审核稿**，已被 v0.3 取代 |
+| [剧本分析中文审核示例 v0.2](./screenplay-analysis-human-review-example-v0.2.md) | **历史示例**，已被 v0.3 取代 |
+| [剧本分析师全集部分 v0.1](./screenplay-analyst-series-review-v0.1.md) | **历史审核稿**，已被 v0.2 取代 |
+| [全集阶段框架逻辑 v0.1](./series-stage-framework-v0.1.md) | **历史审核稿**，已被 v0.2 取代 |
+| [第二套 Agent 编排研究与调整方案](./qiying-agent-orchestration-review.md) | **历史草案**，已被后续最高级总述取代，不作为实现依据 |
 | [决策记录](./decisions.md) | 按时间保留；被替代的决策已明确标记 |
 
 ## `v0.2.0` 当前定位

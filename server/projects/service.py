@@ -179,6 +179,30 @@ def read_project_script(base: Path) -> str:
     return ""
 
 
+def read_project_analysis(base: Path, options: dict[str, Any] | None) -> dict[str, Any]:
+    episodes_dir = base / "input" / "episodes"
+    episodes = []
+    for episode_file in sorted(episodes_dir.glob("*.txt"), key=lambda path: path.name):
+        source_text = normalize_episode_text(episode_file.read_text(encoding="utf-8"))
+        title = next((line.strip() for line in source_text.splitlines() if line.strip()), episode_file.stem)
+        episodes.append({
+            "episodeId": episode_file.stem,
+            "title": title,
+            "logline": "",
+            "sourceText": source_text,
+            "characterCount": len(source_text),
+            "assets": [],
+            "shots": [],
+            "prompts": [],
+        })
+    return {
+        "totalCharacters": sum(episode["characterCount"] for episode in episodes),
+        "options": options or {},
+        "episodes": episodes,
+        "warnings": [],
+    }
+
+
 def read_project_by_folder(root_path: Path, folder_name: str, include_script: bool) -> StoryboardProject | None:
     base = root_path / folder_name
     manifest = read_json(base / "project.json", None)
@@ -196,7 +220,7 @@ def read_project_by_folder(root_path: Path, folder_name: str, include_script: bo
     manifest.setdefault("owner", "")
     manifest.setdefault("status", "制作中")
     manifest.setdefault("coverImage", "")
-    manifest["analysis"] = empty_analysis(manifest.get("options"))
+    manifest["analysis"] = read_project_analysis(base, manifest.get("options")) if include_script else empty_analysis(manifest.get("options"))
     manifest["stats"] = build_project_stats(base)
     manifest.setdefault("options", {})
     return StoryboardProject(**manifest)
@@ -251,36 +275,57 @@ def migrate_legacy_project_manifest(base: Path, manifest: dict[str, Any]) -> dic
     return migrated
 
 
-def build_project_stats(base: Path) -> dict[str, int]:
+def build_project_stats(base: Path) -> dict[str, Any]:
     episode_files = sorted((base / "input" / "episodes").glob("*.txt"))
     episode_texts = [path.read_text(encoding="utf-8").strip() for path in episode_files]
+    episode_panel_counts = {path.stem: 0 for path in episode_files}
     total_characters = len("\n".join(text for text in episode_texts if text))
     asset_ids: set[str] = set()
-    for kind in ("characters", "scenes", "props"):
-        rows = read_json(base / "true_sources" / f"{kind}.json", [])
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if not isinstance(row, dict):
+    formal_catalog = read_json(base / "artifacts" / "series" / "asset-catalog.json", {})
+    formal_assets = formal_catalog.get("assets") if isinstance(formal_catalog, dict) else None
+    if isinstance(formal_assets, dict):
+        for kind in ("characters", "scenes", "props"):
+            for row in formal_assets.get(kind) or []:
+                if isinstance(row, dict) and str(row.get("asset_id") or "").strip():
+                    asset_ids.add(str(row["asset_id"]).strip())
+    else:
+        for kind in ("characters", "scenes", "props"):
+            rows = read_json(base / "true_sources" / f"{kind}.json", [])
+            if not isinstance(rows, list):
                 continue
-            asset_id = str(row.get("asset_id") or row.get("id") or "").strip()
-            if asset_id:
-                asset_ids.add(asset_id)
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                asset_id = str(row.get("asset_id") or row.get("id") or "").strip()
+                if asset_id:
+                    asset_ids.add(asset_id)
 
-    shot_count = 0
+    # Keep a useful fallback for older projects that only have storyboard-design
+    # artifacts, then let the formal panel documents override each episode.
     storyboard_dir = base / "artifacts" / "story_workflow" / "storyboard_design"
     for path in storyboard_dir.glob("*.json") if storyboard_dir.exists() else []:
         if path.name.endswith(".meta.json"):
             continue
         artifact = read_json(path, {})
         blocks = artifact.get("video_blocks") if isinstance(artifact, dict) else None
-        shot_count += len(blocks) if isinstance(blocks, list) else 0
+        episode_id = path.stem.split("_", 1)[0]
+        episode_panel_counts[episode_id] = episode_panel_counts.get(episode_id, 0) + (len(blocks) if isinstance(blocks, list) else 0)
+
+    formal_panels_dir = base / "artifacts" / "episode_panels"
+    for path in formal_panels_dir.glob("*.json") if formal_panels_dir.exists() else []:
+        document = read_json(path, {})
+        panels = document.get("panels") if isinstance(document, dict) else None
+        if isinstance(panels, list):
+            episode_panel_counts[path.stem] = len(panels)
+
+    shot_count = sum(episode_panel_counts.values())
 
     return {
         "episodeCount": len(episode_files),
         "assetCount": len(asset_ids),
         "shotCount": shot_count,
         "totalCharacters": total_characters,
+        "episodePanelCounts": episode_panel_counts,
     }
 
 

@@ -1,0 +1,22 @@
+{
+  "schema_version": "0.1",
+  "project_id": "PROJECT_ID",
+  "source_history": [
+    {
+      "episode_ids": ["EP01"],
+      "screenplay_files": ["screenplay/EP01.txt"],
+      "applied_candidate_ref": "runs/asset-extraction/candidate.json"
+    }
+  ],
+  "assets": {
+    "characters": [],
+    "scenes": [],
+    "props": []
+  },
+  "confirmation": {
+    "status": "confirmed",
+    "confirmed_by": "USER_ID",
+    "confirmed_at": "2026-01-01T00:00:00Z"
+  }
+}
+

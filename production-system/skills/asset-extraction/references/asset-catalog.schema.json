@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qiying.local/schemas/asset-catalog.schema.json",
+  "title": "全集正式资产目录",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "project_id", "source_history", "assets", "confirmation"],
+  "properties": {
+    "schema_version": {"const": "0.1"},
+    "project_id": {"type": "string", "minLength": 1},
+    "source_history": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["episode_ids", "screenplay_files", "applied_candidate_ref"],
+        "properties": {
+          "episode_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+          "screenplay_files": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+          "applied_candidate_ref": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "assets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["characters", "scenes", "props"],
+      "properties": {
+        "characters": {"type": "array", "items": {"$ref": "https://qiying.local/schemas/asset-types.schema.json#/$defs/character_asset"}},
+        "scenes": {"type": "array", "items": {"$ref": "https://qiying.local/schemas/asset-types.schema.json#/$defs/scene_asset"}},
+        "props": {"type": "array", "items": {"$ref": "https://qiying.local/schemas/asset-types.schema.json#/$defs/prop_asset"}}
+      }
+    },
+    "confirmation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "confirmed_by", "confirmed_at"],
+      "properties": {
+        "status": {"const": "confirmed"},
+        "confirmed_by": {"type": "string", "minLength": 1},
+        "confirmed_at": {"type": "string", "format": "date-time"}
+      }
+    }
+  }
+}
+

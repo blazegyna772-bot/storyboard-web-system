@@ -1,0 +1,10 @@
+{
+  "schema_version": "art-style-package/v1",
+  "package_id": "ART-CHAR-2D-CEL-DRAMA",
+  "name": "2D 赛璐璐短剧人物资产",
+  "scope": "character_asset",
+  "status": "trial",
+  "design_rules": "使用清楚成年比例、稳定线型和少量可控色阶建立高复用人物。脸型、发型外轮廓和服装大形承担主要识别，阴影块服务体积而不切碎五官。配饰数量受控，保证多角度和多表情可稳定复现。",
+  "prompt_prefix": "2D cel animation character sheet, mature short-drama proportions, stable clean linework, controlled cel shading, readable facial structure, distinct silhouette, production-ready costume shapes, consistent color design",
+  "avoid": "幼态大头，线条粗细随机，半写实与Q版混杂，渐变阴影过多，发丝碎裂，服装细节无法多角度复现，角色间脸型同质化"
+}

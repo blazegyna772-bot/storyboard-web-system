@@ -78,6 +78,9 @@ class WorkflowArtifact(BaseModel):
     output: dict[str, Any] = Field(default_factory=dict)
     rawText: str = ""
     error: str = ""
+    reviewStatus: Literal["unreviewed", "confirmed", "stale"] = "unreviewed"
+    confirmedAt: str = ""
+    reviewNote: str = ""
 
 
 class WorkflowSceneRef(BaseModel):
@@ -126,6 +129,14 @@ class RunWorkflowAllBody(BaseModel):
 class UpdateWorkflowArtifactBody(BaseModel):
     output: dict[str, Any] = Field(default_factory=dict)
     rawText: str = ""
+    chapterId: str | None = None
+    episodeId: str | None = None
+    sceneId: str | None = None
+
+
+class ReviewWorkflowArtifactBody(BaseModel):
+    confirmed: bool = True
+    note: str = ""
     chapterId: str | None = None
     episodeId: str | None = None
     sceneId: str | None = None

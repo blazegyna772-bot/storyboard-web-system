@@ -11,6 +11,22 @@ from server.storage.json_io import read_json, write_json
 
 
 class ProjectSummaryTests(unittest.TestCase):
+    def test_project_stats_prefers_formal_series_asset_catalog(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            write_json(base / "true_sources" / "characters.json", [{"asset_id": "OLD-01"}])
+            write_json(base / "artifacts" / "series" / "asset-catalog.json", {
+                "assets": {
+                    "characters": [{"asset_id": "CHAR-01"}, {"asset_id": "CHAR-02"}],
+                    "scenes": [{"asset_id": "SCENE-01"}],
+                    "props": [],
+                }
+            })
+
+            stats = build_project_stats(base)
+
+            self.assertEqual(stats["assetCount"], 3)
+
     def test_project_stats_count_asset_subjects_instead_of_versions(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             base = Path(temp_dir)
@@ -23,6 +39,23 @@ class ProjectSummaryTests(unittest.TestCase):
             stats = build_project_stats(base)
 
             self.assertEqual(stats["assetCount"], 2)
+
+    def test_project_stats_prefer_formal_episode_panels_and_report_per_episode(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            (base / "input" / "episodes").mkdir(parents=True)
+            (base / "input" / "episodes" / "EP01.txt").write_text("第一集", encoding="utf-8")
+            write_json(base / "artifacts" / "story_workflow" / "storyboard_design" / "EP01_SC01.json", {
+                "video_blocks": [{"block_id": "VB01"}],
+            })
+            write_json(base / "artifacts" / "episode_panels" / "EP01.json", {
+                "panels": [{"panelId": "P01"}, {"panelId": "P02"}],
+            })
+
+            stats = build_project_stats(base)
+
+            self.assertEqual(stats["shotCount"], 2)
+            self.assertEqual(stats["episodePanelCounts"], {"EP01": 2})
 
     def test_summary_excludes_heavy_fields_and_keeps_counts(self):
         project = StoryboardProject(
@@ -83,7 +116,37 @@ class ProjectSummaryTests(unittest.TestCase):
             self.assertEqual(manifest["stats"]["totalCharacters"], 6)
             self.assertIsNotNone(loaded)
             self.assertEqual(loaded.script, "第1集\n正文")
-            self.assertEqual(loaded.analysis["episodes"], [])
+            self.assertEqual(len(loaded.analysis["episodes"]), 1)
+            self.assertEqual(loaded.analysis["episodes"][0]["episodeId"], "EP01")
+            self.assertEqual(loaded.analysis["episodes"][0]["sourceText"], "第1集\n正文")
+
+    def test_loaded_multi_episode_project_can_be_saved_without_collapsing_boundaries(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            project = StoryboardProject(
+                projectId="PRJ-ROUNDTRIP",
+                name="分集往返",
+                folderName="roundtrip",
+                updatedAt="2026-07-25T00:00:00+08:00",
+                options={"aspectRatio": "9:16"},
+                analysis={
+                    "episodes": [
+                        {"episodeId": "EP01", "sourceText": "第一集\n正文一"},
+                        {"episodeId": "EP02", "sourceText": "第二集\n正文二"},
+                    ],
+                },
+            )
+
+            write_project(root, project)
+            loaded = read_project_by_folder(root, "roundtrip", include_script=True)
+            self.assertIsNotNone(loaded)
+            loaded.options["aspectRatio"] = "16:9"
+            write_project(root, loaded)
+
+            stored = sorted((root / "roundtrip" / "input" / "episodes").glob("*.txt"))
+            self.assertEqual([path.name for path in stored], ["EP01.txt", "EP02.txt"])
+            self.assertEqual(stored[0].read_text(encoding="utf-8"), "第一集\n正文一")
+            self.assertEqual(stored[1].read_text(encoding="utf-8"), "第二集\n正文二")
 
     def test_episode_files_drop_all_blank_lines_before_storage(self):
         with tempfile.TemporaryDirectory() as temp_dir:

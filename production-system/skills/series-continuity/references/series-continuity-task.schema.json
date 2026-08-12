@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://qiying.local/schemas/series-continuity-task.schema.json",
+  "title": "全集顺场任务",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["task_id", "project_id", "mode", "project_root", "prior_context", "current_scope", "asset_catalog_ref", "user_requirements", "revision", "session_plan", "output_candidate_ref"],
+  "properties": {
+    "task_id": {"type": "string", "minLength": 1},
+    "project_id": {"type": "string", "minLength": 1},
+    "mode": {"enum": ["initial", "incremental", "revision"]},
+    "project_root": {"type": "string", "minLength": 1},
+    "prior_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["episode_ids", "scene_ids", "continuity_sheet_ref"],
+      "properties": {
+        "episode_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}$"}},
+        "scene_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}-SC[0-9]{2,}$"}},
+        "continuity_sheet_ref": {"type": "string"}
+      }
+    },
+    "current_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["episode_ids", "scene_ids", "screenplay_files", "screenplay_manifest_ref"],
+      "properties": {
+        "episode_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}$"}},
+        "scene_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}-SC[0-9]{2,}$"}},
+        "screenplay_files": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "screenplay_manifest_ref": {"type": "string", "minLength": 1}
+      }
+    },
+    "asset_catalog_ref": {"type": "string", "minLength": 1},
+    "user_requirements": {"type": "string"},
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision_scene_ids", "reason", "evidence_refs"],
+      "properties": {
+        "revision_scene_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}-SC[0-9]{2,}$"}},
+        "reason": {"type": "string"},
+        "evidence_refs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "session_plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy", "phase_order", "checkpoint_by_episode", "shared_work_dir"],
+      "properties": {
+        "strategy": {"const": "sequential_scan_with_independent_verification"},
+        "phase_order": {
+          "type": "array",
+          "prefixItems": [{"const": "sequential-scan"}, {"const": "verification"}],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "checkpoint_by_episode": {"const": true},
+        "shared_work_dir": {"type": "string", "minLength": 1}
+      }
+    },
+    "output_candidate_ref": {"type": "string", "minLength": 1}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"const": "initial"}}},
+      "then": {
+        "properties": {
+          "prior_context": {"properties": {"episode_ids": {"maxItems": 0}, "scene_ids": {"maxItems": 0}, "continuity_sheet_ref": {"maxLength": 0}}},
+          "revision": {"properties": {"revision_scene_ids": {"maxItems": 0}, "reason": {"maxLength": 0}, "evidence_refs": {"maxItems": 0}}}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"mode": {"const": "incremental"}}},
+      "then": {
+        "properties": {
+          "prior_context": {"properties": {"episode_ids": {"minItems": 1}, "scene_ids": {"minItems": 1}, "continuity_sheet_ref": {"minLength": 1}}},
+          "revision": {"properties": {"revision_scene_ids": {"maxItems": 0}, "reason": {"maxLength": 0}, "evidence_refs": {"maxItems": 0}}}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"mode": {"const": "revision"}}},
+      "then": {
+        "properties": {
+          "prior_context": {"properties": {"episode_ids": {"minItems": 1}, "scene_ids": {"minItems": 1}, "continuity_sheet_ref": {"minLength": 1}}},
+          "revision": {"properties": {"revision_scene_ids": {"minItems": 1}, "reason": {"minLength": 1}, "evidence_refs": {"minItems": 1}}}
+        }
+      }
+    }
+  ]
+}

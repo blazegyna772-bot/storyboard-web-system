@@ -6,7 +6,9 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from server.assets.models import AssetImageGenerateRequest, AssetPromptGenerateRequest, AssetReviewBundle
+from server.assets.models import AssetImageGenerateRequest, AssetProductionSaveRequest, AssetPromptGenerateRequest, AssetReviewBundle, AssetUsageSuggestRequest, EpisodeAssetCompileRequest, SeriesAssetCatalogSaveRequest
+from server.assets.production import compile_episode_asset_snapshot, read_asset_production_slice, save_asset_production_documents, suggest_episode_asset_usage
+from server.assets.series_catalog import read_series_asset_catalog, save_series_asset_catalog
 from server.assets.service import delete_asset_candidate_image, extract_chapter_asset_records, generate_asset_image, generate_character_asset_prompts, get_asset_image_path, read_asset_bundle, select_asset_image_and_confirm, store_asset_image, write_asset_bundle
 from server.image_providers.service import ImageProviderError
 from server.projects.service import require_active_root
@@ -52,6 +54,80 @@ async def save_project_assets(project_id: str, bundle: AssetReviewBundle):
     try:
         root = require_active_root()
         return write_asset_bundle(root, project_id, bundle).model_dump()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+
+@router.get("/series-catalog")
+async def get_series_asset_catalog(project_id: str):
+    try:
+        return read_series_asset_catalog(require_active_root(), project_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="正式资产目录尚未生成")
+
+
+@router.put("/series-catalog")
+async def put_series_asset_catalog(project_id: str, body: SeriesAssetCatalogSaveRequest):
+    try:
+        return save_series_asset_catalog(
+            require_active_root(),
+            project_id,
+            body.assets,
+            body.revision,
+            body.changeNote,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409 if "已被其他修改" in str(exc) else 400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="正式资产目录尚未生成")
+
+
+@router.get("/production")
+async def get_project_asset_production(project_id: str, episodeId: str = ""):
+    try:
+        root = require_active_root()
+        return read_asset_production_slice(root, project_id, episodeId)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+
+@router.put("/production")
+async def save_project_asset_production(project_id: str, body: AssetProductionSaveRequest):
+    try:
+        root = require_active_root()
+        return save_asset_production_documents(
+            root,
+            project_id,
+            body.usageAssignments,
+            body.stateEvents,
+            body.episodeId,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+
+@router.post("/production/compile")
+async def compile_project_episode_assets(project_id: str, body: EpisodeAssetCompileRequest):
+    try:
+        root = require_active_root()
+        return compile_episode_asset_snapshot(root, project_id, body.episodeId)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+
+@router.post("/production/suggest")
+async def suggest_project_episode_assets(project_id: str, body: AssetUsageSuggestRequest):
+    try:
+        root = require_active_root()
+        return suggest_episode_asset_usage(root, project_id, body.episodeId)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except FileNotFoundError:

@@ -1,0 +1,52 @@
+{
+  "schema_version": "project-art-direction/v1",
+  "artifact_type": "current",
+  "project_id": "PRJ-MY-GIRLFRIEND-IS-A-CAT",
+  "series_title": "我的女友是只猫",
+  "source_history": [
+    {
+      "task_id": "TASK-ART-DIRECTION-INITIAL-001",
+      "screenplay_manifest_ref": "screenplay/my-girlfriend-is-a-cat/EP01-EP40-manifest.json",
+      "screenplay_analysis_ref": "analysis/screenplay/current.json",
+      "project_parameters_ref": "project/settings/locked.json",
+      "episode_ids": ["EP01", "EP02", "EP03", "EP04", "EP05", "EP06", "EP07", "EP08", "EP09", "EP10", "EP11", "EP12", "EP13", "EP14", "EP15", "EP16", "EP17", "EP18", "EP19", "EP20", "EP21", "EP22", "EP23", "EP24", "EP25", "EP26", "EP27", "EP28", "EP29", "EP30", "EP31", "EP32", "EP33", "EP34", "EP35", "EP36", "EP37", "EP38", "EP39", "EP40"],
+      "user_requirements": "采用适合欧美女性受众的 3D 国漫乙女质感。现代纽约必须可信，异族世界以克制的纹章、材质和光色渗入现实，不做满屏魔法霓虹。",
+      "style_library_manifest_ref": "production-system/style-library/art-manifest.json"
+    }
+  ],
+  "art_direction_brief": "【全剧视觉底板】以可信的现代纽约和 Blackwood 豪门秩序作为现实底板，再用月光银蓝、黑曜石、克制暗金、暗绿追踪纹和猫狼纹章建立隐藏异族层。人物保持成年乙女向骨相和写实比例，身份差异优先通过轮廓、面料、工艺与稳定识别色表达；异族元素只在剧情允许时显露，不能把所有城市、服装和家具统一魔法化。\n\n【人物设计准则】同一族群与明确亲属可以共享受控的骨相或纹章语汇，但不能做成同一张脸；阵营、阶层和人物阶段优先通过轮廓、妆发、服装结构、主材质和识别色区分。每个稳定人物版本的设计描述必须足以复现骨相气质、发型轮廓、服装层级和稳定佩戴物。凡剧情需要发现、抓取、摘下或遮藏的穿戴物，必须记录固定位置、实际尺度、主要露出方向和互动条件；猫耳、尾巴、金色狼眼和完整王室纹章只按剧情允许的状态或版本出现。\n\n【场景设计准则】先建立可复用的空间结构，再补灯光和气氛。主要场景设计必须说明入口出口、功能分区、主行动路线、可见与遮挡关系、公共或私密属性，以及与相邻空间的连接；豪门、商业、安全屋和异族仪式空间分别用尺度、秩序、材料与安保逻辑表达，不只靠颜色区分。剧本中的追逐、窥视、封锁、躲藏或公开对峙必须得到空间结构支持，不能依靠临时镜头角度虚构不存在的通路或私密角落。\n\n【道具设计准则】先保证剧情功能、归属和可交互性，再补装饰。关键道具的设计描述必须说明可读轮廓、实际尺度、材质工艺、机关或文字、纹章归属、握持或佩戴方式和需要支持的剧情动作；承担证据的刻字、裂纹、残片与机关必须在规定距离和方向上可见。同阵营道具共享设计语法，但不能用随机发光和统一镀金代替功能差异。\n\n【阶段变化】EP01-EP18 以 Blackwood 私域为主：深木、黑石、玻璃和克制暗金形成可控秩序，Luna 的月光银蓝与白色毛发成为空间中的异质焦点；Victor 只通过暗绿追踪纹、被篡改纹章和局部冷色污染进入，不提前完整展示敌对阵营体系。\n\nEP19-EP32 从庄园扩展到慈善晚宴、纽约公共空间、安全屋和异族政治信息。公共世界保持现实奢华与现代安保逻辑，猫族月光银与狼族黑金逐步从对立识别色转为可以同框的联盟色；随着 Luna 取得选择权，她的服装轮廓从借穿和隐藏转向主动、利落并能行动的正式造型，但本阶段不提前使用婚礼王后符号。\n\nEP33-EP40 进入枫树林终局、战后疗伤和双族仪式。终局以黑金、月光银和 Victor 的病态暗绿形成三方冲突，权杖、锁链、月光石和纹章必须在复杂动作中保持轮廓与材质可辨；战后逐步减少暗绿和高反差，转入黑、银、白与柔和暗金的关系兑现。公开婚礼与异族私密仪式必须分清，王后纹章只在正式见证后完整出现。\n\n【视觉边界】Luna 隐藏身份时不得无故保留猫耳、尾巴或王室纹章；Ares 的金色狼眼、Luna 的皇室力量和月光石裂纹只能按剧情状态出现。不能把现代纽约做成泛蓝紫赛博城，不能把豪门等同于全场镀金，不能让猫族与狼族共享没有归属逻辑的随机纹样，也不能用发光特效替代道具结构、人物身份和场景空间。",
+  "style_selections": {
+    "character_asset": {
+      "package_ref": "ART-CHAR-3D-GUOMAN-OTOME",
+      "project_keywords": "现代纽约异族豪门，成年乙女向比例，Luna 月光银蓝与柔软白色，Ares 黑曜石与克制暗金，阵营骨相和轮廓可区分",
+      "reference_image_refs": []
+    },
+    "scene_asset": {
+      "package_ref": "PRJ-CAT-HIDDEN-NEW-YORK-SCENE",
+      "project_keywords": "",
+      "reference_image_refs": []
+    },
+    "prop_asset": {
+      "package_ref": "ART-PROP-3D-GUOMAN-OTOME",
+      "project_keywords": "月光银、黑曜石、克制暗金、病态暗绿，猫狼纹章有各自几何语法，关键机关与握持尺度清楚",
+      "reference_image_refs": []
+    },
+    "storyboard_visual": {
+      "package_ref": "ART-STORY-3D-GUOMAN-OTOME",
+      "project_keywords": "竖屏关系短剧，现代纽约现实底板，异族光色克制出现，小屏人物和关键物件优先，连续场景光向与材质稳定",
+      "reference_image_refs": []
+    }
+  },
+  "custom_style_packages": [
+    {
+      "package_id": "PRJ-CAT-HIDDEN-NEW-YORK-SCENE",
+      "name": "现实纽约中的隐藏异族场景",
+      "scope": "scene_asset",
+      "design_rules": "以可识别的纽约街区、现代豪宅、商业空间和安保设施建立现实可信度，先固定建筑结构、入口、动线与社会阶层。异族世界不另建一套泛奇幻城市，而通过门锁、纹章、隐藏材质、月光反应、暗绿追踪污染和少数仪式空间渗入。Blackwood 私域使用深木、黑石、玻璃与克制暗金；Luna 相关空间允许银蓝月光和柔软白色成为局部焦点；Victor 的影响只污染局部，不把整场染绿。",
+      "prompt_prefix": "3D Chinese animation environment, believable contemporary New York architecture, coherent luxury residence and urban public space, clear entrances security routes and social hierarchy, realistic deep wood black stone glass and restrained dark gold, hidden supernatural traces through moon-silver reflections subtle emblems and localized dark-green corruption",
+      "avoid": "泛蓝紫赛博纽约，所有空间宫殿化或镀金，异族符号无处不在，只有雾和光没有建筑结构，场景入口和家具位置漂移，暗绿覆盖整幅画面",
+      "source_package_refs": ["ART-SCENE-3D-GUOMAN-OTOME"]
+    }
+  ],
+  "issues": []
+}

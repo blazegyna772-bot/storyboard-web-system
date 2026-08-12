@@ -1,0 +1,120 @@
+{
+  "schema_version": "series-screenplay-analysis/v1",
+  "artifact_type": "update_candidate",
+  "project_id": "PROJECT_ID",
+  "prior_context": {
+    "current_analysis_ref": "analysis/screenplay-current.json",
+    "episode_ids": ["EP01"]
+  },
+  "current_source": {
+    "task_id": "TASK-2",
+    "screenplay_manifest_ref": "screenplay/manifest.json",
+    "episode_ids": ["EP02"],
+    "project_requirements": "",
+    "official_setting_refs": [],
+    "settings": {"chapter_min_chars": 10000}
+  },
+  "series_analysis_updates": {
+    "full_story_synopsis": {
+      "prior_content": "旧的完整全剧梗概。",
+      "proposed_content": "保留旧结论并融合新增剧情后的完整全剧梗概。",
+      "reason": "新增剧本改变或延伸了全剧剧情。",
+      "source_locations": [
+        {"source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": ""}
+      ]
+    },
+    "core_conflict": {
+      "prior_content": "旧核心矛盾。",
+      "proposed_content": "建议合并后的核心矛盾。",
+      "reason": "仅在新增剧本实际改变核心矛盾时保留此对象，否则删除。",
+      "source_locations": [
+        {"source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": ""}
+      ]
+    },
+    "themes": {
+      "prior_items": ["旧主题"],
+      "proposed_items": ["旧主题", "新增主题"],
+      "reason": "仅在新增剧本形成稳定新主题时保留此对象，否则删除。",
+      "source_locations": [
+        {"source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": ""}
+      ]
+    },
+    "creative_positioning": {
+      "prior_content": {
+        "target_audience": "旧目标受众。",
+        "genre_tone_tags": ["旧类型与调性"],
+        "world_background": "旧世界观背景。"
+      },
+      "proposed_content": {
+        "target_audience": "建议合并后的目标受众。",
+        "genre_tone_tags": ["建议合并后的类型与调性"],
+        "world_background": "建议合并后的世界观背景。"
+      },
+      "reason": "仅在新增剧本实际改变创作定位时保留此对象，否则删除。",
+      "source_locations": [
+        {"source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": ""}
+      ]
+    }
+  },
+  "world_rule_updates": [
+    {
+      "update_type": "new_rule",
+      "rule_name": "新增世界规则",
+      "prior_rule_ref": "",
+      "proposed_rule": {
+        "name": "新增世界规则",
+        "description": "规则内容。",
+        "story_impact": "该规则如何影响新增及后续剧情。",
+        "source_locations": [
+          {"source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": ""}
+        ]
+      },
+      "reason": "新增剧本首次明确该规则。"
+    }
+  ],
+  "character_updates": [
+    {
+      "update_type": "revise_existing",
+      "character_name": "主要人物",
+      "prior_character_ref": "series_analysis.characters[name=主要人物]",
+      "proposed_character": {
+        "name": "主要人物",
+        "aliases": [],
+        "story_positioning": "合并新增信息后的人物定位。",
+        "basic_identity": {
+          "gender": "性别",
+          "apparent_age": "外表年龄",
+          "actual_age": "实际年龄",
+          "species_or_identity": "种族或特殊身份",
+          "occupation_or_status": "职业或地位"
+        },
+        "personality_tags": ["性格标签"],
+        "profile": "保留旧内容并融合新增信息、重要关系后的完整人物小传。",
+        "affiliations": [],
+        "source_locations": [
+          {"source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": ""}
+        ]
+      },
+      "reason": "仅在新增剧本确实增加或改变人物信息时保留此对象，否则删除。"
+    }
+  ],
+  "episode_summaries": [
+    {"episode_id": "EP02", "title": "新增分集标题", "synopsis": "新增分集的融合式剧情梗概。"}
+  ],
+  "chapter_additions": [
+    {"chapter_id": "ARC02", "title": "新增章节", "episode_ids": ["EP02"], "summary": "新增范围的阶段剧情说明。"}
+  ],
+  "conflicts_with_prior": [
+    {
+      "prior_target_ref": "旧结论字段定位",
+      "description": "新增剧本与旧结论的冲突。",
+      "impact": "该冲突影响的后续内容。",
+      "suggested_resolution": "Agent 建议的保守处理方式。",
+      "review_question": "需要用户确认的问题。",
+      "new_evidence": [
+        {"source_ref": "screenplay/EP02.txt", "episode_id": "EP02", "scene_id": "", "summary": "产生冲突的新增证据摘要。"}
+      ]
+    }
+  ],
+  "issues": []
+}

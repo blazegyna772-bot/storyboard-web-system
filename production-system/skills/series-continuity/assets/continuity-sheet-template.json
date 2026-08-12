@@ -1,0 +1,23 @@
+{
+  "schema_version": "0.1",
+  "project_id": "project-id",
+  "scenes": [
+    {
+      "scene_id": "EP01-SC01",
+      "episode_id": "EP01",
+      "scene_order": 1,
+      "scene_title": "原剧本场标题",
+      "script_unit_count": 1,
+      "scene_setting": {
+        "asset_id": "SCENE-0001",
+        "start_version_id": "SCENE-0001-V01",
+        "start_state": {
+          "intrinsic_state": ""
+        },
+        "events": []
+      },
+      "characters": [],
+      "props": []
+    }
+  ]
+}

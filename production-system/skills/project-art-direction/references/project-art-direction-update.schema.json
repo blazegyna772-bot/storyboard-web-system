@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "project-art-direction-update/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "artifact_type", "project_id", "prior_context", "current_source", "art_direction_brief_update", "style_selection_updates", "custom_style_package_updates", "conflicts_with_prior", "issues"],
+  "properties": {
+    "schema_version": {"const": "project-art-direction/v1"},
+    "artifact_type": {"const": "update_candidate"},
+    "project_id": {"type": "string", "minLength": 1},
+    "prior_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["current_art_direction_ref", "episode_ids"],
+      "properties": {
+        "current_art_direction_ref": {"type": "string", "minLength": 1},
+        "episode_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]+$"}}
+      }
+    },
+    "current_source": {"$ref": "#/$defs/source_snapshot"},
+    "art_direction_brief_update": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/text_update"}]},
+    "style_selection_updates": {"type": "array", "items": {"$ref": "#/$defs/style_selection_update"}},
+    "custom_style_package_updates": {"type": "array", "items": {"$ref": "#/$defs/custom_style_package_update"}},
+    "conflicts_with_prior": {"type": "array", "items": {"$ref": "#/$defs/prior_conflict"}},
+    "issues": {"type": "array", "items": {"$ref": "#/$defs/issue"}}
+  },
+  "$defs": {
+    "scope": {"enum": ["character_asset", "scene_asset", "prop_asset", "storyboard_visual"]},
+    "source_location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_ref", "episode_id", "scene_id"],
+      "properties": {
+        "source_ref": {"type": "string", "minLength": 1},
+        "episode_id": {"type": "string"},
+        "scene_id": {"type": "string"}
+      }
+    },
+    "evidence_note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_ref", "episode_id", "scene_id", "summary"],
+      "properties": {
+        "source_ref": {"type": "string", "minLength": 1},
+        "episode_id": {"type": "string"},
+        "scene_id": {"type": "string"},
+        "summary": {"type": "string", "minLength": 1}
+      }
+    },
+    "source_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task_id", "screenplay_manifest_ref", "screenplay_analysis_ref", "project_parameters_ref", "episode_ids", "user_requirements", "style_library_manifest_ref"],
+      "properties": {
+        "task_id": {"type": "string", "minLength": 1},
+        "screenplay_manifest_ref": {"type": "string", "minLength": 1},
+        "screenplay_analysis_ref": {"type": "string", "minLength": 1},
+        "project_parameters_ref": {"type": "string", "minLength": 1},
+        "episode_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]+$"}},
+        "user_requirements": {"type": "string"},
+        "style_library_manifest_ref": {"type": "string", "minLength": 1}
+      }
+    },
+    "style_selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["package_ref", "project_keywords", "reference_image_refs"],
+      "properties": {
+        "package_ref": {"type": "string", "minLength": 1},
+        "project_keywords": {"type": "string"},
+        "reference_image_refs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "custom_style_package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["package_id", "name", "scope", "design_rules", "prompt_prefix", "avoid", "source_package_refs"],
+      "properties": {
+        "package_id": {"type": "string", "pattern": "^PRJ-[A-Z0-9][A-Z0-9-]*$"},
+        "name": {"type": "string", "minLength": 1},
+        "scope": {"$ref": "#/$defs/scope"},
+        "design_rules": {"type": "string", "minLength": 1},
+        "prompt_prefix": {"type": "string", "minLength": 1},
+        "avoid": {"type": "string", "minLength": 1},
+        "source_package_refs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "text_update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prior_content", "proposed_content", "reason", "source_locations"],
+      "properties": {
+        "prior_content": {"type": "string", "minLength": 1},
+        "proposed_content": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "minLength": 1},
+        "source_locations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_location"}}
+      }
+    },
+    "style_selection_update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "prior_selection", "proposed_selection", "reason", "source_locations"],
+      "properties": {
+        "scope": {"$ref": "#/$defs/scope"},
+        "prior_selection": {"$ref": "#/$defs/style_selection"},
+        "proposed_selection": {"$ref": "#/$defs/style_selection"},
+        "reason": {"type": "string", "minLength": 1},
+        "source_locations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_location"}}
+      }
+    },
+    "custom_style_package_update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["update_type", "package_id", "prior_package_ref", "proposed_package", "reason", "source_locations"],
+      "properties": {
+        "update_type": {"enum": ["new_package", "revise_existing"]},
+        "package_id": {"type": "string", "pattern": "^PRJ-[A-Z0-9][A-Z0-9-]*$"},
+        "prior_package_ref": {"type": "string"},
+        "proposed_package": {"$ref": "#/$defs/custom_style_package"},
+        "reason": {"type": "string", "minLength": 1},
+        "source_locations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_location"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"update_type": {"const": "new_package"}}}, "then": {"properties": {"prior_package_ref": {"const": ""}}}},
+        {"if": {"properties": {"update_type": {"const": "revise_existing"}}}, "then": {"properties": {"prior_package_ref": {"minLength": 1}}}}
+      ]
+    },
+    "prior_conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prior_target_ref", "description", "impact", "suggested_resolution", "review_question", "new_evidence"],
+      "properties": {
+        "prior_target_ref": {"type": "string", "minLength": 1},
+        "description": {"type": "string", "minLength": 1},
+        "impact": {"type": "string", "minLength": 1},
+        "suggested_resolution": {"type": "string", "minLength": 1},
+        "review_question": {"type": "string", "minLength": 1},
+        "new_evidence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/evidence_note"}}
+      }
+    },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issue_type", "scope", "description", "impact", "review_question", "source_locations"],
+      "properties": {
+        "issue_type": {"enum": ["requirement_conflict", "ambiguous_art_direction", "source_gap", "project_parameter_conflict", "style_scope_gap"]},
+        "scope": {"type": "string", "minLength": 1},
+        "description": {"type": "string", "minLength": 1},
+        "impact": {"type": "string", "minLength": 1},
+        "review_question": {"type": "string", "minLength": 1},
+        "source_locations": {"type": "array", "items": {"$ref": "#/$defs/source_location"}}
+      }
+    }
+  }
+}

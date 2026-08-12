@@ -23,6 +23,7 @@ export interface ProjectStats {
   assetCount: number;
   shotCount: number;
   totalCharacters: number;
+  episodePanelCounts?: Record<string, number>;
 }
 
 export interface ProjectStoreState {
@@ -76,6 +77,8 @@ export function updateProjectSnapshot(project: StoryboardProject, input: Project
 export function normalizeProjectOptions(options: Partial<AnalysisOptions> | undefined, fallback: AnalysisOptions): AnalysisOptions {
   const targetShotSeconds = Number(options?.targetShotSeconds ?? fallback.targetShotSeconds);
   return {
+    ...fallback,
+    ...options,
     genreProfile: options?.genreProfile || fallback.genreProfile || "都市情感短剧",
     directorProfile: options?.directorProfile || fallback.directorProfile || "强冲突快节奏",
     targetShotSeconds: Number.isFinite(targetShotSeconds) ? targetShotSeconds : 5,

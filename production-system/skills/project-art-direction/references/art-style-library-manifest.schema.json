@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "art-style-library-manifest/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "status", "packages"],
+  "properties": {
+    "schema_version": {"const": "art-style-library-manifest/v1"},
+    "status": {"enum": ["review-draft", "active", "retired"]},
+    "packages": {
+      "type": "array",
+      "minItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["package_id", "name", "scope", "path"],
+        "properties": {
+          "package_id": {"type": "string", "pattern": "^ART-[A-Z0-9][A-Z0-9-]*$"},
+          "name": {"type": "string", "minLength": 1},
+          "scope": {"enum": ["character_asset", "scene_asset", "prop_asset", "storyboard_visual"]},
+          "path": {"type": "string", "minLength": 1}
+        }
+      }
+    }
+  }
+}

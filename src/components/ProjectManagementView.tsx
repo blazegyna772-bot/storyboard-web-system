@@ -37,6 +37,7 @@ export function ProjectManagementView({
   onRefreshRoot,
   onOpenCreateProject,
   onSelectProject,
+  onOpenSeriesWorkspace,
   onRequestDeleteProject,
   onUpdateProjectCover,
   onOptionsChange,
@@ -54,6 +55,7 @@ export function ProjectManagementView({
   onRefreshRoot: () => void;
   onOpenCreateProject: () => void;
   onSelectProject: (projectId: string) => void;
+  onOpenSeriesWorkspace: (projectId: string) => void;
   onRequestDeleteProject: (project: StoryboardProject) => void;
   onUpdateProjectCover: (projectId: string, file: File) => void;
   onOptionsChange: (options: AnalysisOptions) => void;
@@ -127,7 +129,7 @@ export function ProjectManagementView({
     <section className="page-stack">
       <div className="page-header work-header">
         <div>
-          <h2>项目管理</h2>
+          <p className="eyebrow">作品入口</p><h2>项目中心</h2>
         </div>
         <div className="header-actions">
           <button className="primary-button" onClick={onOpenCreateProject}>
@@ -190,6 +192,13 @@ export function ProjectManagementView({
                 >
                   设为当前项目
                 </button>
+                <button
+                  className="project-continue-button"
+                  onClick={() => inspectedProject && onOpenSeriesWorkspace(inspectedProject.projectId)}
+                  disabled={!inspectedProject}
+                >
+                  继续制作
+                </button>
               </div>
             </div>
           </article>
@@ -205,7 +214,7 @@ export function ProjectManagementView({
             <div className="project-detail-metrics">
               <ProjectMetric icon={<Film size={28} />} value={inspectedEpisodeCount} label="集" />
               <ProjectMetric icon={<Layers3 size={28} />} value={inspectedAssetCount} label="资产" />
-              <ProjectMetric icon={<Camera size={28} />} value={inspectedShotCount} label="镜头" />
+              <ProjectMetric icon={<Camera size={28} />} value={inspectedShotCount} label="Panel" />
             </div>
             {isEditingOptions ? (
               <div className="project-options-grid">
@@ -238,11 +247,11 @@ export function ProjectManagementView({
                   </select>
                 </label>
                 <label>
-                  单镜目标秒数
+                  Panel 目标时长上限
                   <input
                     type="number"
                     min="3"
-                    max="12"
+                    max="60"
                     value={options.targetShotSeconds}
                     onChange={(event) => onOptionsChange({ ...options, targetShotSeconds: Number(event.target.value) })}
                   />
@@ -272,7 +281,7 @@ export function ProjectManagementView({
                 </div>
                 <div>
                   <Clock size={17} />
-                  <span>单镜目标秒数</span>
+                  <span>Panel 目标时长上限</span>
                   <strong>{options.targetShotSeconds}</strong>
                 </div>
               </div>
@@ -350,7 +359,7 @@ export function ProjectManagementView({
                   isSelected={project.projectId === inspectedProject?.projectId}
                   displayMode={isCardMode ? "cards" : "list"}
                   onInspectProject={setInspectedProjectId}
-                  onSetActiveProject={onSelectProject}
+                  onOpenProject={onOpenSeriesWorkspace}
                   onRequestDeleteProject={onRequestDeleteProject}
                 />
               ))
@@ -424,7 +433,7 @@ function ProjectListItem({
   isSelected,
   displayMode,
   onInspectProject,
-  onSetActiveProject,
+  onOpenProject,
   onRequestDeleteProject,
 }: {
   project: StoryboardProject;
@@ -432,7 +441,7 @@ function ProjectListItem({
   isSelected: boolean;
   displayMode: "cards" | "list";
   onInspectProject: (projectId: string) => void;
-  onSetActiveProject: (projectId: string) => void;
+  onOpenProject: (projectId: string) => void;
   onRequestDeleteProject: (project: StoryboardProject) => void;
 }) {
   const { episodeCount, assetCount, shotCount } = getProjectMetrics(project);
@@ -443,8 +452,8 @@ function ProjectListItem({
     return (
       <article
         className={["project-card", isActive ? "active" : "", isSelected ? "selected" : ""].filter(Boolean).join(" ")}
-        title="单击查看项目，双击设为当前项目"
-        onDoubleClick={() => onSetActiveProject(project.projectId)}
+        title="单击查看项目，双击进入全集工作区"
+        onDoubleClick={() => onOpenProject(project.projectId)}
       >
         <button className="project-card-main" onClick={() => onInspectProject(project.projectId)}>
           <div className="project-card-thumb">
@@ -459,7 +468,7 @@ function ProjectListItem({
         <div className="project-card-metrics">
           <ProjectListMetric icon={<Film size={17} />} value={`${episodeCount} 集`} />
           <ProjectListMetric icon={<Layers3 size={17} />} value={`${assetCount} 资产`} />
-          <ProjectListMetric icon={<Camera size={17} />} value={`${shotCount} 镜头`} />
+          <ProjectListMetric icon={<Camera size={17} />} value={`${shotCount} Panel`} />
         </div>
         <div className="project-card-foot">
           <small>{updatedAt}</small>
@@ -474,8 +483,8 @@ function ProjectListItem({
   return (
     <div
       className={["project-table-row", isActive ? "active" : "", isSelected ? "selected" : ""].filter(Boolean).join(" ")}
-      title="单击查看项目，双击设为当前项目"
-      onDoubleClick={() => onSetActiveProject(project.projectId)}
+      title="单击查看项目，双击进入全集工作区"
+      onDoubleClick={() => onOpenProject(project.projectId)}
     >
       <button onClick={() => onInspectProject(project.projectId)}>
         <div className="project-card-thumb compact">
@@ -487,7 +496,7 @@ function ProjectListItem({
         </div>
         <ProjectListMetric icon={<Film size={18} />} value={`${episodeCount} 集`} />
         <ProjectListMetric icon={<Layers3 size={18} />} value={`${assetCount} 资产`} />
-        <ProjectListMetric icon={<Camera size={18} />} value={`${shotCount} 镜头`} />
+        <ProjectListMetric icon={<Camera size={18} />} value={`${shotCount} Panel`} />
         <ProjectListMetric value={updatedAt} label="更新时间" />
       </button>
       <button className="icon-danger-button" onClick={() => onRequestDeleteProject(project)} title="删除项目">
@@ -528,26 +537,29 @@ export function ProjectNameDialog({
   defaultName: string;
   onChange: (value: string) => void;
   onCancel: () => void;
-  onConfirm: () => void;
+  onConfirm: (options: { projectType: "series" | "typetale"; template: string; inherit: "none" | "project"; aspectRatio: string; targetShotSeconds: number }) => void;
 }) {
+  const [projectType, setProjectType] = useState<"series" | "typetale">("series");
+  const [template, setTemplate] = useState("faithful_timeboxed");
+  const [inherit, setInherit] = useState<"none" | "project">("none");
+  const [aspectRatio, setAspectRatio] = useState("9:16");
+  const [targetShotSeconds, setTargetShotSeconds] = useState(15);
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="新建项目">
-      <article className="modal-panel">
-        <div className="panel-title">
-          <FolderKanban size={18} />
-          <span>新建项目</span>
+    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="创建全集项目">
+      <article className="modal-panel create-series-modal">
+        <div className="modal-title-row"><div className="panel-title"><FolderKanban size={18} /><span>创建新项目</span></div><button onClick={onCancel} title="关闭"><X size={16} /></button></div>
+        <div className="create-series-layout">
+          <aside className="create-series-types"><button className={projectType === "series" ? "active" : ""} onClick={() => setProjectType("series")}><Layers3 size={18} /><strong>全集项目</strong><small>多集生产中枢</small></button><button className={projectType === "typetale" ? "active" : ""} onClick={() => setProjectType("typetale")}><Film size={18} /><strong>字字兼容项目</strong><small>导入单集生产包</small></button></aside>
+          <div className="create-series-form">
+            <label>项目名称<input value={value} onChange={(event) => onChange(event.target.value)} placeholder={`默认：${defaultName}`} autoFocus /></label>
+            <div className="create-series-callout"><strong>{projectType === "series" ? "全集项目" : "字字兼容项目"}</strong><span>{projectType === "series" ? "保存全集剧本、全局资产、连续性和逐集编译结果。" : "用于接收字字单集结构，后续可纳入全集工程。"}</span></div>
+            <label>剧本转换模板<select value={template} onChange={(event) => setTemplate(event.target.value)}><option value="faithful_timeboxed">保真 · 时长分块（推荐）</option><option value="scene_block">按场景分块</option><option value="single_shot">单镜分块</option></select></label>
+            <label>画幅<select value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value)}><option value="9:16">9:16 竖屏</option><option value="16:9">16:9 横屏</option><option value="1:1">1:1 方形</option></select></label>
+            <label>单个 panel 时长上限<select value={String(targetShotSeconds)} onChange={(event) => setTargetShotSeconds(Number(event.target.value))}><option value="8">8 秒</option><option value="10">10 秒</option><option value="15">15 秒</option></select></label>
+            <label>继承全集资产<select value={inherit} onChange={(event) => setInherit(event.target.value as "none" | "project")}><option value="none">不继承，创建新资产库</option><option value="project">从已有项目继承</option></select></label>
+          </div>
         </div>
-        <label>
-          项目名称
-          <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={`默认：${defaultName}`} autoFocus />
-        </label>
-        <div className="modal-actions">
-          <button onClick={onCancel}>取消</button>
-          <button className="primary-button" onClick={onConfirm}>
-            <CheckCircle2 size={16} />
-            确认
-          </button>
-        </div>
+        <div className="modal-actions"><button onClick={onCancel}>取消</button><button className="primary-button" onClick={() => onConfirm({ projectType, template, inherit, aspectRatio, targetShotSeconds })}><CheckCircle2 size={16} />开始创建</button></div>
       </article>
     </div>
   );

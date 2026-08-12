@@ -1,0 +1,39 @@
+{
+  "schema_version": "0.1",
+  "project_id": "PROJECT_ID",
+  "mode": "initial",
+  "source_context": {
+    "prior_coverage": [],
+    "current_coverage": ["EP01"],
+    "screenplay_files": ["screenplay/EP01.txt"],
+    "screenplay_analysis_ref": "analysis/screenplay-analysis.json",
+    "art_direction_ref": "art/project-art-direction.json",
+    "asset_style_refs": {
+      "character_asset": "ART-CHAR-PACKAGE-ID",
+      "scene_asset": "ART-SCENE-PACKAGE-ID",
+      "prop_asset": "ART-PROP-PACKAGE-ID"
+    },
+    "prior_catalog_ref": "",
+    "user_requirements": ""
+  },
+  "changes": {
+    "characters": [],
+    "scenes": [],
+    "props": []
+  },
+  "conflicts": [],
+  "verification": {
+    "session_refs": {
+      "characters": "SESSION-CHARACTERS",
+      "scenes": "SESSION-SCENES",
+      "props": "SESSION-PROPS",
+      "verification": "SESSION-VERIFICATION"
+    },
+    "completed_categories": ["character", "scene", "prop"],
+    "reread_script": true,
+    "checked_identity_and_aliases": true,
+    "checked_versions": true,
+    "checked_cross_category_leaks": true,
+    "notes": ""
+  }
+}

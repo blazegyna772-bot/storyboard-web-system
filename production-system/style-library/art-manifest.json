@@ -1,0 +1,14 @@
+{
+  "schema_version": "art-style-library-manifest/v1",
+  "status": "review-draft",
+  "packages": [
+    {"package_id": "ART-CHAR-3D-GUOMAN-OTOME", "name": "3D 国漫乙女人物资产", "scope": "character_asset", "path": "art/character/3d-guoman-otome.json"},
+    {"package_id": "ART-SCENE-3D-GUOMAN-OTOME", "name": "3D 国漫乙女场景资产", "scope": "scene_asset", "path": "art/scene/3d-guoman-otome.json"},
+    {"package_id": "ART-PROP-3D-GUOMAN-OTOME", "name": "3D 国漫乙女道具资产", "scope": "prop_asset", "path": "art/prop/3d-guoman-otome.json"},
+    {"package_id": "ART-STORY-3D-GUOMAN-OTOME", "name": "3D 国漫乙女故事板画面", "scope": "storyboard_visual", "path": "art/storyboard/3d-guoman-otome.json"},
+    {"package_id": "ART-CHAR-2D-CEL-DRAMA", "name": "2D 赛璐璐短剧人物资产", "scope": "character_asset", "path": "art/character/2d-cel-drama.json"},
+    {"package_id": "ART-SCENE-2D-CEL-DRAMA", "name": "2D 赛璐璐短剧场景资产", "scope": "scene_asset", "path": "art/scene/2d-cel-drama.json"},
+    {"package_id": "ART-PROP-2D-CEL-DRAMA", "name": "2D 赛璐璐短剧道具资产", "scope": "prop_asset", "path": "art/prop/2d-cel-drama.json"},
+    {"package_id": "ART-STORY-2D-CEL-DRAMA", "name": "2D 赛璐璐短剧故事板画面", "scope": "storyboard_visual", "path": "art/storyboard/2d-cel-drama.json"}
+  ]
+}

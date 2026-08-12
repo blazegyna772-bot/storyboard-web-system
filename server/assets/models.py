@@ -36,3 +36,23 @@ class AssetImageGenerateRequest(BaseModel):
     kind: str
     assetId: str
     prompt: str
+
+
+class AssetProductionSaveRequest(BaseModel):
+    episodeId: str = ""
+    usageAssignments: list[dict[str, Any]] = Field(default_factory=list)
+    stateEvents: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class EpisodeAssetCompileRequest(BaseModel):
+    episodeId: str
+
+
+class AssetUsageSuggestRequest(BaseModel):
+    episodeId: str
+
+
+class SeriesAssetCatalogSaveRequest(BaseModel):
+    revision: int = 0
+    assets: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
+    changeNote: str = "人工修订正式资产目录"

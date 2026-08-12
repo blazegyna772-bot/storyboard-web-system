@@ -4,6 +4,7 @@ export interface AnalysisOptions {
   targetShotSeconds: number;
   aspectRatio: string;
   contentType: string;
+  [key: string]: unknown;
 }
 
 export interface ScriptAnalysis {

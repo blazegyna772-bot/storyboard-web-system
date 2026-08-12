@@ -215,7 +215,7 @@ export function ScriptWorkspace({
       })
       .catch((error) => setFormatCheckError(error instanceof Error ? error.message : "读取校检稿失败。"))
       .finally(() => setIsLoadingFormatCheck(false));
-  }, [storageSuffix]);
+  }, [storageSuffix, script]);
 
   useEffect(() => {
     window.localStorage.setItem(splitStageKeyPrefix + storageSuffix, stage);
@@ -506,7 +506,7 @@ function FormatCheckWorkspace({
       : isPendingResult
         ? result?.status === "pass" ? "检查通过，待确认" : "检查不通过，待确认"
       : checkSkipped
-        ? "已跳过校验"
+        ? "原稿已确认为正式剧本"
         : manuallyEstablished
           ? "已人工修改"
         : usesOriginalSource
@@ -517,7 +517,7 @@ function FormatCheckWorkspace({
               ? "不通过"
               : "尚未校检";
   const statusDetail = checkSkipped
-    ? `${result?.episodes.length ?? 0} 集原始分集稿已复制为后续真源，未调用 LLM。`
+    ? `${result?.episodes.length ?? 0} 集原始分集稿已直接确认为正式剧本，未调用 LLM，可进入全集剧本分析。`
     : manuallyEstablished
       ? "未调用 LLM；当前真源包含人工保存的修改。"
     : isPendingResult
@@ -816,13 +816,13 @@ function SplitStageView({
           <input type="file" accept=".txt,.md,.docx,.doc" onChange={(event) => void onImportWhole(event.target.files?.[0])} />
         </label>
         <div className="split-confirm-actions">
-          <button onClick={() => onConfirm("skip")} disabled={!preview.episodes.length || isConfirming} title="确认分集后不调用 LLM，直接建立后续真源">
+          <button className="primary-button" onClick={() => onConfirm("skip")} disabled={!preview.episodes.length || isConfirming} title="不调用 LLM，将当前分集原稿直接确认为正式剧本">
             <SkipForward size={16} />
-            {isConfirming ? "处理中" : "确认并跳过校检"}
+            {isConfirming ? "处理中" : "跳过 LLM 校验并确认原稿"}
           </button>
-          <button className="primary-button" onClick={() => onConfirm("check")} disabled={!preview.episodes.length || isConfirming} title="确认分集后进入校检页并自动调用 LLM">
+          <button onClick={() => onConfirm("check")} disabled={!preview.episodes.length || isConfirming} title="确认分集后进入校验页并自动调用 LLM">
             <CheckCircle2 size={16} />
-            {isConfirming ? "处理中" : "确认并进入校检"}
+            {isConfirming ? "处理中" : "使用 LLM 校验"}
           </button>
         </div>
       </section>

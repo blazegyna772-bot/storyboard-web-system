@@ -1,0 +1,29 @@
+{
+  "task_id": "RUN-asset-extraction-001",
+  "project_id": "PROJECT_ID",
+  "project_root": "projects/PROJECT_ID",
+  "mode": "initial",
+  "execution_authorized": true,
+  "prior_context": {
+    "episode_ids": [],
+    "asset_catalog_ref": ""
+  },
+  "current_source": {
+    "episode_ids": ["EP01"],
+    "screenplay_files": ["screenplay/EP01.txt"]
+  },
+  "screenplay_analysis_ref": "analysis/screenplay-analysis.json",
+  "art_direction_ref": "art/project-art-direction.json",
+  "style_library_manifest_ref": "style-library/art-manifest.json",
+  "user_requirements": "",
+  "batching": {
+    "recommended_chars": 12000,
+    "merge_short_adjacent_chapters": true
+  },
+  "session_plan": {
+    "strategy": "isolated_category_sessions",
+    "phase_order": ["characters", "scenes", "props", "verification"],
+    "shared_work_dir": "runs/asset-extraction/work"
+  },
+  "output_candidate_ref": "runs/asset-extraction/candidate.json"
+}

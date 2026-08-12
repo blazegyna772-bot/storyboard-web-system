@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "series-screenplay-analysis-update/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "artifact_type", "project_id", "prior_context", "current_source", "series_analysis_updates", "world_rule_updates", "character_updates", "episode_summaries", "chapter_additions", "conflicts_with_prior", "issues"],
+  "properties": {
+    "schema_version": {"const": "series-screenplay-analysis/v1"},
+    "artifact_type": {"const": "update_candidate"},
+    "project_id": {"type": "string", "minLength": 1},
+    "prior_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["current_analysis_ref", "episode_ids"],
+      "properties": {
+        "current_analysis_ref": {"type": "string", "minLength": 1},
+        "episode_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+      }
+    },
+    "current_source": {"$ref": "#/$defs/source_snapshot"},
+    "series_analysis_updates": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "full_story_synopsis": {"$ref": "#/$defs/text_update"},
+        "core_conflict": {"$ref": "#/$defs/text_update"},
+        "themes": {"$ref": "#/$defs/themes_update"},
+        "creative_positioning": {"$ref": "#/$defs/positioning_update"}
+      }
+    },
+    "world_rule_updates": {"type": "array", "items": {"$ref": "#/$defs/world_rule_update"}},
+    "character_updates": {"type": "array", "items": {"$ref": "#/$defs/character_update"}},
+    "episode_summaries": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/episode_summary"}},
+    "chapter_additions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/chapter"}},
+    "conflicts_with_prior": {"type": "array", "items": {"$ref": "#/$defs/prior_conflict"}},
+    "issues": {"type": "array", "items": {"$ref": "#/$defs/issue"}}
+  },
+  "$defs": {
+    "source_location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_ref", "episode_id", "scene_id"],
+      "properties": {
+        "source_ref": {"type": "string", "minLength": 1},
+        "episode_id": {"type": "string"},
+        "scene_id": {"type": "string"}
+      }
+    },
+    "evidence_note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_ref", "episode_id", "scene_id", "summary"],
+      "properties": {
+        "source_ref": {"type": "string", "minLength": 1},
+        "episode_id": {"type": "string"},
+        "scene_id": {"type": "string"},
+        "summary": {"type": "string", "minLength": 1}
+      }
+    },
+    "source_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["task_id", "screenplay_manifest_ref", "episode_ids", "project_requirements", "official_setting_refs", "settings"],
+      "properties": {
+        "task_id": {"type": "string", "minLength": 1},
+        "screenplay_manifest_ref": {"type": "string", "minLength": 1},
+        "episode_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "project_requirements": {"type": "string"},
+        "official_setting_refs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["chapter_min_chars"],
+          "properties": {"chapter_min_chars": {"type": "integer", "minimum": 1}}
+        }
+      }
+    },
+    "creative_positioning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_audience", "genre_tone_tags", "world_background"],
+      "properties": {
+        "target_audience": {"type": "string", "minLength": 1},
+        "genre_tone_tags": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "world_background": {"type": "string", "minLength": 1}
+      }
+    },
+    "text_update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prior_content", "proposed_content", "reason", "source_locations"],
+      "properties": {
+        "prior_content": {"type": "string", "minLength": 1},
+        "proposed_content": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "minLength": 1},
+        "source_locations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_location"}}
+      }
+    },
+    "themes_update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prior_items", "proposed_items", "reason", "source_locations"],
+      "properties": {
+        "prior_items": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "proposed_items": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "reason": {"type": "string", "minLength": 1},
+        "source_locations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_location"}}
+      }
+    },
+    "positioning_update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prior_content", "proposed_content", "reason", "source_locations"],
+      "properties": {
+        "prior_content": {"$ref": "#/$defs/creative_positioning"},
+        "proposed_content": {"$ref": "#/$defs/creative_positioning"},
+        "reason": {"type": "string", "minLength": 1},
+        "source_locations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_location"}}
+      }
+    },
+    "world_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description", "story_impact", "source_locations"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "description": {"type": "string", "minLength": 1},
+        "story_impact": {"type": "string", "minLength": 1},
+        "source_locations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_location"}}
+      }
+    },
+    "world_rule_update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["update_type", "rule_name", "prior_rule_ref", "proposed_rule", "reason"],
+      "properties": {
+        "update_type": {"enum": ["new_rule", "revise_existing"]},
+        "rule_name": {"type": "string", "minLength": 1},
+        "prior_rule_ref": {"type": "string"},
+        "proposed_rule": {"$ref": "#/$defs/world_rule"},
+        "reason": {"type": "string", "minLength": 1}
+      },
+      "allOf": [
+        {"if": {"properties": {"update_type": {"const": "new_rule"}}}, "then": {"properties": {"prior_rule_ref": {"const": ""}}}},
+        {"if": {"properties": {"update_type": {"const": "revise_existing"}}}, "then": {"properties": {"prior_rule_ref": {"minLength": 1}}}}
+      ]
+    },
+    "basic_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gender", "apparent_age", "actual_age", "species_or_identity", "occupation_or_status"],
+      "properties": {
+        "gender": {"type": "string"},
+        "apparent_age": {"type": "string"},
+        "actual_age": {"type": "string"},
+        "species_or_identity": {"type": "string"},
+        "occupation_or_status": {"type": "string"}
+      }
+    },
+    "affiliation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["affiliation_type", "name", "summary"],
+      "properties": {
+        "affiliation_type": {"enum": ["family", "faction", "other"]},
+        "name": {"type": "string", "minLength": 1},
+        "summary": {"type": "string", "minLength": 1}
+      }
+    },
+    "character": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "aliases", "story_positioning", "basic_identity", "personality_tags", "profile", "affiliations", "source_locations"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "aliases": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "story_positioning": {"type": "string", "minLength": 1},
+        "basic_identity": {"$ref": "#/$defs/basic_identity"},
+        "personality_tags": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "profile": {"type": "string", "minLength": 1},
+        "affiliations": {"type": "array", "items": {"$ref": "#/$defs/affiliation"}},
+        "source_locations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_location"}}
+      }
+    },
+    "character_update": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["update_type", "character_name", "prior_character_ref", "proposed_character", "reason"],
+      "properties": {
+        "update_type": {"enum": ["new_character", "revise_existing"]},
+        "character_name": {"type": "string", "minLength": 1},
+        "prior_character_ref": {"type": "string"},
+        "proposed_character": {"$ref": "#/$defs/character"},
+        "reason": {"type": "string", "minLength": 1}
+      },
+      "allOf": [
+        {"if": {"properties": {"update_type": {"const": "new_character"}}}, "then": {"properties": {"prior_character_ref": {"const": ""}}}},
+        {"if": {"properties": {"update_type": {"const": "revise_existing"}}}, "then": {"properties": {"prior_character_ref": {"minLength": 1}}}}
+      ]
+    },
+    "episode_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["episode_id", "title", "synopsis"],
+      "properties": {
+        "episode_id": {"type": "string", "minLength": 1},
+        "title": {"type": "string"},
+        "synopsis": {"type": "string", "minLength": 1}
+      }
+    },
+    "chapter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chapter_id", "title", "episode_ids", "summary"],
+      "properties": {
+        "chapter_id": {"type": "string", "pattern": "^ARC[0-9]{2,}$"},
+        "title": {"type": "string", "minLength": 1},
+        "episode_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "summary": {"type": "string", "minLength": 1}
+      }
+    },
+    "prior_conflict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prior_target_ref", "description", "impact", "suggested_resolution", "review_question", "new_evidence"],
+      "properties": {
+        "prior_target_ref": {"type": "string", "minLength": 1},
+        "description": {"type": "string", "minLength": 1},
+        "impact": {"type": "string", "minLength": 1},
+        "suggested_resolution": {"type": "string", "minLength": 1},
+        "review_question": {"type": "string", "minLength": 1},
+        "new_evidence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/evidence_note"}}
+      }
+    },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["issue_type", "scope", "description", "source_locations"],
+      "properties": {
+        "issue_type": {"enum": ["fact_conflict", "uncertain_interpretation", "source_gap"]},
+        "scope": {"type": "string", "minLength": 1},
+        "description": {"type": "string", "minLength": 1},
+        "source_locations": {"type": "array", "items": {"$ref": "#/$defs/source_location"}}
+      }
+    }
+  }
+}

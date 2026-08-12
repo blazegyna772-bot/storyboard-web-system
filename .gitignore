@@ -11,3 +11,6 @@ WORK/
 outputs/
 __pycache__/
 *.py[cod]
+.venv/
+*.log
+.codex-recovery/
