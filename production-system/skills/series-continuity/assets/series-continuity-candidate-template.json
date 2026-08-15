@@ -6,9 +6,9 @@
     "prior_coverage": [],
     "current_coverage": ["EP01"],
     "expected_scene_ids": ["EP01-SC01"],
-    "screenplay_files": ["screenplay/EP01.txt"],
-    "screenplay_manifest_ref": "screenplay/manifest.json",
-    "asset_catalog_ref": "assets/asset-catalog.json",
+    "screenplay_files": ["artifacts/script_check/episodes/EP01.txt"],
+    "screenplay_manifest_ref": "task-scene-manifest.json",
+    "asset_catalog_ref": "artifacts/series/asset-catalog.json",
     "prior_sheet_ref": "",
     "user_requirements": "",
     "revision_reason": ""
@@ -19,14 +19,12 @@
         "scene_id": "EP01-SC01",
         "episode_id": "EP01",
         "scene_order": 1,
-        "scene_title": "原剧本场标题",
-        "source_ref": "screenplay/EP01.txt",
+        "scene_title": "1-1 【内 房间 日】",
+        "source_ref": "artifacts/script_check/episodes/EP01.txt",
         "script_unit_count": 1,
         "scene_setting": {
           "asset_id": "SCENE-0001",
-          "start_version_id": "SCENE-0001-V01",
-          "start_state": {"intrinsic_state": ""},
-          "start_evidence": [{"source_type": "screenplay", "source_ref": "screenplay/EP01.txt", "episode_id": "EP01", "scene_id": "EP01-SC01", "script_order": 1, "source_quote": "原文短句", "note": "主场景依据。"}],
+          "version_id": "SCENE-0001-V01",
           "events": []
         },
         "characters": [],
@@ -36,17 +34,5 @@
     "replace_scenes": [],
     "affected_following_scene_ids": []
   },
-  "conflicts": [],
-  "verification": {
-    "session_refs": {"sequential_scan": "session-ref", "verification": "verification-session-ref"},
-    "reread_screenplay": true,
-    "reread_asset_catalog": true,
-    "checked_scene_coverage": true,
-    "checked_asset_coverage": true,
-    "checked_versions": true,
-    "checked_state_continuity": true,
-    "checked_references": true,
-    "ready_for_confirmation": true,
-    "notes": ""
-  }
+  "conflicts": []
 }

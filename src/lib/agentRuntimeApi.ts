@@ -23,10 +23,12 @@ export interface AgentEvidence {
 }
 
 export interface AgentConflict {
-  conflictType: "fact" | "identity" | "version" | "continuity" | "coverage" | "design";
-  scope: string;
-  description: string;
-  evidence: AgentEvidence[];
+  conflictType?: "fact" | "identity" | "version" | "continuity" | "coverage" | "design";
+  scope?: string;
+  description?: string;
+  finding?: string;
+  blocking?: boolean;
+  evidence?: AgentEvidence[];
 }
 
 export interface AgentRuntimeCoverage {
@@ -132,7 +134,8 @@ export interface AgentRunRecord {
   panelId: string;
   status: "queued" | "running" | "completed" | "execution_failed" | "cancelled";
   reviewStatus: "unreviewed" | "confirmed";
-  runMode?: "initial" | "candidate_revision" | "formal_revision";
+  formalizationMode?: "automatic" | "manual";
+  runMode?: "initial" | "incremental" | "candidate_revision" | "formal_revision";
   baseRunId?: string;
   baseArtifact?: string;
   seriesCohortId?: string;
@@ -151,7 +154,6 @@ export interface AgentRunRecord {
   candidateOutput?: AgentRunOutput | null;
   runtimeCoverage?: AgentRuntimeCoverage | null;
   validation?: { status: "not_run" | "passed" | "failed"; errors: string[]; validationProfile?: string };
-  reviewMarkdown?: string;
   formalArtifact?: string;
   conflictResolutions?: ContinuityConflictResolution[];
   conflictResolutionOptions?: Array<{ conflictId: string; targets: Array<{ ref: string; label: string }>; scenes: string[] }>;

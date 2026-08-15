@@ -40,7 +40,9 @@
 1. `sequential-scan`：从最早任务场次开始按顺序工作，首次扫描每集只全量读取一次；
 2. `verification`：读取完整候选，优先通过定向搜索核对证据，必要时只回读相关少量分集。
 
-两个逻辑阶段使用同一个 `script-supervisor` Agent 和 `series-continuity` Skill。核验不得只相信主扫描的临时结论，必须以锁定文件和完整候选为准；但不得为一般核验再次全量传输剧本和资产目录。任一阶段未完成时，候选不得标记为可确认。
+两个逻辑阶段使用同一个 `script-supervisor` Agent 和 `series-continuity` Skill。核验不得只相信主扫描的临时结论，必须以锁定文件和完整候选为准；但不得为一般核验再次全量传输剧本和资产目录。阶段进度由运行时记录，不写入候选自报字段。
+
+机器任务使用 `phase_plan.strategy = single_run_scan_then_verification`。这里的核验独立于主扫描判断，不表示启动第二个 Agent Session。
 
 ## 文件与工具权限
 

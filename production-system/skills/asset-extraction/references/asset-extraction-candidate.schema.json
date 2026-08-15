@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://qiying.local/schemas/asset-extraction-candidate.schema.json",
-  "title": "全集资产提取待审候选",
+  "title": "全集资产提取候选",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "project_id", "mode", "source_context", "changes", "conflicts", "verification"],
+  "required": ["schema_version", "project_id", "mode", "source_context", "changes", "conflicts"],
   "properties": {
     "schema_version": {"const": "0.1"},
     "project_id": {"type": "string", "minLength": 1},
@@ -20,8 +20,7 @@
         "props": {"type": "array", "items": {"$ref": "#/$defs/prop_change"}}
       }
     },
-    "conflicts": {"type": "array", "items": {"$ref": "#/$defs/conflict"}},
-    "verification": {"$ref": "#/$defs/verification"}
+    "conflicts": {"type": "array", "items": {"$ref": "#/$defs/conflict"}}
   },
   "allOf": [
     {
@@ -145,38 +144,17 @@
     "prop_change": {"oneOf": [{"$ref": "#/$defs/create_prop_asset"}, {"$ref": "#/$defs/add_prop_aliases"}, {"$ref": "#/$defs/create_prop_version"}]},
     "conflict": {
       "type": "object", "additionalProperties": false,
-      "required": ["conflict_id", "asset_type", "target_refs", "finding", "impact", "recommendation", "review_question", "source_locations"],
+      "required": ["conflict_id", "asset_type", "blocking", "target_refs", "finding", "impact", "recommendation", "review_question", "source_locations"],
       "properties": {
         "conflict_id": {"type": "string", "pattern": "^CONFLICT-[0-9]{3}$"},
         "asset_type": {"enum": ["character", "scene", "prop"]},
+        "blocking": {"type": "boolean"},
         "target_refs": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
         "finding": {"type": "string", "minLength": 1},
         "impact": {"type": "string", "minLength": 1},
         "recommendation": {"type": "string", "minLength": 1},
         "review_question": {"type": "string", "minLength": 1},
         "source_locations": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_location"}}
-      }
-    },
-    "verification": {
-      "type": "object", "additionalProperties": false,
-      "required": ["session_refs", "completed_categories", "reread_script", "checked_identity_and_aliases", "checked_versions", "checked_cross_category_leaks", "notes"],
-      "properties": {
-        "session_refs": {
-          "type": "object", "additionalProperties": false,
-          "required": ["characters", "scenes", "props", "verification"],
-          "properties": {
-            "characters": {"type": "string", "minLength": 1},
-            "scenes": {"type": "string", "minLength": 1},
-            "props": {"type": "string", "minLength": 1},
-            "verification": {"type": "string", "minLength": 1}
-          }
-        },
-        "completed_categories": {"type": "array", "minItems": 3, "maxItems": 3, "uniqueItems": true, "items": {"enum": ["character", "scene", "prop"]}},
-        "reread_script": {"const": true},
-        "checked_identity_and_aliases": {"const": true},
-        "checked_versions": {"const": true},
-        "checked_cross_category_leaks": {"const": true},
-        "notes": {"type": "string"}
       }
     }
   }

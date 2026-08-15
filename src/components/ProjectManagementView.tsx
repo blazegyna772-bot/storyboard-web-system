@@ -8,6 +8,7 @@ import {
   Clock,
   Edit3,
   Film,
+  FileText,
   FolderKanban,
   Layers3,
   Monitor,
@@ -537,29 +538,35 @@ export function ProjectNameDialog({
   defaultName: string;
   onChange: (value: string) => void;
   onCancel: () => void;
-  onConfirm: (options: { projectType: "series" | "typetale"; template: string; inherit: "none" | "project"; aspectRatio: string; targetShotSeconds: number }) => void;
+  onConfirm: (options: { contentLanguage: string; aspectRatio: string; scriptPreparationMode: "production_ready" }) => void;
 }) {
-  const [projectType, setProjectType] = useState<"series" | "typetale">("series");
-  const [template, setTemplate] = useState("faithful_timeboxed");
-  const [inherit, setInherit] = useState<"none" | "project">("none");
+  const [contentLanguage, setContentLanguage] = useState("zh-CN");
   const [aspectRatio, setAspectRatio] = useState("9:16");
-  const [targetShotSeconds, setTargetShotSeconds] = useState(15);
+  const scriptPreparationMode = "production_ready" as const;
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="创建全集项目">
       <article className="modal-panel create-series-modal">
         <div className="modal-title-row"><div className="panel-title"><FolderKanban size={18} /><span>创建新项目</span></div><button onClick={onCancel} title="关闭"><X size={16} /></button></div>
         <div className="create-series-layout">
-          <aside className="create-series-types"><button className={projectType === "series" ? "active" : ""} onClick={() => setProjectType("series")}><Layers3 size={18} /><strong>全集项目</strong><small>多集生产中枢</small></button><button className={projectType === "typetale" ? "active" : ""} onClick={() => setProjectType("typetale")}><Film size={18} /><strong>字字兼容项目</strong><small>导入单集生产包</small></button></aside>
+          <aside className="create-series-types" aria-label="剧本生产场景">
+            <button className="active" type="button">
+              <CheckCircle2 size={18} /><strong>AI 导演台本</strong><small>原稿已适合 AI 制作，可直接进入全集分析</small>
+            </button>
+            <button type="button" disabled>
+              <FileText size={18} /><strong>制作信息待补全</strong><small>不改剧情，只补足 AI 易误解的信息 · 暂未开放</small>
+            </button>
+            <button type="button" disabled>
+              <Edit3 size={18} /><strong>剧本结构待改造</strong><small>涉及逻辑、节奏或场次结构调整 · 暂未开放</small>
+            </button>
+          </aside>
           <div className="create-series-form">
             <label>项目名称<input value={value} onChange={(event) => onChange(event.target.value)} placeholder={`默认：${defaultName}`} autoFocus /></label>
-            <div className="create-series-callout"><strong>{projectType === "series" ? "全集项目" : "字字兼容项目"}</strong><span>{projectType === "series" ? "保存全集剧本、全局资产、连续性和逐集编译结果。" : "用于接收字字单集结构，后续可纳入全集工程。"}</span></div>
-            <label>剧本转换模板<select value={template} onChange={(event) => setTemplate(event.target.value)}><option value="faithful_timeboxed">保真 · 时长分块（推荐）</option><option value="scene_block">按场景分块</option><option value="single_shot">单镜分块</option></select></label>
-            <label>画幅<select value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value)}><option value="9:16">9:16 竖屏</option><option value="16:9">16:9 横屏</option><option value="1:1">1:1 方形</option></select></label>
-            <label>单个 panel 时长上限<select value={String(targetShotSeconds)} onChange={(event) => setTargetShotSeconds(Number(event.target.value))}><option value="8">8 秒</option><option value="10">10 秒</option><option value="15">15 秒</option></select></label>
-            <label>继承全集资产<select value={inherit} onChange={(event) => setInherit(event.target.value as "none" | "project")}><option value="none">不继承，创建新资产库</option><option value="project">从已有项目继承</option></select></label>
+            <div className="create-series-callout"><strong>AI 导演台本 · 原稿直用</strong><span>导入后默认跳过 LLM 格式校检；完成分集确认即可进入全集分析。格式校检仍可按需单独启动。</span></div>
+            <label>项目语言<select value={contentLanguage} onChange={(event) => setContentLanguage(event.target.value)}><option value="zh-CN">中文</option><option value="en-US">英文</option></select></label>
+            <label>画面比例<select value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value)}><option value="9:16">9:16 竖屏</option><option value="16:9">16:9 横屏</option><option value="1:1">1:1 方形</option></select></label>
           </div>
         </div>
-        <div className="modal-actions"><button onClick={onCancel}>取消</button><button className="primary-button" onClick={() => onConfirm({ projectType, template, inherit, aspectRatio, targetShotSeconds })}><CheckCircle2 size={16} />开始创建</button></div>
+        <div className="modal-actions"><button onClick={onCancel}>取消</button><button className="primary-button" onClick={() => onConfirm({ contentLanguage, aspectRatio, scriptPreparationMode })}><CheckCircle2 size={16} />开始创建</button></div>
       </article>
     </div>
   );

@@ -13,8 +13,8 @@
   "asset_catalog_ref": "assets/asset-catalog.json",
   "user_requirements": "",
   "revision": {"revision_scene_ids": [], "reason": "", "evidence_refs": []},
-  "session_plan": {
-    "strategy": "sequential_scan_with_independent_verification",
+  "phase_plan": {
+    "strategy": "single_run_scan_then_verification",
     "phase_order": ["sequential-scan", "verification"],
     "checkpoint_by_episode": true,
     "shared_work_dir": "runs/series-continuity/work"

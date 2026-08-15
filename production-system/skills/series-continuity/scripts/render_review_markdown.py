@@ -64,14 +64,12 @@ def evidence_text(items: list[dict[str, Any]]) -> str:
     return "；".join(rendered)
 
 
-def start_summary(usage: dict[str, Any], kind: str) -> str:
-    state = usage["start_state"]
-    if kind == "scene":
-        return cell(state["intrinsic_state"])
-    if kind == "character":
-        return cell(state["intrinsic_state"])
-    parts = [state.get("intrinsic_state", "")]
-    return cell("；".join(part for part in parts if part))
+def anchor_state(usage: dict[str, Any]) -> dict[str, Any]:
+    anchor = usage.get("state_anchor")
+    if not isinstance(anchor, dict):
+        return {}
+    state = anchor.get("state_delta")
+    return state if isinstance(state, dict) else {}
 
 
 def scene_lines(scene: dict[str, Any], assets: dict[str, str], versions: dict[str, str], action_label: str) -> list[str]:
@@ -79,7 +77,7 @@ def scene_lines(scene: dict[str, Any], assets: dict[str, str], versions: dict[st
     props = scene["props"]
     held_by: dict[str, list[str]] = {}
     for prop in props:
-        holder = prop["start_state"].get("holder_asset_id")
+        holder = anchor_state(prop).get("holder_asset_id")
         if holder:
             held_by.setdefault(holder, []).append(named(prop["asset_id"], assets))
 
@@ -89,8 +87,8 @@ def scene_lines(scene: dict[str, Any], assets: dict[str, str], versions: dict[st
         f"- **处理：** {action_label}",
         f"- **全局顺序：** {scene['scene_order']}",
         f"- **剧本来源：** {scene['source_ref']}，共 {scene['script_unit_count']} 个顺序单元",
-        f"- **主场景：** {named(setting['asset_id'], assets)} / {named(setting['start_version_id'], versions)}",
-        f"- **场景入场状态：** {start_summary(setting, 'scene')}",
+        f"- **主场景：** {named(setting['asset_id'], assets)} / {named(setting['version_id'], versions)}",
+        f"- **本场状态锚点：** {cell(anchor_state(setting).get('intrinsic_state'))}",
         "",
         "### 人物入场",
         "",
@@ -99,11 +97,11 @@ def scene_lines(scene: dict[str, Any], assets: dict[str, str], versions: dict[st
     ]
     if scene["characters"]:
         for usage in scene["characters"]:
-            state = usage["start_state"]
+            state = anchor_state(usage)
             held = "、".join(held_by.get(usage["asset_id"], [])) or "无"
             lines.append(
-                f"| {cell(named(usage['asset_id'], assets))} | {cell(named(usage['start_version_id'], versions))} | "
-                f"{cell(state['intrinsic_state'])} | {cell(state['location'])} | {cell(held)} |"
+                f"| {cell(named(usage['asset_id'], assets))} | {cell(named(usage['version_id'], versions))} | "
+                f"{cell(state.get('intrinsic_state'))} | {cell(state.get('location'))} | {cell(held)} |"
             )
     else:
         lines.append("| 本场无人物资产 | - | - | - | - |")
@@ -111,10 +109,10 @@ def scene_lines(scene: dict[str, Any], assets: dict[str, str], versions: dict[st
     lines.extend(["", "### 道具入场", "", "| 道具 | 入场版本 | 临时状态 | 持有人 | 位置 |", "| --- | --- | --- | --- | --- |"])
     if props:
         for usage in props:
-            state = usage["start_state"]
+            state = anchor_state(usage)
             lines.append(
-                f"| {cell(named(usage['asset_id'], assets))} | {cell(named(usage['start_version_id'], versions))} | "
-                f"{cell(state['intrinsic_state'])} | {cell(named(state['holder_asset_id'], assets))} | {cell(state['location'])} |"
+                f"| {cell(named(usage['asset_id'], assets))} | {cell(named(usage['version_id'], versions))} | "
+                f"{cell(state.get('intrinsic_state'))} | {cell(named(state.get('holder_asset_id'), assets))} | {cell(state.get('location'))} |"
             )
     else:
         lines.append("| 本场无道具资产 | - | - | - | - |")
@@ -141,11 +139,17 @@ def scene_lines(scene: dict[str, Any], assets: dict[str, str], versions: dict[st
         lines.append("| - | 本场无持续事件 | - | - | - |")
 
     lines.extend(["", "### 依据摘录", ""])
-    lines.append(f"- 主场景：{evidence_text(setting['start_evidence'])}")
+    setting_evidence = (setting.get("state_anchor") or {}).get("evidence") or []
+    if setting_evidence:
+        lines.append(f"- 主场景锚点：{evidence_text(setting_evidence)}")
     for usage in scene["characters"]:
-        lines.append(f"- {named(usage['asset_id'], assets)}：{evidence_text(usage['start_evidence'])}")
+        evidence = (usage.get("state_anchor") or {}).get("evidence") or []
+        if evidence:
+            lines.append(f"- {named(usage['asset_id'], assets)} 锚点：{evidence_text(evidence)}")
     for usage in props:
-        lines.append(f"- {named(usage['asset_id'], assets)}：{evidence_text(usage['start_evidence'])}")
+        evidence = (usage.get("state_anchor") or {}).get("evidence") or []
+        if evidence:
+            lines.append(f"- {named(usage['asset_id'], assets)} 锚点：{evidence_text(evidence)}")
     for _, _, asset_id, event in events:
         lines.append(f"- {event['event_id']} · {named(asset_id, assets)}：{evidence_text(event['evidence'])}")
     lines.append("")
@@ -158,7 +162,7 @@ def render(candidate: dict[str, Any], catalog: dict[str, Any] | None) -> list[st
     lines = [
         "# 全集场记与顺场表：中文审核页",
         "",
-        "> 本页审核逐场资产版本、入场状态和场内持续变化。确认后程序才会建立、追加或修订正式顺场表。",
+        "> 本页只在阻断冲突或排障时生成，展示本场版本、稀疏状态锚点和场内持续变化。",
         "",
         "## 本次范围",
         "",
@@ -184,7 +188,7 @@ def render(candidate: dict[str, Any], catalog: dict[str, Any] | None) -> list[st
     if not candidate["conflicts"]:
         lines.extend(["本次没有待人工决定的连续性问题。", ""])
     for conflict in candidate["conflicts"]:
-        level = "阻断确认" if conflict["blocking"] else "可带备注确认"
+        level = "需要用户决定" if conflict["blocking"] else "非阻断记录"
         lines.extend(
             [
                 f"### {conflict['conflict_id']}｜{CONFLICT_LABELS[conflict['conflict_type']]}｜{level}",
@@ -200,16 +204,8 @@ def render(candidate: dict[str, Any], catalog: dict[str, Any] | None) -> list[st
             ]
         )
 
-    verification = candidate["verification"]
     lines.extend(
         [
-            "## 完成性核验",
-            "",
-            "- 已完成按剧本顺序的主扫描 Session。",
-            "- 已在独立核验 Session 中重新读取剧本、正式资产目录和完整候选。",
-            f"- **是否可进入确认：** {'是' if verification['ready_for_confirmation'] else '否'}",
-            f"- **核验备注：** {verification['notes'] or '无'}",
-            "",
             "---",
             "",
             "# 程序字段对照（无需审核）",
@@ -217,8 +213,8 @@ def render(candidate: dict[str, Any], catalog: dict[str, Any] | None) -> list[st
             "| 中文栏目 | 程序字段 |",
             "| --- | --- |",
             "| 资产身份 | `asset_id` |",
-            "| 入场版本 | `start_version_id` |",
-            "| 入场状态 | `start_state` |",
+            "| 本场版本 | `version_id` |",
+            "| 稀疏状态锚点 | `state_anchor.state_delta` |",
             "| 场内顺序 | `after_script_order` |",
             "| 版本或状态事件 | `events` |",
             "| 道具持有人 | `holder_asset_id` |",

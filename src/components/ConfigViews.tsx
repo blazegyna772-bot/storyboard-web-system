@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, ClipboardList, Edit3, Eye, Image, Layers3, Play, Plus, RefreshCcw, Save, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
+import { CheckCircle2, ClipboardList, Edit3, Eye, FolderOpen, HardDrive, Image, Layers3, Play, Plus, RefreshCcw, Save, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { ImageApiHealthPanel, RunHealthPanel } from "./HealthPanels";
 import { getBackendPromptDescription, getBackendPromptTitle } from "../lib/promptStageCopy";
 import { getBackendImageApiKey, getBackendLlmApiKey, listBackendLlmModels, testBackendLlmSettings, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type LlmProviderCatalog } from "../lib/backendStatusApi";
 import { normalizeImageConfig } from "../lib/imageConfig";
 import { normalizeLlmConfig } from "../lib/llmConfig";
 import type { ImageGenerationConfig, LlmExecutorConfig } from "../lib/providerConfig";
+import type { BackendRoot } from "../lib/projectApi";
 
 export function ToolDrawer({
   imageConfig,
@@ -231,6 +232,8 @@ export function PipelineConfigView({
   imageConfig,
   imageProviders,
   backendImageHasApiKey,
+  projectRoots,
+  activeProjectRoot,
   onRefreshBackendStatus,
   onClearBackendLogs,
   onInspectBackendLlmLog,
@@ -240,6 +243,11 @@ export function PipelineConfigView({
   onCreateLlmProvider,
   onDeleteLlmProvider,
   onImageConfigChange,
+  onPickProjectRoot,
+  onOpenManualProjectRoot,
+  onSelectProjectRoot,
+  onRemoveProjectRoot,
+  onRefreshProjectRoot,
   onCreatePromptVersion,
   onUpdatePromptVersion,
   onDeletePromptVersion,
@@ -256,6 +264,8 @@ export function PipelineConfigView({
   imageConfig: ImageGenerationConfig;
   imageProviders: ImageProviderCatalog[];
   backendImageHasApiKey: boolean;
+  projectRoots: BackendRoot[];
+  activeProjectRoot: BackendRoot | null;
   onRefreshBackendStatus: () => void;
   onClearBackendLogs: () => void;
   onInspectBackendLlmLog: (logId: string) => void;
@@ -265,13 +275,18 @@ export function PipelineConfigView({
   onCreateLlmProvider: () => Promise<void>;
   onDeleteLlmProvider: (providerId: string) => Promise<void>;
   onImageConfigChange: (config: ImageGenerationConfig) => void;
+  onPickProjectRoot: () => void;
+  onOpenManualProjectRoot: () => void;
+  onSelectProjectRoot: (root: BackendRoot) => void;
+  onRemoveProjectRoot: (root: BackendRoot) => void;
+  onRefreshProjectRoot: () => void;
   onCreatePromptVersion: (input: { promptId: string; sourceVersionId?: string; name?: string; description?: string; content?: string }) => void;
   onUpdatePromptVersion: (versionId: string, input: { name?: string; description?: string; content?: string }) => void;
   onDeletePromptVersion: (versionId: string) => void;
   onActivatePromptVersion: (promptId: string, versionId: string) => void;
 }) {
-  const [activeConfigTab, setActiveConfigTab] = useState<"basic" | "llm" | "image" | "prompts">("basic");
-  function selectConfigTab(tab: "basic" | "llm" | "image" | "prompts") {
+  const [activeConfigTab, setActiveConfigTab] = useState<"basic" | "storage" | "llm" | "image" | "prompts">("basic");
+  function selectConfigTab(tab: "basic" | "storage" | "llm" | "image" | "prompts") {
     if (tab === "llm") onCloseBackendLlmLog();
     setActiveConfigTab(tab);
   }
@@ -292,6 +307,10 @@ export function PipelineConfigView({
           <ClipboardList size={17} />
           基本配置
         </button>
+        <button className={activeConfigTab === "storage" ? "active" : ""} onClick={() => selectConfigTab("storage")} role="tab">
+          <HardDrive size={17} />
+          存储与工程
+        </button>
         <button className={activeConfigTab === "llm" ? "active" : ""} onClick={() => selectConfigTab("llm")} role="tab">
           <Sparkles size={17} />
           文本 API
@@ -310,6 +329,18 @@ export function PipelineConfigView({
         <section className="settings-layout" role="tabpanel">
           <BasicConfigForm config={generalConfig} onChange={onGeneralConfigChange} />
         </section>
+      )}
+
+      {activeConfigTab === "storage" && (
+        <StorageConfigPanel
+          roots={projectRoots}
+          activeRoot={activeProjectRoot}
+          onPickRoot={onPickProjectRoot}
+          onOpenManualRoot={onOpenManualProjectRoot}
+          onSelectRoot={onSelectProjectRoot}
+          onRemoveRoot={onRemoveProjectRoot}
+          onRefresh={onRefreshProjectRoot}
+        />
       )}
 
       {activeConfigTab === "llm" && (
@@ -356,6 +387,56 @@ export function PipelineConfigView({
         />
       )}
 
+    </section>
+  );
+}
+
+function StorageConfigPanel({
+  roots,
+  activeRoot,
+  onPickRoot,
+  onOpenManualRoot,
+  onSelectRoot,
+  onRemoveRoot,
+  onRefresh,
+}: {
+  roots: BackendRoot[];
+  activeRoot: BackendRoot | null;
+  onPickRoot: () => void;
+  onOpenManualRoot: () => void;
+  onSelectRoot: (root: BackendRoot) => void;
+  onRemoveRoot: (root: BackendRoot) => void;
+  onRefresh: () => void;
+}) {
+  return (
+    <section className="storage-settings-panel" role="tabpanel">
+      <header>
+        <div><HardDrive size={19} /><span><strong>项目存储目录</strong><small>项目、剧本、正式产物和生成资产均写入当前目录。</small></span></div>
+        <div>
+          <button onClick={onRefresh} title="刷新项目目录"><RefreshCcw size={16} />刷新</button>
+          <button onClick={onOpenManualRoot}>手动输入</button>
+          <button className="primary-button" onClick={onPickRoot}><FolderOpen size={16} />选择目录</button>
+        </div>
+      </header>
+      <div className="storage-current-root">
+        <span>当前项目目录</span>
+        <strong>{activeRoot?.rootName ?? "尚未配置"}</strong>
+        <p>{activeRoot?.rootPath ?? "选择一个本地目录后，项目中心会读取并管理其中的项目。"}</p>
+      </div>
+      <div className="storage-root-list">
+        {roots.map((root) => (
+          <article className={root.isActive ? "active" : ""} key={root.rootPath}>
+            <button className="storage-root-main" onClick={() => onSelectRoot(root)} disabled={root.isActive}>
+              <FolderOpen size={18} />
+              <span><strong>{root.rootName}</strong><small>{root.rootPath}</small></span>
+              <em>{root.isActive ? "当前使用" : "切换到此目录"}</em>
+            </button>
+            <button className="danger-quiet-button" onClick={() => onRemoveRoot(root)} title={`移除 ${root.rootName}`}><Trash2 size={15} /></button>
+          </article>
+        ))}
+        {!roots.length && <div className="empty-state">还没有已授权的项目目录。</div>}
+      </div>
+      <p className="storage-settings-note">移除授权不会删除目录中的项目文件。切换目录后，项目中心会显示该目录下的项目。</p>
     </section>
   );
 }

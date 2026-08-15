@@ -1,5 +1,5 @@
 import { AlertTriangle, ChevronRight, ListFilter, LoaderCircle, MapPin, Package, Search, UserRound } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { loadSeriesFormalArtifact } from "../lib/agentRuntimeApi";
 import { loadSeriesAssetCatalog, type SeriesAssetCatalog } from "../lib/seriesAssetCatalogApi";
 
@@ -18,7 +18,7 @@ type ContinuityScene = {
 };
 type ContinuitySheet = { scenes: ContinuityScene[] };
 
-export function SeriesContinuityWorkspace({ projectId, refreshToken = "", onSceneChange }: { projectId: string; refreshToken?: string; onSceneChange?: (sceneId: string) => void }) {
+export function SeriesContinuityWorkspace({ projectId, refreshToken = "", onSceneChange, toolbarActions }: { projectId: string; refreshToken?: string; onSceneChange?: (sceneId: string) => void; toolbarActions?: ReactNode }) {
   const [sheet, setSheet] = useState<ContinuitySheet | null>(null);
   const [catalog, setCatalog] = useState<SeriesAssetCatalog | null>(null);
   const [episodeId, setEpisodeId] = useState("ALL");
@@ -76,6 +76,7 @@ export function SeriesContinuityWorkspace({ projectId, refreshToken = "", onScen
         <label><ListFilter size={15} /><select value={episodeId} onChange={(event) => setEpisodeId(event.target.value)}><option value="ALL">全部集 · {episodes.length}</option>{episodes.map((id) => <option value={id} key={id}>{id}</option>)}</select></label>
         <label className="continuity-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索场次、地点、人物或道具" /></label>
         <span>{visibleScenes.length} / {sheet.scenes.length} 场</span>
+        {toolbarActions && <div className="series-workbench-toolbar-actions">{toolbarActions}</div>}
       </header>
       <div className="continuity-layout">
         <aside className="continuity-scene-list">

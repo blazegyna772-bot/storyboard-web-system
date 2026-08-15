@@ -816,13 +816,13 @@ function SplitStageView({
           <input type="file" accept=".txt,.md,.docx,.doc" onChange={(event) => void onImportWhole(event.target.files?.[0])} />
         </label>
         <div className="split-confirm-actions">
-          <button className="primary-button" onClick={() => onConfirm("skip")} disabled={!preview.episodes.length || isConfirming} title="不调用 LLM，将当前分集原稿直接确认为正式剧本">
+          <button className="primary-button" onClick={() => onConfirm("skip")} disabled={!preview.episodes.length || isConfirming} title="当前项目按 AI 导演台本创建，原稿可直接确认">
             <SkipForward size={16} />
-            {isConfirming ? "处理中" : "跳过 LLM 校验并确认原稿"}
+            {isConfirming ? "处理中" : "确认原稿并继续"}
           </button>
-          <button onClick={() => onConfirm("check")} disabled={!preview.episodes.length || isConfirming} title="确认分集后进入校验页并自动调用 LLM">
-            <CheckCircle2 size={16} />
-            {isConfirming ? "处理中" : "使用 LLM 校验"}
+          <button onClick={() => onConfirm("check")} disabled={!preview.episodes.length || isConfirming} title="现有格式校检是独立的可选旧功能，不等同于 AI 制作信息补全">
+            <ListChecks size={16} />
+            可选格式校检
           </button>
         </div>
       </section>

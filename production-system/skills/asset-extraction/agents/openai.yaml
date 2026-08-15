@@ -1,5 +1,4 @@
 interface:
   display_name: "全集资产提取"
-  short_description: "连续提取归并全剧人物、场景、道具身份与稳定版本并生成待审候选"
+  short_description: "连续提取归并全剧人物、场景、道具身份与稳定版本并生成可校验候选"
   default_prompt: "请使用 $asset-extraction 从锁定剧本中提取并审核人物、场景和道具资产。"
-

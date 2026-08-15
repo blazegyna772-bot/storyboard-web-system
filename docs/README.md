@@ -6,10 +6,12 @@
 
 | 文档 | 用途 |
 |---|---|
+| [当前系统文件结构](./current-system-file-structure.md) | **临时现行目录基准**，区分 App 代码、Agent/Skill、动画项目数据、正式真源、运行记录和旧过渡结构；全集阶段梳理完成后统一复核清理 |
 | [技术架构](./architecture.md) | 当前模块、数据流、文件边界和运行终点 |
 | [工作流设计](./vertical-short-drama-workflow.md) | 当前八节点职责、依赖和上下文继承 |
 | [需求方案](./requirements.md) | 当前产品目标、已实现边界和后续需求 |
 | [产品与交互](./product-design.md) | 当前页面职责和人类操作边界 |
+| [全集 Agent 运行逻辑规范](./series-agent-runtime-workflow.md) | **现行权威流程**，定义 Workflow、编排器、CLI/MCP 适配、Agent、Skill、机器门禁、自动正式化和用户决定边界 |
 | [UI 布局](./ui-layout.md) | 当前布局规则、已落地状态和后处理事项 |
 | [剧本统筹字段运行路线](./story-workflow-field-lineage.md) | 剧本统筹唯一字段继承路线 |
 | [剧本统筹字段图谱](./story-workflow-field-map.md) | 剧本统筹字段与下游映射 |
@@ -17,11 +19,13 @@
 | [追踪矩阵](./traceability.md) | 需求与当前代码对应关系 |
 | [路线图](./roadmap.md) | `v0.2.0` 已完成、未完成和暂不开发范围 |
 | [开发流程约定](./development-process.md) | 开发和验证约定 |
+| [Agent 后续优化记录](./agent-optimization-backlog.md) | 记录试跑诊断、已完成优化、备份位置和后续真实试跑验收项 |
 
 ## 方案与历史文档
 
 | 文档 | 状态 |
 |---|---|
+| [旧 Agent 运行时说明](./agent-runtime.md) | **历史实现记录**，其中普通候选人工确认流程已由现行全集 Agent 运行逻辑规范取代 |
 | [资产使用索引改造方案](./asset-usage-index-plan.md) | **未实施**，不代表当前运行逻辑 |
 | [Agent 上下文包研究](./agent-context-pack-plan.md) | **历史研究草案**，不代表 `v0.2.0` 架构 |
 | [全集阶段框架逻辑 v0.2](./series-stage-framework-v0.2.md) | **待复审**，已收敛第一阶段全部人工反馈；不包含 Agent/Skill 正文和字段规范 |

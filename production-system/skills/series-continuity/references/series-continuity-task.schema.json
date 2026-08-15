@@ -4,7 +4,7 @@
   "title": "全集顺场任务",
   "type": "object",
   "additionalProperties": false,
-  "required": ["task_id", "project_id", "mode", "project_root", "prior_context", "current_scope", "asset_catalog_ref", "user_requirements", "revision", "session_plan", "output_candidate_ref"],
+  "required": ["task_id", "project_id", "mode", "project_root", "prior_context", "current_scope", "asset_catalog_ref", "user_requirements", "revision", "phase_plan", "output_candidate_ref"],
   "properties": {
     "task_id": {"type": "string", "minLength": 1},
     "project_id": {"type": "string", "minLength": 1},
@@ -43,12 +43,12 @@
         "evidence_refs": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
       }
     },
-    "session_plan": {
+    "phase_plan": {
       "type": "object",
       "additionalProperties": false,
       "required": ["strategy", "phase_order", "checkpoint_by_episode", "shared_work_dir"],
       "properties": {
-        "strategy": {"const": "sequential_scan_with_independent_verification"},
+        "strategy": {"const": "single_run_scan_then_verification"},
         "phase_order": {
           "type": "array",
           "prefixItems": [{"const": "sequential-scan"}, {"const": "verification"}],

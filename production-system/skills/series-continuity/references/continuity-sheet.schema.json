@@ -11,25 +11,25 @@
     "scenes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/scene"}}
   },
   "$defs": {
-    "scene_state": {
+    "scene_state_delta": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["intrinsic_state"],
+      "minProperties": 1,
       "properties": {"intrinsic_state": {"type": "string"}}
     },
-    "character_state": {
+    "character_state_delta": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["intrinsic_state", "location"],
+      "minProperties": 1,
       "properties": {
         "intrinsic_state": {"type": "string"},
         "location": {"type": "string"}
       }
     },
-    "prop_state": {
+    "prop_state_delta": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["intrinsic_state", "holder_asset_id", "location"],
+      "minProperties": 1,
       "properties": {
         "intrinsic_state": {"type": "string"},
         "holder_asset_id": {"oneOf": [{"type": "string", "pattern": "^CHAR-[0-9]{4}$"}, {"type": "null"}]},
@@ -128,36 +128,54 @@
         }
       ]
     },
+    "scene_state_anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state_delta"],
+      "properties": {"state_delta": {"$ref": "#/$defs/scene_state_delta"}}
+    },
+    "character_state_anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state_delta"],
+      "properties": {"state_delta": {"$ref": "#/$defs/character_state_delta"}}
+    },
+    "prop_state_anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state_delta"],
+      "properties": {"state_delta": {"$ref": "#/$defs/prop_state_delta"}}
+    },
     "scene_usage": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["asset_id", "start_version_id", "start_state", "events"],
+      "required": ["asset_id", "version_id", "events"],
       "properties": {
         "asset_id": {"type": "string", "pattern": "^SCENE-[0-9]{4}$"},
-        "start_version_id": {"type": "string", "pattern": "^SCENE-[0-9]{4}-V[0-9]{2}$"},
-        "start_state": {"$ref": "#/$defs/scene_state"},
+        "version_id": {"type": "string", "pattern": "^SCENE-[0-9]{4}-V[0-9]{2}$"},
+        "state_anchor": {"$ref": "#/$defs/scene_state_anchor"},
         "events": {"type": "array", "items": {"$ref": "#/$defs/scene_event"}}
       }
     },
     "character_usage": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["asset_id", "start_version_id", "start_state", "events"],
+      "required": ["asset_id", "version_id", "events"],
       "properties": {
         "asset_id": {"type": "string", "pattern": "^CHAR-[0-9]{4}$"},
-        "start_version_id": {"type": "string", "pattern": "^CHAR-[0-9]{4}-V[0-9]{2}$"},
-        "start_state": {"$ref": "#/$defs/character_state"},
+        "version_id": {"type": "string", "pattern": "^CHAR-[0-9]{4}-V[0-9]{2}$"},
+        "state_anchor": {"$ref": "#/$defs/character_state_anchor"},
         "events": {"type": "array", "items": {"$ref": "#/$defs/character_event"}}
       }
     },
     "prop_usage": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["asset_id", "start_version_id", "start_state", "events"],
+      "required": ["asset_id", "version_id", "events"],
       "properties": {
         "asset_id": {"type": "string", "pattern": "^PROP-[0-9]{4}$"},
-        "start_version_id": {"type": "string", "pattern": "^PROP-[0-9]{4}-V[0-9]{2}$"},
-        "start_state": {"$ref": "#/$defs/prop_state"},
+        "version_id": {"type": "string", "pattern": "^PROP-[0-9]{4}-V[0-9]{2}$"},
+        "state_anchor": {"$ref": "#/$defs/prop_state_anchor"},
         "events": {"type": "array", "items": {"$ref": "#/$defs/prop_event"}}
       }
     },

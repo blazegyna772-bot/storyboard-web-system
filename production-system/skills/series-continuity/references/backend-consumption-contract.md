@@ -8,17 +8,17 @@
 
 读取某场时：
 
-1. 载入该场每项资产的 `start_version_id` 与 `start_state`；
-2. 按 `after_script_order` 升序回放 `events`；
-3. `version_change` 替换当前版本；
-4. `state_change` 只替换 `state_delta` 中出现的状态字段；
-5. 得到任意剧本顺序点和该场结束时的有效状态。
+1. 按 `scene_order` 遍历正式场次，对每个资产继承此前有效状态；
+2. 以本场显式 `version_id` 作为本场起始版本；
+3. 若存在 `state_anchor`，只覆盖其 `state_delta` 中出现的状态字段；
+4. 按 `after_script_order` 升序回放 `events`，版本事件替换当前版本，状态事件只覆盖出现的字段；
+5. 生成供界面与下游消费的 `start_version_id/start_state/events` 完整视图，并得到任意剧本顺序点和场末状态。
 
 事件数组是事实顺序，不允许消费者自行按文本猜测先后。
 
 ## 人物持有物
 
-人物不保存 `held_prop_ids`。后端在指定顺序点筛选全部道具：
+人物不保存 `held_prop_ids`。后端在编译视图的指定顺序点筛选全部道具：
 
 ```text
 prop.current_state.holder_asset_id == character.asset_id
@@ -46,7 +46,7 @@ Panel 形成后必须携带：
 编译某集时，程序：
 
 1. 选择该集全部场次行；
-2. 收集场次起始和版本事件引用的所有 `asset_id + version_id`；
+2. 收集场次 `version_id` 和版本事件引用的所有 `asset_id + version_id`；
 3. 从正式资产目录展开这些版本的描述、参考图和生产配置；
 4. 附带本集场次起始状态与事件；
 5. 写入带上游版本引用的本集快照。

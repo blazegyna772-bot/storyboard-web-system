@@ -153,22 +153,43 @@ def write_project(root_path: Path, project: StoryboardProject) -> StoryboardProj
         for episode in episodes or []
         if isinstance(episode, dict)
     ]
-    has_episode_text = any(text.strip() for _, text in episode_texts)
-    has_project_script = bool(project.script.strip())
-    if has_episode_text:
+    episode_ids = [episode_id for episode_id, _ in episode_texts]
+    if len(episode_ids) != len(set(episode_ids)):
+        raise ValueError("分集编号重复，请返回分集确认后重新保存。")
+    desired_episode_texts: dict[str, str] | None = None
+    if any(text.strip() for _, text in episode_texts):
+        desired_episode_texts = {episode_id: text for episode_id, text in episode_texts if text.strip()}
+    elif project.script.strip():
+        desired_episode_texts = {"EP01": normalize_episode_text(project.script)}
+
+    if desired_episode_texts is not None:
+        existing_episode_texts = {
+            path.stem: normalize_episode_text(path.read_text(encoding="utf-8"))
+            for path in episodes_dir.glob("*.txt")
+        }
+        source_changed = existing_episode_texts != desired_episode_texts
         for old_file in episodes_dir.glob("*.txt"):
             old_file.unlink()
-        for episode_id, source_text in episode_texts:
+        for episode_id, source_text in desired_episode_texts.items():
             (episodes_dir / f"{episode_id}.txt").write_text(source_text, encoding="utf-8")
-    elif has_project_script:
-        for old_file in episodes_dir.glob("*.txt"):
-            old_file.unlink()
-        (episodes_dir / "EP01.txt").write_text(normalize_episode_text(project.script), encoding="utf-8")
+        if source_changed:
+            invalidate_checked_script(base)
     project.stats = build_project_stats(base)
     manifest = project.model_dump(exclude={"script", "analysis"})
     manifest["storageVersion"] = 2
     write_json(base / "project.json", manifest)
     return project
+
+
+def invalidate_checked_script(base: Path) -> None:
+    artifact_dir = base / "artifacts" / "script_check"
+    result_path = artifact_dir / "result.json"
+    if result_path.exists():
+        result_path.unlink()
+    episodes_dir = artifact_dir / "episodes"
+    if episodes_dir.exists():
+        for path in episodes_dir.glob("*.txt"):
+            path.unlink()
 
 
 def read_project_script(base: Path) -> str:

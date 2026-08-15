@@ -62,14 +62,15 @@ def check_usage(
     assets: dict[str, str] | None, versions: dict[str, tuple[str, str]] | None, event_ids: set[str]
 ) -> None:
     asset_id = usage["asset_id"]
-    version_id = usage["start_version_id"]
+    version_id = usage["version_id"]
     if assets is not None:
         if assets.get(asset_id) != expected_kind:
             raise ValueError(f"{scene['scene_id']} 引用了未知或类别错误的资产 {asset_id}")
         if versions.get(version_id) != (asset_id, expected_kind):
             raise ValueError(f"{scene['scene_id']} 的版本 {version_id} 不属于 {asset_id}")
     if expected_kind == "prop":
-        holder = usage["start_state"].get("holder_asset_id")
+        anchor = usage.get("state_anchor") or {}
+        holder = (anchor.get("state_delta") or {}).get("holder_asset_id")
         if holder is not None and holder not in characters:
             raise ValueError(f"{scene['scene_id']} 的 {asset_id} 持有人 {holder} 不在本场人物中")
     previous_order = 0
@@ -134,9 +135,6 @@ def semantic_validate(
             missing = sorted(expected - seen_scene_ids)
             extra = sorted(seen_scene_ids - expected)
             raise ValueError(f"候选场次范围不一致：缺少={missing}，越界={extra}")
-        blocking = any(row["blocking"] for row in data["conflicts"])
-        if blocking and data["verification"]["ready_for_confirmation"]:
-            raise ValueError("存在阻断问题时 ready_for_confirmation 不能为 true")
         mode = data["mode"]
         if prior_sheet:
             prior_ids = {row["scene_id"] for row in prior_sheet["scenes"]}

@@ -84,6 +84,8 @@ export function normalizeProjectOptions(options: Partial<AnalysisOptions> | unde
     targetShotSeconds: Number.isFinite(targetShotSeconds) ? targetShotSeconds : 5,
     aspectRatio: options?.aspectRatio || fallback.aspectRatio || "9:16",
     contentType: options?.contentType || fallback.contentType || "短剧",
+    contentLanguage: options?.contentLanguage || fallback.contentLanguage || "zh-CN",
+    scriptPreparationMode: options?.scriptPreparationMode || fallback.scriptPreparationMode || "production_ready",
   };
 }
 

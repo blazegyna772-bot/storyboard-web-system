@@ -21,19 +21,5 @@
     "scenes": [],
     "props": []
   },
-  "conflicts": [],
-  "verification": {
-    "session_refs": {
-      "characters": "SESSION-CHARACTERS",
-      "scenes": "SESSION-SCENES",
-      "props": "SESSION-PROPS",
-      "verification": "SESSION-VERIFICATION"
-    },
-    "completed_categories": ["character", "scene", "prop"],
-    "reread_script": true,
-    "checked_identity_and_aliases": true,
-    "checked_versions": true,
-    "checked_cross_category_leaks": true,
-    "notes": ""
-  }
+  "conflicts": []
 }

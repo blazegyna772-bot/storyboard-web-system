@@ -4,6 +4,8 @@ export interface AnalysisOptions {
   targetShotSeconds: number;
   aspectRatio: string;
   contentType: string;
+  contentLanguage: string;
+  scriptPreparationMode: "production_ready" | "production_enrichment" | "structural_rewrite";
   [key: string]: unknown;
 }
 

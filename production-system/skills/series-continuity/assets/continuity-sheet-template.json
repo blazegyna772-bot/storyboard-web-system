@@ -6,14 +6,11 @@
       "scene_id": "EP01-SC01",
       "episode_id": "EP01",
       "scene_order": 1,
-      "scene_title": "原剧本场标题",
+      "scene_title": "1-1 【内 房间 日】",
       "script_unit_count": 1,
       "scene_setting": {
         "asset_id": "SCENE-0001",
-        "start_version_id": "SCENE-0001-V01",
-        "start_state": {
-          "intrinsic_state": ""
-        },
+        "version_id": "SCENE-0001-V01",
         "events": []
       },
       "characters": [],

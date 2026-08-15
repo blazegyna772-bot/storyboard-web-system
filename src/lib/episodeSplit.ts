@@ -20,6 +20,7 @@ export interface EpisodeSplitRule {
 
 const episodeSplitRulesKey = "episode-split-rules-v2";
 const episodeNumberPattern = "[0-9０-９一二三四五六七八九十百零〇两]+";
+const chineseEpisodeHeadingPattern = /^\s*第\s*[0-9０-９一二三四五六七八九十百零〇两]+\s*集/;
 
 export const defaultEpisodeSplitRules: EpisodeSplitRule[] = [
   {
@@ -185,7 +186,10 @@ export function splitScriptIntoEpisodes(script: string, rulesInput: EpisodeSplit
 export function ensureEpisodeHeading(text: string, episodeNumber: number) {
   const trimmed = text.trim();
   const preview = splitScriptIntoEpisodes(trimmed, defaultEpisodeSplitRules);
-  if (preview.episodes.length === 1 && preview.episodes[0]?.title !== "未识别分集标记") return normalizeEpisodeForStorage(preview.episodes[0]);
+  if (preview.episodes.length === 1 && preview.episodes[0]?.title !== "未识别分集标记") {
+    const normalized = normalizeEpisodeForStorage(preview.episodes[0]);
+    return normalized.replace(chineseEpisodeHeadingPattern, `第${episodeNumber}集`);
+  }
   return `第${episodeNumber}集\n${trimmed}`;
 }
 
@@ -286,7 +290,7 @@ function normalizeEpisodeForStorage(episode: EpisodeSplitItem) {
   if (!text) return "";
   const lines = text.split("\n");
   const firstLine = lines[0]?.trim() ?? "";
-  if (/^第\s*[一二三四五六七八九十百\d]+\s*集/.test(firstLine)) return text;
+  if (chineseEpisodeHeadingPattern.test(firstLine)) return text;
   const canonicalTitle = `第${episode.episodeNumber}集`;
   const titleSuffix = firstLine && firstLine !== "未识别分集标记" ? ` ${firstLine}` : "";
   return [canonicalTitle + titleSuffix, ...lines.slice(1)].join("\n").trim();

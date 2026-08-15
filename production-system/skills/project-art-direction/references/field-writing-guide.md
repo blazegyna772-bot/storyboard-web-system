@@ -82,7 +82,7 @@
 
 ### `proposed_content`、`proposed_selection`
 
-写人工确认后将替换旧内容的完整新版本，不只写补丁句。未受新增剧本影响时，总指导更新为 `null`，该范围不进入 `style_selection_updates`。
+写正式化后将替换旧内容的完整新版本，不只写补丁句。未受新增剧本影响时，总指导更新为 `null`，该范围不进入 `style_selection_updates`。
 
 ### `scope`
 

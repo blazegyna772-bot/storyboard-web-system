@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://qiying.local/schemas/series-continuity-candidate.schema.json",
-  "title": "全集顺场表待审候选",
+  "title": "全集顺场表候选",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "project_id", "mode", "source_context", "changes", "conflicts", "verification"],
+  "required": ["schema_version", "project_id", "mode", "source_context", "changes", "conflicts"],
   "properties": {
     "schema_version": {"const": "0.1"},
     "project_id": {"type": "string", "minLength": 1},
@@ -35,8 +35,7 @@
         "affected_following_scene_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]{2,}-SC[0-9]{2,}$"}}
       }
     },
-    "conflicts": {"type": "array", "items": {"$ref": "#/$defs/conflict"}},
-    "verification": {"$ref": "#/$defs/verification"}
+    "conflicts": {"type": "array", "items": {"$ref": "#/$defs/conflict"}}
   },
   "allOf": [
     {
@@ -71,31 +70,6 @@
           "then": {"properties": {"target_refs": {"maxItems": 1}}}
         }
       ]
-    },
-    "verification": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["session_refs", "reread_screenplay", "reread_asset_catalog", "checked_scene_coverage", "checked_asset_coverage", "checked_versions", "checked_state_continuity", "checked_references", "ready_for_confirmation", "notes"],
-      "properties": {
-        "session_refs": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["sequential_scan", "verification"],
-          "properties": {
-            "sequential_scan": {"type": "string", "minLength": 1},
-            "verification": {"type": "string", "minLength": 1}
-          }
-        },
-        "reread_screenplay": {"const": true},
-        "reread_asset_catalog": {"const": true},
-        "checked_scene_coverage": {"const": true},
-        "checked_asset_coverage": {"const": true},
-        "checked_versions": {"const": true},
-        "checked_state_continuity": {"const": true},
-        "checked_references": {"const": true},
-        "ready_for_confirmation": {"type": "boolean"},
-        "notes": {"type": "string"}
-      }
     }
   }
 }

@@ -1,5 +1,6 @@
-import { Bot, LoaderCircle, MessageSquarePlus, PanelRightClose, Send, Square } from "lucide-react";
+import { BookOpen, Bot, LoaderCircle, MessageSquarePlus, PanelRightClose, Send, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import type { EpisodeResult } from "../lib/storyboard";
 import {
   cancelAgentChatMessage,
   createAgentChatSession,
@@ -10,10 +11,13 @@ import {
   type AgentChatSession,
 } from "../lib/agentRuntimeApi";
 
-export function SeriesAgentDrawer({ projectId, open, context, onClose }: {
+export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, onModeChange, onClose }: {
   projectId: string;
   open: boolean;
+  mode: "script" | "agent";
+  episodes: EpisodeResult[];
   context: AgentChatContext;
+  onModeChange: (mode: "script" | "agent") => void;
   onClose: () => void;
 }) {
   const [session, setSession] = useState<AgentChatSession | null>(null);
@@ -21,10 +25,11 @@ export function SeriesAgentDrawer({ projectId, open, context, onClose }: {
   const [width, setWidth] = useState(360);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [selectedEpisodeId, setSelectedEpisodeId] = useState(episodes[0]?.episodeId ?? "");
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || mode !== "agent") return;
     let disposed = false;
     setBusy(true);
     void listAgentChatSessions(projectId).then(async ({ sessions }) => {
@@ -35,7 +40,11 @@ export function SeriesAgentDrawer({ projectId, open, context, onClose }: {
       if (!disposed) setError(messageOf(loadError, "聊天会话读取失败"));
     }).finally(() => { if (!disposed) setBusy(false); });
     return () => { disposed = true; };
-  }, [open, projectId, context.stage]);
+  }, [open, mode, projectId, context.stage]);
+
+  useEffect(() => {
+    if (!episodes.some((episode) => episode.episodeId === selectedEpisodeId)) setSelectedEpisodeId(episodes[0]?.episodeId ?? "");
+  }, [episodes, selectedEpisodeId]);
 
   useEffect(() => {
     if (!open || !session || !["queued", "running"].includes(session.status)) return;
@@ -93,12 +102,19 @@ export function SeriesAgentDrawer({ projectId, open, context, onClose }: {
   if (!open) return null;
   const running = session && ["queued", "running"].includes(session.status);
   const contextItems = [context.stageLabel, context.assetName, context.versionName, context.sceneId].filter(Boolean);
-  return <aside className="series-agent-drawer" style={{ width }} aria-label="全集 Agent 对话">
+  const selectedEpisode = episodes.find((episode) => episode.episodeId === selectedEpisodeId) ?? episodes[0];
+  return <aside className={`series-agent-drawer ${mode === "script" ? "script-mode" : ""}`} style={{ width }} aria-label="全集右侧工具">
     <button className="series-agent-resizer" aria-label="调整聊天栏宽度" onMouseDown={startResize} />
     <header className="series-agent-drawer-head">
-      <div><span><Bot size={17} /></span><div><strong>全集 Agent</strong><small>讨论与建议模式</small></div></div>
-      <div><button title="新建对话" onClick={() => void newSession()} disabled={busy || Boolean(running)}><MessageSquarePlus size={16} /></button><button title="关闭对话" onClick={onClose}><PanelRightClose size={17} /></button></div>
+      <div><span>{mode === "script" ? <BookOpen size={17} /> : <Bot size={17} />}</span><div><strong>{mode === "script" ? "剧本查阅" : "全集 Agent"}</strong><small>{mode === "script" ? "正式分集剧本 · 只读" : "讨论与建议模式"}</small></div></div>
+      <div>{mode === "agent" && <button title="新建对话" onClick={() => void newSession()} disabled={busy || Boolean(running)}><MessageSquarePlus size={16} /></button>}<button title="关闭抽屉" onClick={onClose}><PanelRightClose size={17} /></button></div>
     </header>
+    <div className="series-drawer-mode-tabs"><button className={mode === "script" ? "active" : ""} onClick={() => onModeChange("script")}><BookOpen size={14} />剧本</button><button className={mode === "agent" ? "active" : ""} onClick={() => onModeChange("agent")}><Bot size={14} />Agent</button></div>
+    {mode === "script" ? <div className="series-script-reader">
+      <label><span>查阅分集</span><select value={selectedEpisode?.episodeId ?? ""} onChange={(event) => setSelectedEpisodeId(event.target.value)}>{episodes.map((episode) => <option value={episode.episodeId} key={episode.episodeId}>{episode.episodeId} · {episode.title}</option>)}</select></label>
+      {selectedEpisode ? <article><header><strong>{selectedEpisode.episodeId} · {selectedEpisode.title}</strong><span>{selectedEpisode.characterCount.toLocaleString()} 字</span></header><pre>{selectedEpisode.sourceText}</pre></article> : <div className="series-agent-chat-empty"><BookOpen size={24} /><strong>尚无正式剧本</strong><span>导入并确认分集剧本后可在这里随时查阅。</span></div>}
+      <footer><span>快捷修改与定位来源将在后续接入</span></footer>
+    </div> : <>
     <div className="series-agent-context">{contextItems.map((item) => <span key={item}>{item}</span>)}</div>
     <div className="series-agent-chat-messages" ref={scrollRef}>
       {busy && !session && <div className="series-agent-chat-empty"><LoaderCircle className="spin" size={22} /><span>正在打开项目对话</span></div>}
@@ -111,6 +127,7 @@ export function SeriesAgentDrawer({ projectId, open, context, onClose }: {
       <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} placeholder="询问当前阶段、资产或场记问题" />
       <div><small>Enter 发送 · 默认不修改正式数据</small>{running ? <button className="danger-button" onClick={() => void cancel()} disabled={busy}><Square size={14} />停止</button> : <button className="primary-button" onClick={() => void send()} disabled={busy || !draft.trim()}><Send size={15} />发送</button>}</div>
     </footer>
+    </>}
   </aside>;
 }
 

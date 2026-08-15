@@ -148,6 +148,73 @@ class ProjectSummaryTests(unittest.TestCase):
             self.assertEqual(stored[0].read_text(encoding="utf-8"), "第一集\n正文一")
             self.assertEqual(stored[1].read_text(encoding="utf-8"), "第二集\n正文二")
 
+    def test_source_change_removes_previous_checked_truth(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            project = StoryboardProject(
+                projectId="PRJ-INVALIDATE",
+                name="真源失效",
+                folderName="truth-invalidation",
+                updatedAt="2026-07-25T00:00:00+08:00",
+                analysis={"episodes": [
+                    {"episodeId": "EP01", "sourceText": "第1集\n正文一"},
+                    {"episodeId": "EP02", "sourceText": "第2集\n正文二"},
+                ]},
+            )
+            write_project(root, project)
+            checked_dir = root / "truth-invalidation" / "artifacts" / "script_check"
+            (checked_dir / "episodes").mkdir(parents=True)
+            (checked_dir / "episodes" / "EP01.txt").write_text("旧正式第一集", encoding="utf-8")
+            (checked_dir / "episodes" / "EP02.txt").write_text("旧正式第二集", encoding="utf-8")
+            write_json(checked_dir / "result.json", {"episodes": []})
+
+            project.analysis["episodes"].append({"episodeId": "EP03", "sourceText": "第3集\n正文三"})
+            write_project(root, project)
+
+            self.assertFalse((checked_dir / "result.json").exists())
+            self.assertEqual(list((checked_dir / "episodes").glob("*.txt")), [])
+            stored = sorted((root / "truth-invalidation" / "input" / "episodes").glob("*.txt"))
+            self.assertEqual([path.name for path in stored], ["EP01.txt", "EP02.txt", "EP03.txt"])
+
+    def test_unchanged_source_keeps_checked_truth(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            project = StoryboardProject(
+                projectId="PRJ-KEEP-TRUTH",
+                name="保持真源",
+                folderName="keep-truth",
+                updatedAt="2026-07-25T00:00:00+08:00",
+                analysis={"episodes": [{"episodeId": "EP01", "sourceText": "第1集\n正文"}]},
+            )
+            write_project(root, project)
+            checked_dir = root / "keep-truth" / "artifacts" / "script_check"
+            (checked_dir / "episodes").mkdir(parents=True)
+            (checked_dir / "episodes" / "EP01.txt").write_text("正式第一集", encoding="utf-8")
+            write_json(checked_dir / "result.json", {"episodes": []})
+
+            project.options["aspectRatio"] = "16:9"
+            write_project(root, project)
+
+            self.assertTrue((checked_dir / "result.json").exists())
+            self.assertEqual((checked_dir / "episodes" / "EP01.txt").read_text(encoding="utf-8"), "正式第一集")
+
+    def test_duplicate_episode_ids_are_rejected_before_storage(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            project = StoryboardProject(
+                projectId="PRJ-DUPLICATE",
+                name="重复分集",
+                folderName="duplicate-episodes",
+                updatedAt="2026-07-25T00:00:00+08:00",
+                analysis={"episodes": [
+                    {"episodeId": "EP01", "sourceText": "第1集\n正文一"},
+                    {"episodeId": "EP01", "sourceText": "第1集\n正文二"},
+                ]},
+            )
+
+            with self.assertRaisesRegex(ValueError, "分集编号重复"):
+                write_project(root, project)
+
     def test_episode_files_drop_all_blank_lines_before_storage(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

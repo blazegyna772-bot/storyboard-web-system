@@ -12,6 +12,7 @@ from mcp.types import ToolAnnotations
 
 
 EPISODE_ID_RE = re.compile(r"EP\d{1,5}", re.IGNORECASE)
+EPISODE_ROOT = Path("artifacts/script_check/episodes")
 ARTIFACT_PATHS = {
     "screenplay-analysis": Path("artifacts/series/screenplay-analysis.json"),
     "project-direction": Path("artifacts/series/project-direction.json"),
@@ -55,7 +56,7 @@ def read_json(path: Path, fallback: Any) -> Any:
 def series_manifest(root: Path) -> dict[str, Any]:
     project = read_json(safe_path(root, Path("project.json")), {})
     episodes = []
-    episode_dir = safe_path(root, Path("input/episodes"))
+    episode_dir = safe_path(root, EPISODE_ROOT)
     for path in sorted(episode_dir.glob("EP*.txt"), key=lambda item: item.name):
         text = path.read_text(encoding="utf-8", errors="replace")
         episodes.append({
@@ -63,7 +64,7 @@ def series_manifest(root: Path) -> dict[str, Any]:
             "characters": len(text),
             "lines": len(text.splitlines()),
             "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "sourceRef": f"input/episodes/{path.name}",
+            "sourceRef": f"artifacts/script_check/episodes/{path.name}",
         })
     return {
         "stage": os.environ.get("STORYBOARD_AGENT_STAGE", ""),
@@ -75,7 +76,46 @@ def series_manifest(root: Path) -> dict[str, Any]:
         "episodeCount": len(episodes),
         "episodes": episodes,
         "formalArtifacts": {name: safe_path(root, path).is_file() for name, path in ARTIFACT_PATHS.items()},
+        "sceneManifest": normalized_scene_manifest(root),
     }
+
+
+def normalized_scene_manifest(root: Path) -> list[dict[str, Any]]:
+    locked = read_json(safe_path(root, Path("task-scene-manifest.json")), {})
+    if isinstance(locked, dict) and isinstance(locked.get("scenes"), list):
+        return [
+            {
+                "sceneId": str(row.get("scene_id") or ""),
+                "episodeId": str(row.get("episode_id") or ""),
+                "sceneOrder": row.get("scene_order"),
+                "sceneTitle": str(row.get("scene_title") or ""),
+                "sourceRef": str(row.get("source_ref") or ""),
+                "scriptUnitCount": row.get("script_unit_count"),
+            }
+            for row in locked["scenes"]
+        ]
+    rows: list[dict[str, Any]] = []
+    scene_order = 0
+    header_re = re.compile(r"^\s*(\d+)-(\d+)\s+【(内|外)\s+(.+)\s+(日|夜)】\s*$")
+    episode_dir = safe_path(root, EPISODE_ROOT)
+    for path in sorted(episode_dir.glob("EP*.txt"), key=lambda item: item.name):
+        episode_id = path.stem.upper()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines()
+        matches = [(line_number, match) for line_number, line in enumerate(lines) if (match := header_re.fullmatch(line))]
+        for index, (line_number, match) in enumerate(matches):
+            scene_order += 1
+            end_line = matches[index + 1][0] if index + 1 < len(matches) else len(lines)
+            units = [line.strip() for line in lines[line_number + 1:end_line] if line.strip()]
+            rows.append({
+                "sceneId": f"{episode_id}-SC{int(match.group(2)):02d}",
+                "episodeId": episode_id,
+                "sceneOrder": scene_order,
+                "sceneTitle": f"{match.group(1)}-{match.group(2)} 【{match.group(3)} {match.group(4).strip()} {match.group(5)}】",
+                "sourceRef": f"artifacts/script_check/episodes/{path.name}",
+                "scriptUnitCount": max(1, len(units)),
+            })
+    return rows
 
 
 def episode_batch(root: Path, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -87,7 +127,7 @@ def episode_batch(root: Path, arguments: dict[str, Any]) -> dict[str, Any]:
         episode_id = str(raw_id or "").upper()
         if not EPISODE_ID_RE.fullmatch(episode_id):
             raise ValueError(f"Invalid episode id: {raw_id}")
-        relative = Path("input/episodes") / f"{episode_id}.txt"
+        relative = EPISODE_ROOT / f"{episode_id}.txt"
         path = safe_path(root, relative)
         if not path.is_file():
             raise FileNotFoundError(relative.as_posix())
@@ -117,7 +157,7 @@ def search_text(root: Path, arguments: dict[str, Any]) -> dict[str, Any]:
     allowed_ids = {str(value).upper() for value in episode_ids}
     if any(not EPISODE_ID_RE.fullmatch(value) for value in allowed_ids):
         raise ValueError("episode_ids contains an invalid id")
-    episode_dir = safe_path(root, Path("input/episodes"))
+    episode_dir = safe_path(root, EPISODE_ROOT)
     results: dict[str, list[dict[str, Any]]] = {query: [] for query in normalized_queries}
     for path in sorted(episode_dir.glob("EP*.txt"), key=lambda item: item.name):
         episode_id = path.stem.upper()
@@ -132,11 +172,42 @@ def search_text(root: Path, arguments: dict[str, Any]) -> dict[str, Any]:
                 end = min(len(lines), line_number + 1)
                 results[query].append({
                     "episodeId": episode_id,
-                    "sourceRef": f"input/episodes/{path.name}",
+                    "sourceRef": f"artifacts/script_check/episodes/{path.name}",
                     "line": line_number,
                     "text": "\n".join(lines[start:end]),
                 })
     return {"queries": results}
+
+
+def scene_units(root: Path, arguments: dict[str, Any]) -> dict[str, Any]:
+    requested = arguments.get("scene_ids")
+    if not isinstance(requested, list) or not 1 <= len(requested) <= 8:
+        raise ValueError("scene_ids must contain 1 to 8 items")
+    manifest = {str(row.get("sceneId") or ""): row for row in normalized_scene_manifest(root)}
+    header_re = re.compile(r"^\s*(\d+)-(\d+)\s+【(内|外)\s+(.+)\s+(日|夜)】\s*$")
+    results: list[dict[str, Any]] = []
+    cache: dict[str, tuple[list[str], list[tuple[int, re.Match[str]]]]] = {}
+    for raw_id in requested:
+        scene_id = str(raw_id or "").upper()
+        row = manifest.get(scene_id)
+        if row is None:
+            raise ValueError(f"Unknown locked scene id: {raw_id}")
+        episode_id = str(row["episodeId"])
+        if episode_id not in cache:
+            path = safe_path(root, EPISODE_ROOT / f"{episode_id}.txt")
+            text = path.read_text(encoding="utf-8", errors="replace")
+            lines = text.splitlines()
+            cache[episode_id] = (lines, [(line_number, match) for line_number, line in enumerate(lines) if (match := header_re.fullmatch(line))])
+        lines, matches = cache[episode_id]
+        local_number = int(scene_id.rsplit("SC", 1)[1])
+        match_index = next((index for index, (_, match) in enumerate(matches) if int(match.group(2)) == local_number), None)
+        if match_index is None:
+            raise ValueError(f"Locked scene cannot be located in screenplay: {scene_id}")
+        line_number, _ = matches[match_index]
+        end_line = matches[match_index + 1][0] if match_index + 1 < len(matches) else len(lines)
+        units = [line.strip() for line in lines[line_number + 1:end_line] if line.strip()]
+        results.append({**row, "units": [{"scriptOrder": index, "text": unit} for index, unit in enumerate(units, start=1)]})
+    return {"scenes": results}
 
 
 @server.tool(
@@ -173,6 +244,15 @@ def read_series_artifact(artifact: str) -> dict[str, Any]:
 )
 def search_series_text(queries: list[str], episode_ids: list[str] | None = None) -> dict[str, Any]:
     return search_text(context_root(), {"queries": queries, "episode_ids": episode_ids or []})
+
+
+@server.tool(
+    description="按规范 scene_id 读取 1 至 8 场剧本，并返回程序锁定的逐单元 scriptOrder。场记必须用它定位场内版本和持续状态事件。",
+    annotations=READ_ONLY_TOOL,
+    structured_output=True,
+)
+def read_scene_units(scene_ids: list[str]) -> dict[str, Any]:
+    return scene_units(context_root(), {"scene_ids": scene_ids})
 
 
 if __name__ == "__main__":

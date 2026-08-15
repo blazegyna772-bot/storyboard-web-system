@@ -24,10 +24,13 @@ from server.agent_runtime.series_pipeline import (
     SERIES_STAGE_ORDER,
     artifact_path,
     build_series_state,
+    compile_continuity_view,
     contract_payload,
     materialize_stage,
-    render_review,
+    normalized_scene_manifest,
+    resolve_run_scope,
     resolve_stage_sources as resolve_series_stage_sources,
+    stage_agent_definition,
     stage_artifact_path,
     stage_schema,
     validate_stage_output,
@@ -293,6 +296,47 @@ def codex_output_schema(schema: Any) -> Any:
     return result
 
 
+def series_agent_generation_schema(stage: str, run_mode: str = "initial") -> dict[str, Any]:
+    """Return the schema for Agent-authored content before App metadata injection."""
+    schema_mode = "incremental" if run_mode == "incremental" else "initial"
+    formal = stage_schema(stage, schema_mode)
+    if stage != "series-screenplay":
+        return codex_output_schema(formal)
+    generation = json.loads(json.dumps(formal, ensure_ascii=False))
+    owned = {
+        "schema_version",
+        "artifact_type",
+        "project_id",
+        "prior_context",
+        "current_source",
+    } if schema_mode == "incremental" else {
+        "schema_version",
+        "artifact_type",
+        "project_id",
+        "series_title",
+        "source_history",
+    }
+    for name in owned:
+        generation.get("properties", {}).pop(name, None)
+    generation["required"] = [name for name in generation.get("required", []) if name not in owned]
+    return codex_output_schema(generation)
+
+
+def screenplay_task_payload(context: dict[str, Any], instruction: str, parameters: dict[str, Any]) -> dict[str, Any]:
+    scope = context.get("scope") if isinstance(context.get("scope"), dict) else {}
+    revision = context.get("revision") if isinstance(context.get("revision"), dict) else {}
+    mode = "incremental" if revision.get("mode") == "incremental" else "initial"
+    return {
+        "mode": mode,
+        "current_episode_ids": list(scope.get("taskEpisodeIds") or []),
+        "prior_episode_ids": list(scope.get("priorEpisodeIds") or []) if mode == "incremental" else [],
+        "prior_analysis_ref": "artifacts/series/screenplay-analysis.json" if mode == "incremental" else "",
+        "project_requirements": instruction,
+        "official_setting_refs": [],
+        "settings": {"chapter_min_chars": int(parameters.get("chapterMinChars") or 10000)},
+    }
+
+
 def nullable_generation_schema(schema: dict[str, Any]) -> dict[str, Any]:
     result = dict(schema)
     if result.get("const") is not None:
@@ -486,7 +530,7 @@ def chat_context_sources(base: Path) -> list[Path]:
     project = base / "project.json"
     if project.is_file():
         sources.append(project)
-    episodes = base / "input" / "episodes"
+    episodes = base / "artifacts" / "script_check" / "episodes"
     if episodes.is_dir():
         sources.extend(sorted(episodes.glob("EP*.txt")))
     series = base / "artifacts" / "series"
@@ -542,39 +586,74 @@ def create_agent_run(
         raise ValueError("剧情阶段建议最小字数不能少于 1000。")
     base = get_project_base(root_path, project_id)
     prerequisite = resolve_series_prerequisite(base, stage)
-    sources = resolve_stage_sources(base, stage, episode_id, prerequisite)
-    revision = {"mode": "initial", "baseRunId": "", "baseArtifact": ""}
+    scope = resolve_run_scope(base, stage) if stage in SERIES_AGENT_STAGES else {"mode": "initial", "priorEpisodeIds": [], "taskEpisodeIds": []}
+    revision = {"mode": scope["mode"], "baseRunId": "", "baseArtifact": ""}
+    if revision["mode"] == "formal_revision":
+        revision["baseArtifact"] = next(
+            name for name, filename in ARTIFACT_FILES.items() if filename == SERIES_STAGE_CONFIG[stage]["artifact"]
+        )
     revision_source: Path | None = None
     if stage in SERIES_AGENT_STAGES and base_run_id:
         base_directory, base_record = load_run_record(base, stage, base_run_id)
         revision_source = base_directory / "candidate-output.json"
         if base_record.get("status") != "completed" or not revision_source.is_file():
             raise ValueError("只有已经完成并通过校验的候选才能作为修订基线。")
-        sources.append(revision_source)
         revision = {"mode": "candidate_revision", "baseRunId": base_run_id, "baseArtifact": "revision-base"}
-    elif stage in SERIES_AGENT_STAGES and stage_artifact_path(base, stage).is_file():
-        revision = {
-            "mode": "formal_revision",
-            "baseRunId": "",
-            "baseArtifact": next(name for name, filename in ARTIFACT_FILES.items() if filename == SERIES_STAGE_CONFIG[stage]["artifact"]),
-        }
-    if revision["mode"] != "initial" and not instruction.strip():
+    if revision["mode"] in {"candidate_revision", "formal_revision"} and not instruction.strip():
         raise ValueError("修订现有候选或正式产物时必须填写明确的修订要求。")
+    sources = resolve_stage_sources(
+        base,
+        stage,
+        episode_id,
+        prerequisite,
+        scope["taskEpisodeIds"] if stage in SERIES_AGENT_STAGES else None,
+    )
+    if revision_source is not None:
+        sources.append(revision_source)
     run_id = f"{stage}-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:6]}"
     directory = base / "artifacts" / "agent_runs" / stage / run_id
     directory.mkdir(parents=True, exist_ok=False)
     context = write_locked_context(directory, base, sources, episode_id, panel_id)
     context["stage"] = stage
     context["revision"] = revision
+    context["scope"] = scope
+    if stage == "series-continuity":
+        context["sceneManifest"] = [
+            {
+                "sceneId": row["scene_id"],
+                "episodeId": row["episode_id"],
+                "sceneOrder": row["scene_order"],
+                "sceneTitle": row["scene_title"],
+                "sourceRef": row["source_ref"],
+                "scriptUnitCount": row["script_unit_count"],
+            }
+            for row in normalized_scene_manifest(base, list(scope.get("taskEpisodeIds") or []))
+        ]
     if prerequisite:
         context["prerequisites"] = prerequisite
+    project = read_json(base / "project.json", {})
+    context["projectId"] = project_id
+    context["projectTitle"] = str(project.get("name") or project.get("title") or project_id)
+    if stage == "series-screenplay" and revision["mode"] in {"candidate_revision", "formal_revision"}:
+        prior_source = revision_source if revision_source is not None else stage_artifact_path(base, stage)
+        prior_value = read_json(prior_source, {})
+        context["priorSourceHistory"] = list(prior_value.get("source_history") or []) if isinstance(prior_value, dict) else []
     locked_workspace = write_locked_workspace(directory, base, context)
+    if stage == "series-continuity":
+        write_json(locked_workspace / "task-scene-manifest.json", {
+            "scenes": normalized_scene_manifest(base, list(scope.get("taskEpisodeIds") or [])),
+        })
     if revision_source is not None:
         revision_target = locked_workspace / "artifacts" / "series" / "revision-base.json"
         revision_target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(revision_source, revision_target)
-    write_json(directory / "output-schema.json", codex_output_schema(OUTPUT_SCHEMAS[stage]))
+    schema_mode = "incremental" if revision["mode"] == "incremental" else "initial"
+    output_schema = stage_schema(stage, schema_mode) if stage in SERIES_AGENT_STAGES else OUTPUT_SCHEMAS[stage]
     parameters = {"chapterMinChars": chapter_min_chars} if stage == "series-screenplay" else {}
+    if stage == "series-screenplay":
+        context["professionalTask"] = screenplay_task_payload(context, instruction, parameters)
+    generation_schema = series_agent_generation_schema(stage, revision["mode"]) if stage in SERIES_AGENT_STAGES else codex_output_schema(output_schema)
+    write_json(directory / "output-schema.json", generation_schema)
     prompt = (
         build_series_agent_prompt(stage, context, instruction, directory / "raw-output.json", run_id, parameters)
         if stage in SERIES_AGENT_STAGES
@@ -590,6 +669,7 @@ def create_agent_run(
         "panelId": panel_id,
         "status": "queued",
         "reviewStatus": "unreviewed",
+        "formalizationMode": "automatic" if stage in SERIES_AGENT_STAGES else "manual",
         "seriesCohortId": run_id if stage in SERIES_AGENT_STAGES else "",
         "instruction": instruction,
         "runMode": revision["mode"],
@@ -671,16 +751,33 @@ async def execute_agent_run(root_path: Path, project_id: str, stage: str, run_id
         coverage = derive_runtime_coverage(directory / "codex-events.jsonl", record.get("context") or {}) if stage in SERIES_AGENT_STAGES else {}
         if coverage:
             write_json(directory / "coverage.json", coverage)
-        candidate_output = normalize_candidate_output(output, stage, record.get("context") or {}, coverage)
-        validation = validate_agent_output(candidate_output, OUTPUT_SCHEMAS[stage], stage=stage, workspace=directory / "workspace", coverage=coverage)
-        validation["errors"].extend(validate_run_parameters(output, record))
+        candidate_output = normalize_candidate_output(output, stage, record.get("context") or {}, coverage, record)
+        validation = validate_agent_output(
+            candidate_output,
+            OUTPUT_SCHEMAS[stage],
+            stage=stage,
+            workspace=directory / "workspace",
+            coverage=coverage,
+            run_mode=str(record.get("runMode") or "initial"),
+            task_episode_ids=list(((record.get("context") or {}).get("scope") or {}).get("taskEpisodeIds") or []),
+        )
+        validation["errors"].extend(validate_run_parameters(candidate_output, record))
         validation["status"] = "failed" if validation["errors"] else "passed"
         write_json(directory / "validation.json", validation)
         if validation["status"] == "passed" and stage in SERIES_AGENT_STAGES:
             write_json(directory / "candidate-output.json", candidate_output)
-            render_review(stage, directory / "candidate-output.json", directory / "review.md", base)
+            blocking = unresolved_confirmation_conflicts(stage, candidate_output)
+            if not blocking:
+                formalized_at = utc_now()
+                materialize_stage(base, stage, directory / "candidate-output.json", run_id, formalized_at)
+                record.update({"reviewStatus": "confirmed", "reviewedAt": formalized_at})
         record["status"] = "completed"
-        add_event(record, "success" if validation["status"] == "passed" else "error", "输出结构校验通过，等待人工审阅" if validation["status"] == "passed" else "输出结构校验失败，未进入正式产物")
+        if validation["status"] != "passed":
+            add_event(record, "error", "输出校验失败，未写入正式产物")
+        elif record.get("reviewStatus") == "confirmed":
+            add_event(record, "success", "输出校验通过，已自动写入正式产物")
+        else:
+            add_event(record, "status", "存在会显著改变结果的阻断冲突，等待用户决定")
     except asyncio.CancelledError:
         record.update({"status": "cancelled", "error": ""})
         add_event(record, "status", "用户已取消本次运行")
@@ -740,7 +837,7 @@ def get_formal_series_artifact(root_path: Path, project_id: str, artifact_name: 
     artifact = read_json(target, None)
     if not isinstance(artifact, dict):
         raise FileNotFoundError("全集正式产物尚未生成。")
-    return artifact
+    return compile_continuity_view(artifact) if artifact_name == "continuity-sheet" else artifact
 
 
 def get_agent_run(root_path: Path, project_id: str, stage: str, run_id: str) -> dict[str, Any]:
@@ -748,11 +845,20 @@ def get_agent_run(root_path: Path, project_id: str, stage: str, run_id: str) -> 
     directory, record = load_run_record(base, stage, run_id)
     validation = read_json(directory / "validation.json", {"status": "not_run", "errors": []})
     candidate_output = read_json(directory / "candidate-output.json", None)
-    if stage in SERIES_AGENT_STAGES and (directory / "raw-output.json").is_file() and validation.get("validationProfile") != SERIES_VALIDATION_PROFILE:
+    should_revalidate_series = (
+        stage in SERIES_AGENT_STAGES
+        and record.get("status") == "completed"
+        and (directory / "raw-output.json").is_file()
+        and (validation.get("validationProfile") != SERIES_VALIDATION_PROFILE or validation.get("status") != "passed")
+    )
+    if should_revalidate_series:
         validation = current_run_validation(directory, record)
+        write_json(directory / "validation.json", validation)
         candidate_output = normalize_candidate_output(
-            read_json(directory / "raw-output.json", {}), stage, record.get("context") or {}, read_json(directory / "coverage.json", {})
+            read_json(directory / "raw-output.json", {}), stage, record.get("context") or {}, read_json(directory / "coverage.json", {}), record
         ) if validation["status"] == "passed" else None
+        if isinstance(candidate_output, dict):
+            write_json(directory / "candidate-output.json", candidate_output)
     return {
         **record,
         "rawOutput": read_json(directory / "raw-output.json", None),
@@ -760,7 +866,6 @@ def get_agent_run(root_path: Path, project_id: str, stage: str, run_id: str) -> 
         "runtimeCoverage": read_json(directory / "coverage.json", None),
         "validation": validation,
         "prompt": (directory / "prompt.md").read_text(encoding="utf-8", errors="replace"),
-        "reviewMarkdown": (directory / "review.md").read_text(encoding="utf-8", errors="replace") if (directory / "review.md").is_file() else "",
         "formalArtifact": stage_artifact_path(base, stage).relative_to(base).as_posix() if stage in SERIES_AGENT_STAGES and stage_artifact_path(base, stage).is_file() else "",
         "conflictResolutions": read_json(directory / "conflict-resolutions.json", {}).get("resolutions", []),
         "conflictResolutionOptions": continuity_resolution_options(base, candidate_output) if stage == "series-continuity" else [],
@@ -816,7 +921,7 @@ def resolve_continuity_conflicts(
     raw = read_json(directory / "raw-output.json", None)
     if not isinstance(raw, dict):
         raise ValueError("当前 Run 没有可处理的结构化候选。")
-    agent_candidate = normalize_candidate_output(raw, stage, record.get("context") or {}, read_json(directory / "coverage.json", {}))
+    agent_candidate = normalize_candidate_output(raw, stage, record.get("context") or {}, read_json(directory / "coverage.json", {}), record)
     revision_base = read_json(directory / "workspace" / "artifacts" / "series" / "revision-base.json", None)
     candidate = merge_continuity_candidate_revision(agent_candidate, revision_base)
     conflicts = {
@@ -889,7 +994,11 @@ def resolve_continuity_conflicts(
         write_json(directory / "candidate-output.agent.json", agent_candidate)
     write_json(directory / "conflict-resolutions.json", resolution_document)
     write_json(directory / "candidate-output.json", resolved_candidate)
-    render_review(stage, directory / "candidate-output.json", directory / "review.md", base)
+    formalized_at = utc_now()
+    materialize_stage(base, stage, directory / "candidate-output.json", run_id, formalized_at)
+    record.update({"reviewStatus": "confirmed", "reviewedAt": formalized_at})
+    add_event(record, "success", "阻断冲突已处理，正式顺场表已自动更新")
+    persist_run(directory, record)
     return get_agent_run(root_path, project_id, stage, run_id)
 
 
@@ -910,13 +1019,6 @@ def apply_continuity_resolutions(candidate: dict[str, Any], resolutions: list[di
         if resolution.get("effectiveSceneId"):
             details.append(f"自 {resolution['effectiveSceneId']} 生效")
         conflict["recommendation"] = "；".join(details)
-    blocking = [row for row in result.get("conflicts") or [] if row.get("blocking")]
-    verification = result.setdefault("verification", {})
-    verification["ready_for_confirmation"] = not blocking
-    if resolutions:
-        summary = "；".join(f"{row['conflictId']}：{row['decision']}" for row in resolutions)
-        previous = str(verification.get("notes") or "").strip()
-        verification["notes"] = f"{previous}\n人工冲突裁决：{summary}".strip()
     return result
 
 
@@ -951,7 +1053,6 @@ def merge_continuity_candidate_revision(candidate: dict[str, Any], revision_base
         "affected_following_scene_ids": list(current_changes.get("affected_following_scene_ids") or []),
     }
     result["conflicts"] = json.loads(json.dumps(candidate.get("conflicts") or [], ensure_ascii=False))
-    result["verification"] = json.loads(json.dumps(candidate.get("verification") or {}, ensure_ascii=False))
     return result
 
 
@@ -972,24 +1073,21 @@ def apply_state_resolution(candidate: dict[str, Any], conflict: dict[str, Any], 
     effective_scene = next((scene for scene in scenes if scene.get("scene_id") == effective_scene_id), None)
     if effective_scene is None:
         raise ValueError(f"状态生效场次不存在：{effective_scene_id}")
-    effective_order = int(effective_scene.get("scene_order") or 0)
-    current_state = resulting_state
-    for scene in scenes:
-        scene_order = int(scene.get("scene_order") or 0)
-        if scene_order < effective_order:
-            continue
-        usage = find_scene_usage(scene, target)
-        if scene_order == effective_order and apply_at == "scene_end":
-            if usage is not None:
-                apply_end_of_scene_state(scene, usage, target, resolution)
-            continue
-        if usage is None:
-            continue
-        usage.setdefault("start_state", {})["intrinsic_state"] = current_state
-        for event in usage.get("events") or []:
-            delta = event.get("state_delta") if isinstance(event, dict) else None
-            if isinstance(delta, dict) and "intrinsic_state" in delta:
-                current_state = str(delta["intrinsic_state"])
+    usage = find_scene_usage(effective_scene, target)
+    if usage is None:
+        raise ValueError(f"{effective_scene_id} 没有使用状态对象 {target}。")
+    if apply_at == "scene_end":
+        apply_end_of_scene_state(effective_scene, usage, target, resolution)
+        return
+    anchor = usage.setdefault("state_anchor", {"state_delta": {}, "evidence": []})
+    anchor.setdefault("state_delta", {})["intrinsic_state"] = resulting_state
+    anchor.setdefault("evidence", []).append({
+        "source_type": "manual_revision",
+        "source_ref": "artifacts/agent_runs/series-continuity/conflict-resolutions.json",
+        "episode_id": effective_scene.get("episode_id"),
+        "scene_id": effective_scene.get("scene_id"),
+        "note": f"用户决定：{resolution['decision']}",
+    })
 
 
 def find_scene_usage(scene: dict[str, Any], asset_id: str) -> dict[str, Any] | None:
@@ -1059,38 +1157,41 @@ def apply_selected_asset_binding(
     if selected_asset is None or not selected_version:
         raise ValueError(f"选择的正式资产或版本不存在：{selected}")
     asset_id = str(selected_asset.get("asset_id") or "")
-    if selected_kind == "scenes":
-        return
-    resolution_ref = "artifacts/agent_runs/series-continuity/conflict-resolutions.json"
     for scene in [*result_scenes(candidate, "append_scenes"), *result_scenes(candidate, "replace_scenes")]:
         if scene.get("scene_id") not in conflict.get("scene_ids", []):
+            continue
+        if selected_kind == "scenes":
+            prior = scene.get("scene_setting") if isinstance(scene.get("scene_setting"), dict) else {}
+            scene["scene_setting"] = {
+                "asset_id": asset_id,
+                "version_id": selected_version,
+                "events": prior.get("events") or [],
+            }
             continue
         rows = scene["characters" if selected_kind == "characters" else "props"]
         existing = next((row for row in rows if row.get("asset_id") == asset_id), None)
         if existing:
-            existing["start_version_id"] = selected_version
+            existing["version_id"] = selected_version
             continue
-        evidence = [{
-            "source_type": "manual_revision",
-            "source_ref": resolution_ref,
-            "episode_id": scene.get("episode_id"),
-            "scene_id": scene.get("scene_id"),
-            "note": f"人工冲突裁决：{resolution['decision']}",
-        }]
-        state = {"intrinsic_state": resolution["decision"], "location": "按本场剧本与调度确定"}
-        if selected_kind == "props":
-            state["holder_asset_id"] = None
         rows.append({
             "asset_id": asset_id,
-            "start_version_id": selected_version,
-            "start_state": state,
-            "start_evidence": evidence,
+            "version_id": selected_version,
             "events": [],
         })
 
 
 def result_scenes(candidate: dict[str, Any], key: str) -> list[dict[str, Any]]:
     rows = (candidate.get("changes") or {}).get(key) or []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def unresolved_confirmation_conflicts(stage: str, candidate: dict[str, Any]) -> list[dict[str, Any]]:
+    if stage in {"series-screenplay", "series-direction", "series-art"}:
+        rows = candidate.get("conflicts_with_prior") or []
+    elif stage in {"series-assets", "series-continuity"}:
+        rows = [row for row in candidate.get("conflicts") or [] if row.get("blocking")]
+    else:
+        rows = []
     return [row for row in rows if isinstance(row, dict)]
 
 
@@ -1106,7 +1207,7 @@ def review_agent_run(root_path: Path, project_id: str, stage: str, run_id: str, 
         write_json(directory / "validation.json", validation)
         if validation.get("status") == "passed":
             candidate = normalize_candidate_output(
-                read_json(directory / "raw-output.json", {}), stage, record.get("context") or {}, read_json(directory / "coverage.json", {})
+                read_json(directory / "raw-output.json", {}), stage, record.get("context") or {}, read_json(directory / "coverage.json", {}), record
             )
             if stage == "series-continuity":
                 candidate = merge_continuity_candidate_revision(
@@ -1117,9 +1218,12 @@ def review_agent_run(root_path: Path, project_id: str, stage: str, run_id: str, 
                 if saved_resolutions:
                     candidate = apply_continuity_resolutions(candidate, saved_resolutions, base)
             write_json(directory / "candidate-output.json", candidate)
-            render_review(stage, directory / "candidate-output.json", directory / "review.md", base)
     if confirmed and validation.get("status") != "passed":
         raise ValueError("结构校验未通过的 Run 不能确认。")
+    if stage in SERIES_AGENT_STAGES and confirmed:
+        candidate = read_json(directory / "candidate-output.json", {})
+        if unresolved_confirmation_conflicts(stage, candidate):
+            raise ValueError("候选仍有需要人工决定的冲突；请先明确处理并修订候选，再正式落盘。")
     if stage in SERIES_AGENT_STAGES and record.get("reviewStatus") == "confirmed" and not confirmed:
         raise ValueError("正式全集产物不能撤回；请新建 Run，审核后用新版本替换。")
     reviewed_at = utc_now() if confirmed else ""
@@ -1131,9 +1235,15 @@ def review_agent_run(root_path: Path, project_id: str, stage: str, run_id: str, 
     return record
 
 
-def resolve_stage_sources(base: Path, stage: str, episode_id: str, prerequisite: dict[str, Any] | None = None) -> list[Path]:
+def resolve_stage_sources(
+    base: Path,
+    stage: str,
+    episode_id: str,
+    prerequisite: dict[str, Any] | None = None,
+    task_episode_ids: list[str] | None = None,
+) -> list[Path]:
     if stage in SERIES_AGENT_STAGES:
-        return resolve_series_stage_sources(base, stage)
+        return resolve_series_stage_sources(base, stage, task_episode_ids)
     candidates = {
         "episode-review": [base / "artifacts" / "episode_context" / f"{episode_id}.json", base / "artifacts" / "episode_assets" / f"{episode_id}.json", base / "artifacts" / "episode_panels" / f"{episode_id}.json"],
         "panel-review": [base / "artifacts" / "episode_context" / f"{episode_id}.json", base / "artifacts" / "episode_panels" / f"{episode_id}.json"],
@@ -1223,8 +1333,23 @@ def build_series_agent_prompt(
     parameters: dict[str, Any],
 ) -> str:
     config = SERIES_STAGE_CONFIG[stage]
-    role = str(config["role"])
-    focus = str(config["focus"])
+    agent = stage_agent_definition(stage)
+    definition = agent["definition"]
+    mode = agent["mode"]
+    role = str(definition.get("role") or definition.get("name") or "专业岗位")
+    focus = str(mode.get("purpose") or "完成本阶段全集生产判断")
+    agent_payload = json.dumps({
+        "id": definition.get("id"),
+        "name": definition.get("name"),
+        "role": definition.get("role"),
+        "mode": agent["modeName"],
+        "purpose": mode.get("purpose"),
+        "responsibilities": mode.get("responsibilities") or [],
+        "inputs": mode.get("inputs") or [],
+        "outputs": mode.get("outputs") or [],
+        "boundaries": definition.get("boundaries") or mode.get("boundaries") or [],
+        "shared_rules": definition.get("shared_rules") or [],
+    }, ensure_ascii=False, indent=2)
     source_lines = "\n".join(f"- {row['path']}（sha256:{row['sha256']}）" for row in context["sources"])
     required_artifacts = [str(name) for name in config.get("required_artifacts") or []]
     required_artifact_rule = (
@@ -1235,25 +1360,42 @@ def build_series_agent_prompt(
         else "本阶段没有必读的既有正式产物。"
     )
     contracts = contract_payload(stage)
-    locked_parameters = ""
+    revision = context.get("revision") if isinstance(context.get("revision"), dict) else {}
+    scope = context.get("scope") if isinstance(context.get("scope"), dict) else {}
+    revision_mode = str(revision.get("mode") or "initial")
+    professional_task = ""
     if stage == "series-screenplay":
-        locked_parameters = f"""
-## 本次运行的锁定任务参数
-
-以下值由程序生成，不得自行推断或改写；必须原样写入 `source_history` 最后一项：
+        professional_task = f"""
+## 本次专业任务输入
 
 ```json
-{json.dumps({
-    "task_id": run_id,
-    "project_requirements": instruction,
-    "settings": {"chapter_min_chars": parameters["chapterMinChars"]},
-}, ensure_ascii=False, indent=2)}
+{json.dumps(context.get("professionalTask") or screenplay_task_payload(context, instruction, parameters), ensure_ascii=False, indent=2)}
 ```
+
+只消费这些专业任务字段。项目标识、剧名、任务 ID、来源快照和正式化状态由编排器写入，不要在专业输出中生成或复制。
 """
-    revision = context.get("revision") if isinstance(context.get("revision"), dict) else {}
-    revision_mode = str(revision.get("mode") or "initial")
+    scene_manifest_rule = ""
+    if stage == "series-continuity":
+        scene_manifest_rule = """
+11. `get_series_manifest` 返回程序锁定的 `sceneManifest`。必须按该清单不重不漏地处理场次，并调用 `read_scene_units` 获取场内带 `scriptOrder` 的原文单元；不得自行编场号、全局顺序或事件位置。
+"""
     revision_block = ""
-    if revision_mode != "initial":
+    if revision_mode == "incremental":
+        current_artifact = {
+            "series-screenplay": "screenplay-analysis",
+            "series-direction": "project-direction",
+            "series-art": "project-art-direction",
+            "series-assets": "asset-catalog",
+            "series-continuity": "continuity-sheet",
+        }[stage]
+        revision_block = f"""
+## 新增剧本继承任务
+
+本次不是重做旧范围。已有正式结论覆盖：{json.dumps(scope.get('priorEpisodeIds') or [], ensure_ascii=False)}；本次新增剧本范围：{json.dumps(scope.get('taskEpisodeIds') or [], ensure_ascii=False)}。
+必须先调用 `read_series_artifact` 读取 `{current_artifact}` 作为本阶段明确前情，再只读取并分析本次新增分集。旧结论没有新证据影响时保持不变；只有存在多个合理答案且会显著改变正式结果的冲突才提交用户决定，不得静默覆盖。
+本次输出必须使用增量候选 Schema。新增剧本必须形成新的剧情章节；资产与顺场阶段只提交新增范围的变更或场次。
+"""
+    elif revision_mode != "initial":
         base_artifact = str(revision.get("baseArtifact") or "")
         revision_block = f"""
 ## 修订任务
@@ -1269,20 +1411,27 @@ def build_series_agent_prompt(
 {source_lines}
 
 执行规则：
-1. 必须先调用 `get_series_manifest`，再使用 `read_episode_batch` 按顺序覆盖 manifest 中的全部分集；首次全量通读每集一次，不得按资产类别或输出栏目反复重读全集。
+1. 必须先调用 `get_series_manifest`，再使用 `read_episode_batch` 按顺序覆盖本次锁定任务中的全部分集；首次通读每集一次，不得按资产类别或输出栏目反复重读。增量任务不要求重读全部旧剧本，旧范围以正式前情为准，只有冲突核对时才定向回读。
 2. 按下方本阶段正式 Skill 与字段契约执行。{required_artifact_rule} 剧本分析摘要只能作为阅读地图，不能替代剧本原文。
 3. 完成首次全量通读后，核验优先使用 `search_series_text` 定向搜索；只有搜索结果不足以判断时才用 `read_episode_batch` 回读少量相关分集。不得为一般核验再次全量回读。上下文较长时，以正式产物和当前锁定原文为准，不依赖猜测。
 4. 只能使用 `series_context` 提供的白名单业务工具；不得使用终端、任意文件系统、网络、插件、个人 Skill、其他 MCP 或其他 Agent。
 5. 剧本事实、确定性推断和专业设计必须按契约区分；证据不足时进入待核问题，不得伪造身份、版本、场次或剧情事实。
-6. 剧本来源统一写 `input/episodes/EPxx.txt`。既有正式分析、正式资产和顺场表使用工具返回的 sourceRef。
-7. 运行覆盖由程序根据实际工具调用核验，不要在输出中自报权限或运行环境。
-8. 输出只是待审候选；通过 Schema 和业务校验后，还必须由人类确认，程序才会写入唯一正式产物。
+6. 剧本来源统一写 `artifacts/script_check/episodes/EPxx.txt`。既有正式分析、正式资产和顺场表使用工具返回的 sourceRef。
+7. 运行覆盖和程序元数据由编排器根据锁定任务写入并核验，不要在输出中自报或复制。
+8. 输出是本阶段工作结果；通过 Schema 和确定性业务校验、且没有阻断冲突后，程序会自动写入唯一正式产物。只有多个合理答案会显著改变资产身份、版本、故事或视觉方向时才阻断并询问用户。
 9. 最终只输出符合 output schema 的 JSON，不附加 Markdown 或解释。
 10. 本次补充要求：{instruction.strip() or '没有额外要求，按正式契约完整执行并优先报告会影响后续生产的冲突。'}
-{locked_parameters}
+{scene_manifest_rule}
+{professional_task}
 {revision_block}
 
 ## 本阶段正式 Skill 与字段契约
+
+### 运行时岗位定义（{agent['path'].name} / {agent['modeName']}）
+
+```json
+{agent_payload}
+```
 
 {contracts}
 
@@ -1297,10 +1446,13 @@ def validate_agent_output(
     stage: str = "",
     workspace: Path | None = None,
     coverage: dict[str, Any] | None = None,
+    run_mode: str = "initial",
+    task_episode_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     if stage in SERIES_AGENT_STAGES:
         base = workspace.parents[4] if workspace is not None and len(workspace.parents) > 4 else None
-        errors = validate_stage_output(value, stage, base) if base is not None else ["缺少用于业务语义校验的锁定工作区。"]
+        schema_mode = "incremental" if run_mode == "incremental" else "initial"
+        errors = validate_stage_output(value, stage, base, schema_mode, task_episode_ids) if base is not None else ["缺少用于业务语义校验的锁定工作区。"]
         if not (coverage or {}).get("complete"):
             errors.extend(str(error) for error in (coverage or {}).get("errors") or ["运行时无法证明已完整读取锁定上下文。"])
     else:
@@ -1317,26 +1469,58 @@ def validate_agent_output(
 def current_run_validation(directory: Path, record: dict[str, Any]) -> dict[str, Any]:
     stage = str(record.get("stage") or "")
     output = read_json(directory / "raw-output.json", None)
-    candidate_output = normalize_candidate_output(output, stage, record.get("context") or {}, read_json(directory / "coverage.json", {})) if isinstance(output, dict) else output
+    candidate_output = normalize_candidate_output(output, stage, record.get("context") or {}, read_json(directory / "coverage.json", {}), record) if isinstance(output, dict) else output
     validation = validate_agent_output(
         candidate_output,
         OUTPUT_SCHEMAS.get(stage, OUTPUT_SCHEMA),
         stage=stage,
         workspace=directory / "workspace",
         coverage=read_json(directory / "coverage.json", {}),
+        run_mode=str(record.get("runMode") or "initial"),
+        task_episode_ids=list(((record.get("context") or {}).get("scope") or {}).get("taskEpisodeIds") or []),
     )
-    validation["errors"].extend(validate_run_parameters(output, record))
+    validation["errors"].extend(validate_run_parameters(candidate_output, record))
     validation["status"] = "failed" if validation["errors"] else "passed"
     return validation
 
 
 def validate_run_parameters(value: Any, record: dict[str, Any]) -> list[str]:
-    if record.get("stage") != "series-screenplay" or "parameters" not in record or not isinstance(value, dict):
+    if not isinstance(value, dict):
         return []
-    history = value.get("source_history") or []
-    if not history or not isinstance(history[-1], dict):
+    stage = str(record.get("stage") or "")
+    if stage != "series-screenplay":
+        errors: list[str] = []
+        expected_ids = list((((record.get("context") or {}).get("scope") or {}).get("taskEpisodeIds") or []))
+        if stage in {"series-direction", "series-art"}:
+            source = value.get("current_source") if record.get("runMode") == "incremental" else ((value.get("source_history") or [{}])[-1])
+            if not isinstance(source, dict):
+                return []
+            if [str(item).upper() for item in source.get("episode_ids") or []] != [str(item).upper() for item in expected_ids]:
+                errors.append("输出记录的 episode_ids 与本次锁定任务范围不一致。")
+            if str(source.get("user_requirements") or "") != str(record.get("instruction") or ""):
+                errors.append("输出记录的用户要求与本次 Run 不一致。")
+        elif stage == "series-assets":
+            source_context = value.get("source_context") or {}
+            if [str(item).upper() for item in source_context.get("current_coverage") or []] != [str(item).upper() for item in expected_ids]:
+                errors.append("资产候选的本次覆盖范围与 Run 锁定范围不一致。")
+            if str(source_context.get("user_requirements") or "") != str(record.get("instruction") or ""):
+                errors.append("资产候选的用户要求与本次 Run 不一致。")
+        elif stage == "series-continuity":
+            source_context = value.get("source_context") or {}
+            if [str(item).upper() for item in source_context.get("current_coverage") or []] != [str(item).upper() for item in expected_ids]:
+                errors.append("顺场候选的本次覆盖范围与 Run 锁定范围不一致。")
+            if str(source_context.get("user_requirements") or "") != str(record.get("instruction") or ""):
+                errors.append("顺场候选的用户要求与本次 Run 不一致。")
+        return errors
+    if "parameters" not in record:
         return []
-    source = history[-1]
+    if record.get("runMode") == "incremental":
+        source = value.get("current_source") or {}
+    else:
+        history = value.get("source_history") or []
+        if not history or not isinstance(history[-1], dict):
+            return []
+        source = history[-1]
     expected_chars = int((record.get("parameters") or {}).get("chapterMinChars") or 10000)
     errors: list[str] = []
     if str(source.get("task_id") or "") != str(record.get("runId") or ""):
@@ -1555,6 +1739,7 @@ def derive_runtime_coverage(events_path: Path, context: dict[str, Any]) -> dict[
     read_ids: set[str] = set()
     catalog_kinds: set[str] = set()
     analyses: set[str] = set()
+    scene_unit_ids: set[str] = set()
     confirmed_asset_candidate_read = False
     calls = 0
     if events_path.is_file():
@@ -1575,6 +1760,8 @@ def derive_runtime_coverage(events_path: Path, context: dict[str, Any]) -> dict[
                 read_ids.update(str(value).upper() for value in arguments.get("episode_ids") or [])
             elif tool == "read_series_artifact":
                 analyses.add(str(arguments.get("artifact") or ""))
+            elif tool == "read_scene_units":
+                scene_unit_ids.update(str(value).upper() for value in arguments.get("scene_ids") or [])
     errors: list[str] = []
     if not manifest_read:
         errors.append("运行记录中没有成功调用 get_series_manifest。")
@@ -1592,9 +1779,29 @@ def derive_runtime_coverage(events_path: Path, context: dict[str, Any]) -> dict[
         "series-assets": {"screenplay-analysis", "project-art-direction"},
         "series-continuity": {"asset-catalog"},
     }.get(stage, set())
+    revision = context.get("revision") if isinstance(context.get("revision"), dict) else {}
+    if revision.get("mode") == "incremental":
+        current_artifact = {
+            "series-screenplay": "screenplay-analysis",
+            "series-direction": "project-direction",
+            "series-art": "project-art-direction",
+            "series-assets": "asset-catalog",
+            "series-continuity": "continuity-sheet",
+        }.get(stage)
+        if current_artifact:
+            required_analyses.add(current_artifact)
     missing_analyses = sorted(required_analyses - analyses)
     if missing_analyses:
         errors.append(f"未读取本阶段所需既有分析：{', '.join(missing_analyses)}。")
+    if stage == "series-continuity":
+        expected_scene_ids = {
+            str(row.get("sceneId") or "").upper()
+            for row in ((context.get("sceneManifest") or []) if isinstance(context.get("sceneManifest"), list) else [])
+            if row.get("sceneId")
+        }
+        missing_scenes = sorted(expected_scene_ids - scene_unit_ids)
+        if missing_scenes:
+            errors.append(f"未通过 read_scene_units 读取全部锁定场次：{', '.join(missing_scenes)}。")
     manifest_digest = hashlib.sha256(
         json.dumps(episode_digests, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -1607,6 +1814,7 @@ def derive_runtime_coverage(events_path: Path, context: dict[str, Any]) -> dict[
         "episodeDigests": episode_digests,
         "assetCatalogKinds": sorted(catalog_kinds),
         "analysisArtifacts": sorted(value for value in analyses if value),
+        "readSceneIds": sorted(scene_unit_ids),
         "confirmedAssetCandidateRead": confirmed_asset_candidate_read,
         "toolCallCount": calls,
         "complete": not errors,
@@ -1614,9 +1822,69 @@ def derive_runtime_coverage(events_path: Path, context: dict[str, Any]) -> dict[
     }
 
 
-def normalize_candidate_output(value: dict[str, Any], stage: str, context: dict[str, Any], coverage: dict[str, Any]) -> dict[str, Any]:
+def normalize_candidate_output(
+    value: dict[str, Any],
+    stage: str,
+    context: dict[str, Any],
+    coverage: dict[str, Any],
+    record: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     cloned = json.loads(json.dumps(value, ensure_ascii=False))
-    return drop_provider_null_fields(cloned, OUTPUT_SCHEMAS.get(stage, OUTPUT_SCHEMA))
+    run_mode = str(((context.get("revision") or {}) if isinstance(context.get("revision"), dict) else {}).get("mode") or "initial")
+    schema_mode = "incremental" if run_mode == "incremental" else "initial"
+    selected = stage_schema(stage, schema_mode) if stage in SERIES_AGENT_STAGES else OUTPUT_SCHEMAS.get(stage, OUTPUT_SCHEMA)
+    normalized = drop_provider_null_fields(cloned, selected)
+    if record and stage in SERIES_AGENT_STAGES:
+        lock_series_run_metadata(normalized, stage, record)
+    return normalized
+
+
+def lock_series_run_metadata(candidate: dict[str, Any], stage: str, record: dict[str, Any]) -> None:
+    """Replace Agent-authored run metadata with values locked by the App."""
+    expected_ids = [
+        str(value).upper()
+        for value in (((record.get("context") or {}).get("scope") or {}).get("taskEpisodeIds") or [])
+    ]
+    instruction = str(record.get("instruction") or "")
+    if stage == "series-screenplay":
+        context = record.get("context") if isinstance(record.get("context"), dict) else {}
+        run_mode = str(record.get("runMode") or "initial")
+        task = context.get("professionalTask") if isinstance(context.get("professionalTask"), dict) else screenplay_task_payload(
+            context, instruction, record.get("parameters") or {}
+        )
+        source = {
+            "task_id": str(record.get("runId") or ""),
+            "screenplay_manifest_ref": "artifacts/script_check/episodes",
+            "episode_ids": expected_ids,
+            "project_requirements": instruction,
+            "official_setting_refs": list(task.get("official_setting_refs") or []),
+            "settings": {"chapter_min_chars": int((record.get("parameters") or {}).get("chapterMinChars") or 10000)},
+        }
+        candidate["schema_version"] = "series-screenplay-analysis/v1"
+        candidate["project_id"] = str(record.get("projectId") or context.get("projectId") or "")
+        if run_mode == "incremental":
+            candidate["artifact_type"] = "update_candidate"
+            candidate["prior_context"] = {
+                "current_analysis_ref": "artifacts/series/screenplay-analysis.json",
+                "episode_ids": list(((context.get("scope") or {}).get("priorEpisodeIds") or [])),
+            }
+            candidate["current_source"] = source
+        else:
+            candidate["artifact_type"] = "current"
+            candidate["series_title"] = str(context.get("projectTitle") or candidate.get("series_title") or candidate["project_id"])
+            prior_history = list(context.get("priorSourceHistory") or [])
+            candidate["source_history"] = [*json.loads(json.dumps(prior_history, ensure_ascii=False)), source]
+    elif stage in {"series-direction", "series-art"}:
+        source = candidate.get("current_source") if record.get("runMode") == "incremental" else ((candidate.get("source_history") or [{}])[-1])
+        if isinstance(source, dict):
+            source["task_id"] = str(record.get("runId") or "")
+            source["episode_ids"] = expected_ids
+            source["user_requirements"] = instruction
+    elif stage in {"series-assets", "series-continuity"}:
+        source = candidate.get("source_context")
+        if isinstance(source, dict):
+            source["current_coverage"] = expected_ids
+            source["user_requirements"] = instruction
 
 
 def drop_provider_null_fields(value: Any, schema: dict[str, Any] | None = None) -> Any:
@@ -1627,12 +1895,27 @@ def drop_provider_null_fields(value: Any, schema: dict[str, Any] | None = None) 
         return {
             key: drop_provider_null_fields(item, properties.get(key) if isinstance(properties, dict) else None)
             for key, item in value.items()
-            if item is not None or key in required
+            if item is not None or key in required or schema_allows_null(properties.get(key, {}))
         }
     if isinstance(value, list):
         item_schema = selected_schema.get("items") if isinstance(selected_schema.get("items"), dict) else None
         return [drop_provider_null_fields(item, item_schema) for item in value]
     return value
+
+
+def schema_allows_null(schema: Any) -> bool:
+    if not isinstance(schema, dict):
+        return False
+    declared_type = schema.get("type")
+    if declared_type == "null" or isinstance(declared_type, list) and "null" in declared_type:
+        return True
+    if schema.get("const", object()) is None or None in (schema.get("enum") or []):
+        return True
+    return any(
+        schema_allows_null(option)
+        for keyword in ("oneOf", "anyOf")
+        for option in (schema.get(keyword) or [])
+    )
 
 
 def matching_generation_schema(schema: dict[str, Any], value: Any) -> dict[str, Any]:
@@ -1893,6 +2176,10 @@ def isolated_codex_environment(
     environment["TEMP"] = str(temp_home)
     environment["TMP"] = str(temp_home)
     environment["CODEX_HOME"] = str(codex_home)
+    # The MCP server uses stdio JSON-RPC. Windows otherwise defaults Python's
+    # text streams to the active ANSI code page and corrupts Chinese payloads.
+    environment["PYTHONUTF8"] = "1"
+    environment["PYTHONIOENCODING"] = "utf-8"
     executable_dir = str(Path(executable).resolve().parent)
     environment["PATH"] = executable_dir + os.pathsep + environment.get("PATH", "")
     env_key = str(provider_profile["provider"].get("env_key") or "")
@@ -1960,6 +2247,8 @@ def write_minimal_codex_config(path: Path, profile: dict[str, Any], series_tool:
                 "[mcp_servers.series_context.env]",
                 f"STORYBOARD_AGENT_CONTEXT_ROOT = {toml_string(series_tool['contextRoot'])}",
                 f"STORYBOARD_AGENT_STAGE = {toml_string(series_tool['stage'])}",
+                'PYTHONUTF8 = "1"',
+                'PYTHONIOENCODING = "utf-8"',
             ]
         )
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

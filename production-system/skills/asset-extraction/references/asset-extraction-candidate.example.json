@@ -172,6 +172,7 @@
     {
       "conflict_id": "CONFLICT-001",
       "asset_type": "prop",
+      "blocking": true,
       "target_refs": ["PROP-0001", "EP04-SC04 王室月光石"],
       "finding": "EP04-SC04 的“王室月光石”既可能继续指 Luna 的吊坠，也可能是会客厅展示的另一块仪式石，当前动作和称呼不足以唯一确定。",
       "impact": "误合并会让两件道具共享错误版本；误拆分则会重复建立同一信物。",
@@ -185,19 +186,5 @@
         }
       ]
     }
-  ],
-  "verification": {
-    "session_refs": {
-      "characters": "session-asset-ep04-characters",
-      "scenes": "session-asset-ep04-scenes",
-      "props": "session-asset-ep04-props",
-      "verification": "session-asset-ep04-verification"
-    },
-    "completed_categories": ["character", "scene", "prop"],
-    "reread_script": true,
-    "checked_identity_and_aliases": true,
-    "checked_versions": true,
-    "checked_cross_category_leaks": true,
-    "notes": "已回读 EP04 并与 EP01-EP03 正式资产目录核对；除王室月光石指代外，没有发现跨批重复或旧记录冲突。"
-  }
+  ]
 }

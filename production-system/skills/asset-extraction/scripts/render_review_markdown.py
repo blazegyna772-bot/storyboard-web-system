@@ -161,15 +161,8 @@ def render_candidate(candidate: dict[str, Any]) -> list[str]:
             ]
         )
 
-    verification = candidate["verification"]
     lines.extend(
         [
-            "## 完成性核验",
-            "",
-            "- 已分别完成人物、场景、道具三个分类 Session。",
-            "- 已在独立总核验 Session 中重新读取剧本并核对身份、别名、版本和跨类别混入。",
-            f"- **核验备注：** {verification['notes'] or '无'}",
-            "",
             "---",
             "",
             "# 程序字段对照（无需审核）",

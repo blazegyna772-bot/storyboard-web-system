@@ -22,6 +22,8 @@ class AnalysisOptions(BaseModel):
     targetShotSeconds: int = 15
     aspectRatio: str = "9:16"
     contentType: str = "短剧"
+    contentLanguage: str = "zh-CN"
+    scriptPreparationMode: str = "production_ready"
 
     model_config = {"extra": "allow"}
 

@@ -23,11 +23,12 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { AppNav, TopBar, buildRunningTopTasks, buildTopMetrics } from "./components/AppShellParts";
+import { AppNav, TopBar, buildRunningTopTasks } from "./components/AppShellParts";
 import { AssetReviewView, countAssetBundleRows } from "./components/AssetReviewView";
 import { PipelineConfigView, ToolDrawer } from "./components/ConfigViews";
 import { DevLogPanel, createDevLog, type DevLogEntry, type DevLogLevel } from "./components/DevLogPanel";
-import { DeleteProjectDialog, ProjectManagementView, ProjectNameDialog, ProjectRootDialog, RemoveRootDialog } from "./components/ProjectManagementView";
+import { DeleteProjectDialog, ProjectNameDialog, ProjectRootDialog, RemoveRootDialog } from "./components/ProjectManagementView";
+import { ProjectCenterView } from "./components/ProjectCenterView";
 import { SeriesWorkspaceView } from "./components/SeriesWorkspaceView";
 import { loadSeriesPipelineState, type SeriesPipelineState } from "./lib/agentRuntimeApi";
 import { EpisodeWorkspaceView } from "./components/EpisodeWorkspaceView";
@@ -162,6 +163,8 @@ function App() {
     targetShotSeconds: 5,
     aspectRatio: "9:16",
     contentType: "短剧",
+    contentLanguage: "zh-CN",
+    scriptPreparationMode: "production_ready",
   };
   const [projectStore, setProjectStore] = useState<ProjectStoreState>({ activeProjectId: "", projects: [] });
   const [projectRoot, setProjectRoot] = useState<BackendRoot | null>(null);
@@ -191,6 +194,8 @@ function App() {
   const [targetShotSeconds, setTargetShotSeconds] = useState(() => activeProject.options.targetShotSeconds);
   const [aspectRatio, setAspectRatio] = useState(() => activeProject.options.aspectRatio);
   const [contentType, setContentType] = useState(() => activeProject.options.contentType);
+  const [contentLanguage, setContentLanguage] = useState(() => activeProject.options.contentLanguage);
+  const [scriptPreparationMode, setScriptPreparationMode] = useState(() => activeProject.options.scriptPreparationMode);
   const [selectedEpisodeId, setSelectedEpisodeId] = useLocalState("selected-episode", "EP01");
   const [storyboardExecutionModeRaw, setStoryboardExecutionMode] = useLocalState("storyboard-execution-mode", "integrated");
   const [analysis, setAnalysis] = useState<ScriptAnalysis>(() => activeProject.analysis);
@@ -223,8 +228,10 @@ function App() {
       targetShotSeconds,
       aspectRatio,
       contentType,
+      contentLanguage,
+      scriptPreparationMode,
     }),
-    [genreProfile, directorProfile, targetShotSeconds, aspectRatio, contentType],
+    [genreProfile, directorProfile, targetShotSeconds, aspectRatio, contentType, contentLanguage, scriptPreparationMode],
   );
   const storyboardExecutionMode: StoryboardExecutionMode = storyboardExecutionModeRaw === "separate" ? "separate" : "integrated";
   const isCollapsed = isNavCollapsed === "true";
@@ -252,11 +259,6 @@ function App() {
     }),
     [runningAssetExtractKinds, runningStoryNodeId, runningStoryBatchLabel, backendImageTasks, backendLlmLogs],
   );
-  const topMetrics = useMemo(
-    () => buildTopMetrics(analysis, assetReviewBundle, storyWorkflow, seriesPipeline),
-    [analysis, assetReviewBundle, storyWorkflow, seriesPipeline],
-  );
-
   useEffect(() => {
     let disposed = false;
     setSeriesPipeline(null);
@@ -323,6 +325,8 @@ function App() {
     setTargetShotSeconds(normalizedProject.options.targetShotSeconds);
     setAspectRatio(normalizedProject.options.aspectRatio);
     setContentType(normalizedProject.options.contentType);
+    setContentLanguage(normalizedProject.options.contentLanguage);
+    setScriptPreparationMode(normalizedProject.options.scriptPreparationMode);
     setAnalysis(nextAnalysis);
     setSelectedEpisodeId(nextAnalysis.episodes[0]?.episodeId ?? "EP01");
     setHasDraftChanges(false);
@@ -468,9 +472,14 @@ function App() {
     }
   }
 
-  async function handleCreateProject(createOptions?: { projectType: "series" | "typetale"; template: string; inherit: "none" | "project"; aspectRatio: string; targetShotSeconds: number }) {
+  async function handleCreateProject(createOptions?: { contentLanguage: string; aspectRatio: string; scriptPreparationMode: "production_ready" }) {
     const name = newProjectName.trim() || createDefaultProjectName(projectStore.projects.length);
-    const nextOptions = { ...fallbackOptions, aspectRatio: createOptions?.aspectRatio || fallbackOptions.aspectRatio, targetShotSeconds: createOptions?.targetShotSeconds || fallbackOptions.targetShotSeconds, projectType: createOptions?.projectType || "series", scriptConversionTemplate: createOptions?.template || "faithful_timeboxed", inheritAssets: createOptions?.inherit || "none" };
+    const nextOptions = {
+      ...fallbackOptions,
+      aspectRatio: createOptions?.aspectRatio || fallbackOptions.aspectRatio,
+      contentLanguage: createOptions?.contentLanguage || fallbackOptions.contentLanguage,
+      scriptPreparationMode: createOptions?.scriptPreparationMode || fallbackOptions.scriptPreparationMode,
+    };
     const project = normalizeProject((await createBackendProject(name, nextOptions)).project, fallbackOptions);
     setProjectStore((current) => ({
       activeProjectId: project.projectId,
@@ -943,6 +952,8 @@ function App() {
       setTargetShotSeconds: (value: number) => void;
       setAspectRatio: (value: string) => void;
       setContentType: (value: string) => void;
+      setContentLanguage: (value: string) => void;
+      setScriptPreparationMode: (value: AnalysisOptions["scriptPreparationMode"]) => void;
     },
   ) {
     setters.setGenreProfile(nextOptions.genreProfile);
@@ -950,6 +961,8 @@ function App() {
     setters.setTargetShotSeconds(nextOptions.targetShotSeconds);
     setters.setAspectRatio(nextOptions.aspectRatio);
     setters.setContentType(nextOptions.contentType);
+    setters.setContentLanguage(nextOptions.contentLanguage);
+    setters.setScriptPreparationMode(nextOptions.scriptPreparationMode);
     updateActiveProject((project) =>
       updateProjectSnapshot(project, {
         projectId: project.projectId,
@@ -1261,16 +1274,6 @@ function App() {
 
   return (
     <main className="app-shell" data-theme={themeMode === "dark" ? "dark" : "light"}>
-      <TopBar
-        project={activeProject}
-        metrics={topMetrics}
-        hasDraftChanges={hasDraftChanges}
-        lastGeneratedAt={lastGeneratedAt}
-        runningTasks={runningTopTasks}
-        themeMode={themeMode === "dark" ? "dark" : "light"}
-        onToggleTheme={() => setThemeMode(themeMode === "dark" ? "light" : "dark")}
-        onOpenTools={() => setIsToolDrawerOpen(true)}
-      />
       <section className={`workspace ${isCollapsed ? "nav-collapsed" : ""} ${activePage === "episode" ? "episode-mode" : ""}`}>
         <aside className="left-pane">
           <AppNav
@@ -1286,37 +1289,28 @@ function App() {
         </aside>
 
         <section className="right-pane">
+          <TopBar
+            project={activeProject}
+            activePage={activePage}
+            selectedEpisodeId={selectedEpisodeId}
+            runningTasks={runningTopTasks}
+            themeMode={themeMode === "dark" ? "dark" : "light"}
+            onNavigate={setActivePage}
+            onToggleTheme={() => setThemeMode(themeMode === "dark" ? "light" : "dark")}
+            onOpenTools={() => setIsToolDrawerOpen(true)}
+          />
           {toast && <div className="toast">{toast}</div>}
           {activePage === "projects" && (
-            <ProjectManagementView
-              activeProjectId={projectStore.activeProjectId}
+            <ProjectCenterView
               projects={projectStore.projects}
-              projectRootName={projectRoot?.rootName ?? ""}
-              projectRoots={projectRoots}
-              assetReviewBundle={assetReviewBundle}
-              options={options}
-              onPickRoot={() => void handlePickProjectRoot()}
-              onOpenManualRoot={() => setIsRootDialogOpen(true)}
-              onSelectRoot={(root) => void handleSelectProjectRoot(root)}
-              onRequestRemoveRoot={setRootPendingRemove}
-              onRefreshRoot={() => void refreshProjectsFromRoot()}
+              activeProjectId={projectStore.activeProjectId}
               onOpenCreateProject={() => {
                 setNewProjectName("");
                 setIsCreateProjectDialogOpen(true);
               }}
-              onSelectProject={handleSelectProject}
-              onOpenSeriesWorkspace={openSeriesProject}
+              onOpenProject={openSeriesProject}
               onRequestDeleteProject={setProjectPendingDelete}
               onUpdateProjectCover={handleUpdateProjectCover}
-              onOptionsChange={(nextOptions) =>
-                updateProjectOptions(nextOptions, {
-                  setGenreProfile,
-                  setDirectorProfile,
-                  setTargetShotSeconds,
-                  setAspectRatio,
-                  setContentType,
-                })
-              }
             />
           )}
           {activePage === "script" && (
@@ -1402,6 +1396,7 @@ function App() {
           )}
           {activePage === "series" && (
             <SeriesWorkspaceView
+              key={activeProject.projectId || "empty-series-workspace"}
               project={activeProject}
               analysis={analysis}
               onBackToProjects={() => setActivePage("projects")}
@@ -1455,6 +1450,8 @@ function App() {
               imageConfig={imageConfig}
               imageProviders={backendImageProviders}
               backendImageHasApiKey={backendImageHasApiKey}
+              projectRoots={projectRoots}
+              activeProjectRoot={projectRoot}
               onRefreshBackendStatus={() => void refreshBackendStatus()}
               onClearBackendLogs={() => void clearBackendLogs()}
               onInspectBackendLlmLog={(logId) => void inspectBackendLlmLog(logId)}
@@ -1464,6 +1461,11 @@ function App() {
               onCreateLlmProvider={() => createLlmProvider()}
               onDeleteLlmProvider={(providerId) => deleteLlmProvider(providerId)}
               onImageConfigChange={updateImageConfig}
+              onPickProjectRoot={() => void handlePickProjectRoot()}
+              onOpenManualProjectRoot={() => setIsRootDialogOpen(true)}
+              onSelectProjectRoot={(root) => void handleSelectProjectRoot(root)}
+              onRemoveProjectRoot={setRootPendingRemove}
+              onRefreshProjectRoot={() => void refreshProjectsFromRoot()}
               onCreatePromptVersion={(input) => void handleCreateBackendPromptVersion(input)}
               onUpdatePromptVersion={(versionId, input) => void handleUpdateBackendPromptVersion(versionId, input)}
               onDeletePromptVersion={(versionId) => void handleDeleteBackendPromptVersion(versionId)}

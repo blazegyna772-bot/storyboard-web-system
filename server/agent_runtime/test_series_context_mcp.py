@@ -14,9 +14,9 @@ class SeriesContextMcpTests(unittest.TestCase):
     def test_only_reads_allowlisted_locked_context(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            episode_dir = root / "input" / "episodes"
+            episode_dir = root / "artifacts" / "script_check" / "episodes"
             episode_dir.mkdir(parents=True)
-            (episode_dir / "EP01.txt").write_text("第一集\n1-1 日 内 房间", encoding="utf-8")
+            (episode_dir / "EP01.txt").write_text("第1集\n1-1 【内 房间 日】\n△动作", encoding="utf-8")
             write_json(root / "artifacts" / "series" / "asset-catalog.json", {"characters": [{"asset_id": "CHAR-01"}]})
             write_json(root / "artifacts" / "series" / "continuity-sheet.json", {"scenes": []})
             write_json(root / "artifacts" / "series" / "revision-base.json", {"summary": "previous candidate"})
@@ -35,16 +35,16 @@ class SeriesContextMcpTests(unittest.TestCase):
     def test_rejects_non_episode_paths(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            (root / "input" / "episodes").mkdir(parents=True)
+            (root / "artifacts" / "script_check" / "episodes").mkdir(parents=True)
             with self.assertRaises(ValueError):
                 episode_batch(root, {"episode_ids": ["../secret"]})
 
     def test_manifest_hashes_raw_bytes_and_reports_formal_artifacts(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            episode = root / "input" / "episodes" / "EP01.txt"
+            episode = root / "artifacts" / "script_check" / "episodes" / "EP01.txt"
             episode.parent.mkdir(parents=True)
-            episode.write_bytes("第一集\r\n1-1 日 内".encode("utf-8"))
+            episode.write_bytes("第1集\r\n1-1 【内 房间 日】\r\n△动作".encode("utf-8"))
             artifact = root / "artifacts" / "series" / "screenplay-analysis.json"
             write_json(artifact, {"summary": "confirmed"})
 
@@ -64,10 +64,10 @@ class SeriesContextMcpTests(unittest.TestCase):
     def test_targeted_search_returns_matching_lines_without_full_episode_payload(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            episode_dir = root / "input" / "episodes"
+            episode_dir = root / "artifacts" / "script_check" / "episodes"
             episode_dir.mkdir(parents=True)
-            (episode_dir / "EP01.txt").write_text("第一行\n团团拿出玉佩\n第三行", encoding="utf-8")
-            (episode_dir / "EP02.txt").write_text("没有相关内容", encoding="utf-8")
+            (episode_dir / "EP01.txt").write_text("第1集\n1-1 【内 房间 日】\n团团拿出玉佩", encoding="utf-8")
+            (episode_dir / "EP02.txt").write_text("第2集\n2-1 【外 院落 日】\n没有相关内容", encoding="utf-8")
 
             result = search_text(root, {"queries": ["玉佩"], "episode_ids": []})
 
