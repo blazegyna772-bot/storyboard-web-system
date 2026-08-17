@@ -26,7 +26,9 @@ from server.agent_runtime.series_pipeline import (
     build_series_state,
     compile_continuity_view,
     contract_payload,
+    episode_paths,
     materialize_stage,
+    normalize_story_arcs,
     normalized_scene_manifest,
     resolve_run_scope,
     resolve_stage_sources as resolve_series_stage_sources,
@@ -65,6 +67,38 @@ DISABLED_FEATURES = [
     "unified_exec",
 ]
 PROVIDER_KEYS = ("name", "base_url", "wire_api", "env_key", "requires_openai_auth")
+SCREENPLAY_CHAT_OUTPUT_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["reply", "updates"],
+    "properties": {
+        "reply": {"type": "string", "minLength": 1},
+        "updates": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["scope", "key", "field", "value"],
+                "properties": {
+                    "scope": {"enum": ["series", "character", "episode", "story_arc"]},
+                    "key": {"type": "string"},
+                    "field": {
+                        "enum": [
+                            "full_story_synopsis", "themes", "genre_tags", "story_world",
+                            "profile", "title", "synopsis",
+                        ]
+                    },
+                    "value": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {"type": "array", "items": {"type": "string", "minLength": 1}},
+                        ]
+                    },
+                },
+            },
+        },
+    },
+}
 PASSTHROUGH_ENVIRONMENT_KEYS = (
     "COMSPEC",
     "NUMBER_OF_PROCESSORS",
@@ -303,22 +337,14 @@ def series_agent_generation_schema(stage: str, run_mode: str = "initial") -> dic
     if stage != "series-screenplay":
         return codex_output_schema(formal)
     generation = json.loads(json.dumps(formal, ensure_ascii=False))
-    owned = {
-        "schema_version",
-        "artifact_type",
-        "project_id",
-        "prior_context",
-        "current_source",
-    } if schema_mode == "incremental" else {
-        "schema_version",
-        "artifact_type",
-        "project_id",
-        "series_title",
-        "source_history",
-    }
+    owned = {"schema_version", "artifact_type"} if schema_mode == "incremental" else {"schema_version"}
     for name in owned:
         generation.get("properties", {}).pop(name, None)
     generation["required"] = [name for name in generation.get("required", []) if name not in owned]
+    arc_schema = (generation.get("properties", {}).get("story_arcs") or {}).get("items") or {}
+    if isinstance(arc_schema.get("properties"), dict):
+        arc_schema["properties"].pop("arc_id", None)
+        arc_schema["required"] = [name for name in arc_schema.get("required", []) if name != "arc_id"]
     return codex_output_schema(generation)
 
 
@@ -332,8 +358,6 @@ def screenplay_task_payload(context: dict[str, Any], instruction: str, parameter
         "prior_episode_ids": list(scope.get("priorEpisodeIds") or []) if mode == "incremental" else [],
         "prior_analysis_ref": "artifacts/series/screenplay-analysis.json" if mode == "incremental" else "",
         "project_requirements": instruction,
-        "official_setting_refs": [],
-        "settings": {"chapter_min_chars": int(parameters.get("chapterMinChars") or 10000)},
     }
 
 
@@ -468,7 +492,12 @@ async def execute_agent_chat_turn(root_path: Path, project_id: str, session_id: 
     try:
         stage = str(record.get("stage") or "series-screenplay")
         isolated_home, environment, _ = isolated_codex_environment(executable, stage=stage, context_root=workspace)
-        command = [executable, "--ask-for-approval", "never", "exec", "--json", "--ephemeral", "--sandbox", "read-only", "--color", "never", "--cd", str(workspace), "--output-last-message", str(turn_dir / "last-message.txt")]
+        output_path = turn_dir / ("chat-output.json" if stage == "series-screenplay" else "last-message.txt")
+        command = [executable, "--ask-for-approval", "never", "exec", "--json", "--ephemeral", "--sandbox", "read-only", "--color", "never", "--cd", str(workspace)]
+        if stage == "series-screenplay":
+            write_json(turn_dir / "output-schema.json", SCREENPLAY_CHAT_OUTPUT_SCHEMA)
+            command.extend(["--output-schema", str(turn_dir / "output-schema.json")])
+        command.extend(["--output-last-message", str(output_path)])
         supported_features = await codex_feature_names(executable, environment)
         for feature in DISABLED_FEATURES:
             if feature in supported_features:
@@ -499,11 +528,27 @@ async def execute_agent_chat_turn(root_path: Path, project_id: str, session_id: 
         return_code = await process.wait()
         if return_code:
             raise RuntimeError(last_error or f"Codex CLI 退出，状态码 {return_code}")
-        answer = (turn_dir / "last-message.txt").read_text(encoding="utf-8", errors="replace").strip()
+        applied_updates: list[str] = []
+        if stage == "series-screenplay":
+            payload = read_json(output_path, None)
+            if not isinstance(payload, dict):
+                raise RuntimeError("剧本分析 Agent 没有返回有效的会话结果。")
+            answer = str(payload.get("reply") or "").strip()
+            updates = payload.get("updates") if isinstance(payload.get("updates"), list) else []
+            if updates:
+                applied_updates = apply_screenplay_chat_updates(root_path, project_id, updates)
+        else:
+            answer = output_path.read_text(encoding="utf-8", errors="replace").strip()
         if not answer:
             raise RuntimeError("Agent 没有返回可显示的内容。")
         record = read_json(session_path, record)
-        record["messages"].append({"messageId": f"msg-{uuid4().hex[:10]}", "role": "assistant", "content": answer, "createdAt": utc_now()})
+        record["messages"].append({
+            "messageId": f"msg-{uuid4().hex[:10]}",
+            "role": "assistant",
+            "content": answer,
+            "appliedUpdates": applied_updates,
+            "createdAt": utc_now(),
+        })
         record.update({"status": "idle", "updatedAt": utc_now(), "error": ""})
     except asyncio.CancelledError:
         record = read_json(session_path, record)
@@ -530,9 +575,7 @@ def chat_context_sources(base: Path) -> list[Path]:
     project = base / "project.json"
     if project.is_file():
         sources.append(project)
-    episodes = base / "artifacts" / "script_check" / "episodes"
-    if episodes.is_dir():
-        sources.extend(sorted(episodes.glob("EP*.txt")))
+    sources.extend(episode_paths(base))
     series = base / "artifacts" / "series"
     if series.is_dir():
         sources.extend(sorted(path for path in series.glob("*.json") if path.name in set(ARTIFACT_FILES.values())))
@@ -548,6 +591,21 @@ def build_agent_chat_prompt(record: dict[str, Any]) -> str:
         for row in messages[-16:]
     )
     context = record.get("context") or {}
+    screenplay_rules = ""
+    if str(record.get("stage") or "") == "series-screenplay":
+        screenplay_rules = """
+
+剧本分析会话规则：
+- 先读取当前正式 `screenplay-analysis`；它和本次对话共同构成当前上下文，剧本原文只在具体核对需要时读取。
+- 普通询问、讨论和解释时，`updates` 必须为空。
+- 只有用户明确要求修改、替换、删除或补充正式分析时，才返回最少量的 `updates`。
+- `series` 可修改 `full_story_synopsis`、`themes`、`genre_tags`、`story_world`，key 为空。
+- `character` 只修改 `profile`，key 使用人物姓名。
+- `episode` 可修改 `title` 或 `synopsis`，key 使用集号。
+- `story_arc` 可修改 `title` 或 `synopsis`，key 使用 ARC 编号。
+- 不修改剧本原文、人物姓名、集号、篇章范围或篇章编号，不顺带重写用户没有要求的字段。
+- 最终按输出 Schema 返回 `reply` 和 `updates`；不要声称应用了未包含在 updates 中的修改。
+"""
     return f"""你是独立动画生产 App 的全集生产讨论助手。请使用中文直接回答用户当前问题。
 
 当前页面上下文：
@@ -558,15 +616,59 @@ def build_agent_chat_prompt(record: dict[str, Any]) -> str:
 - 当前场次：{context.get('sceneId') or '未选择'}
 
 工作规则：
-1. 这是讨论与建议模式，不得修改文件或正式产物，不得声称已经应用修改。
+1. 默认是讨论与建议模式；剧本分析阶段只有用户明确要求修改时，才按下方规则提交字段更新。其他阶段不得修改正式产物。
 2. 只可使用 series_context 提供的项目剧本和已确认全集产物；不得调用本机 Skill、其他 MCP、插件、浏览器、网络或项目外资料。
 3. 先根据问题按需读取 manifest、相关正式产物或剧本片段。不要为了简单页面操作问题通读全集。
 4. 明确区分已确认事实、根据剧本作出的判断和建议。资料不足时直接说明。
 5. 回答适合生产人员阅读，避免技术字段堆砌；默认简洁，需要时再展开。
+{screenplay_rules}
 
 本会话记录：
 {history}
 """
+
+
+def apply_screenplay_chat_updates(root_path: Path, project_id: str, updates: list[dict[str, Any]]) -> list[str]:
+    base = get_project_base(root_path, project_id)
+    artifact = read_json(stage_artifact_path(base, "series-screenplay"), None)
+    if not isinstance(artifact, dict):
+        raise ValueError("正式剧本分析尚未生成，不能通过会话修改。")
+    result = json.loads(json.dumps(artifact, ensure_ascii=False))
+    applied: list[str] = []
+    series_fields = {"full_story_synopsis": str, "themes": list, "genre_tags": list, "story_world": str}
+    for update in updates:
+        scope = str(update.get("scope") or "")
+        key = str(update.get("key") or "")
+        field = str(update.get("field") or "")
+        value = update.get("value")
+        if scope == "series" and field in series_fields and isinstance(value, series_fields[field]):
+            result["series_analysis"][field] = value
+            applied.append(field)
+            continue
+        if scope == "character" and field == "profile" and isinstance(value, str):
+            row = next((item for item in result["series_analysis"]["characters"] if str(item.get("name") or "") == key), None)
+            if row is None:
+                raise ValueError(f"正式剧本分析中不存在人物：{key}。")
+            row["profile"] = value
+            applied.append(f"人物 {key} 的小传")
+            continue
+        if scope == "episode" and field in {"title", "synopsis"} and isinstance(value, str):
+            row = next((item for item in result["episode_summaries"] if str(item.get("episode_id") or "").upper() == key.upper()), None)
+            if row is None:
+                raise ValueError(f"正式剧本分析中不存在分集：{key}。")
+            row[field] = value
+            applied.append(f"{key.upper()} 的{'标题' if field == 'title' else '梗概'}")
+            continue
+        if scope == "story_arc" and field in {"title", "synopsis"} and isinstance(value, str):
+            row = next((item for item in result["story_arcs"] if str(item.get("arc_id") or "").upper() == key.upper()), None)
+            if row is None:
+                raise ValueError(f"正式剧本分析中不存在剧情篇章：{key}。")
+            row[field] = value
+            applied.append(f"{key.upper()} 的{'标题' if field == 'title' else '梗概'}")
+            continue
+        raise ValueError(f"不支持的剧本分析会话修改：{scope}.{field}。")
+    save_formal_screenplay_analysis(root_path, project_id, result, "agent-chat")
+    return applied
 
 
 def create_agent_run(
@@ -577,13 +679,10 @@ def create_agent_run(
     panel_id: str,
     instruction: str,
     model: str = "",
-    chapter_min_chars: int = 10000,
     base_run_id: str = "",
 ) -> dict[str, Any]:
     if stage not in RUN_STAGES:
         raise ValueError("不支持的 Agent Run 阶段。")
-    if stage == "series-screenplay" and chapter_min_chars < 1000:
-        raise ValueError("剧情阶段建议最小字数不能少于 1000。")
     base = get_project_base(root_path, project_id)
     prerequisite = resolve_series_prerequisite(base, stage)
     scope = resolve_run_scope(base, stage) if stage in SERIES_AGENT_STAGES else {"mode": "initial", "priorEpisodeIds": [], "taskEpisodeIds": []}
@@ -634,10 +733,6 @@ def create_agent_run(
     project = read_json(base / "project.json", {})
     context["projectId"] = project_id
     context["projectTitle"] = str(project.get("name") or project.get("title") or project_id)
-    if stage == "series-screenplay" and revision["mode"] in {"candidate_revision", "formal_revision"}:
-        prior_source = revision_source if revision_source is not None else stage_artifact_path(base, stage)
-        prior_value = read_json(prior_source, {})
-        context["priorSourceHistory"] = list(prior_value.get("source_history") or []) if isinstance(prior_value, dict) else []
     locked_workspace = write_locked_workspace(directory, base, context)
     if stage == "series-continuity":
         write_json(locked_workspace / "task-scene-manifest.json", {
@@ -649,7 +744,7 @@ def create_agent_run(
         shutil.copy2(revision_source, revision_target)
     schema_mode = "incremental" if revision["mode"] == "incremental" else "initial"
     output_schema = stage_schema(stage, schema_mode) if stage in SERIES_AGENT_STAGES else OUTPUT_SCHEMAS[stage]
-    parameters = {"chapterMinChars": chapter_min_chars} if stage == "series-screenplay" else {}
+    parameters: dict[str, Any] = {}
     if stage == "series-screenplay":
         context["professionalTask"] = screenplay_task_payload(context, instruction, parameters)
     generation_schema = series_agent_generation_schema(stage, revision["mode"]) if stage in SERIES_AGENT_STAGES else codex_output_schema(output_schema)
@@ -838,6 +933,35 @@ def get_formal_series_artifact(root_path: Path, project_id: str, artifact_name: 
     if not isinstance(artifact, dict):
         raise FileNotFoundError("全集正式产物尚未生成。")
     return compile_continuity_view(artifact) if artifact_name == "continuity-sheet" else artifact
+
+
+def save_formal_screenplay_analysis(
+    root_path: Path,
+    project_id: str,
+    artifact: dict[str, Any],
+    modified_by: str = "user",
+) -> dict[str, Any]:
+    base = get_project_base(root_path, project_id)
+    normalized = json.loads(json.dumps(artifact, ensure_ascii=False))
+    normalized["schema_version"] = "series-screenplay-analysis/v2"
+    episode_ids = [path.stem.upper() for path in episode_paths(base)]
+    normalized["story_arcs"] = normalize_story_arcs(normalized.get("story_arcs") or [], episode_ids)
+    errors = validate_stage_output(normalized, "series-screenplay", base, "initial", episode_ids)
+    if errors:
+        raise ValueError("正式剧本分析无法保存：" + "；".join(errors))
+    target = stage_artifact_path(base, "series-screenplay")
+    write_json(target, normalized)
+    meta_path = target.with_suffix(".meta.json")
+    meta = read_json(meta_path, {})
+    meta.update({
+        "schemaVersion": "series-artifact-meta/v1",
+        "stage": "series-screenplay",
+        "revision": int(meta.get("revision") or 0) + 1,
+        "modifiedAt": utc_now(),
+        "modifiedBy": modified_by,
+    })
+    write_json(meta_path, meta)
+    return normalized
 
 
 def get_agent_run(root_path: Path, project_id: str, stage: str, run_id: str) -> dict[str, Any]:
@@ -1379,6 +1503,7 @@ def build_series_agent_prompt(
         scene_manifest_rule = """
 11. `get_series_manifest` 返回程序锁定的 `sceneManifest`。必须按该清单不重不漏地处理场次，并调用 `read_scene_units` 获取场内带 `scriptOrder` 的原文单元；不得自行编场号、全局顺序或事件位置。
 """
+    screenplay_execution_rules = stage == "series-screenplay"
     revision_block = ""
     if revision_mode == "incremental":
         current_artifact = {
@@ -1393,7 +1518,7 @@ def build_series_agent_prompt(
 
 本次不是重做旧范围。已有正式结论覆盖：{json.dumps(scope.get('priorEpisodeIds') or [], ensure_ascii=False)}；本次新增剧本范围：{json.dumps(scope.get('taskEpisodeIds') or [], ensure_ascii=False)}。
 必须先调用 `read_series_artifact` 读取 `{current_artifact}` 作为本阶段明确前情，再只读取并分析本次新增分集。旧结论没有新证据影响时保持不变；只有存在多个合理答案且会显著改变正式结果的冲突才提交用户决定，不得静默覆盖。
-本次输出必须使用增量候选 Schema。新增剧本必须形成新的剧情章节；资产与顺场阶段只提交新增范围的变更或场次。
+本次输出必须使用增量候选 Schema。剧本分析需要输出当前完整全剧分析、只属于新增范围的分集梗概，以及覆盖当前全部分集的完整剧情篇章；资产与顺场阶段只提交新增范围的变更或场次。
 """
     elif revision_mode != "initial":
         base_artifact = str(revision.get("baseArtifact") or "")
@@ -1415,10 +1540,10 @@ def build_series_agent_prompt(
 2. 按下方本阶段正式 Skill 与字段契约执行。{required_artifact_rule} 剧本分析摘要只能作为阅读地图，不能替代剧本原文。
 3. 完成首次全量通读后，核验优先使用 `search_series_text` 定向搜索；只有搜索结果不足以判断时才用 `read_episode_batch` 回读少量相关分集。不得为一般核验再次全量回读。上下文较长时，以正式产物和当前锁定原文为准，不依赖猜测。
 4. 只能使用 `series_context` 提供的白名单业务工具；不得使用终端、任意文件系统、网络、插件、个人 Skill、其他 MCP 或其他 Agent。
-5. 剧本事实、确定性推断和专业设计必须按契约区分；证据不足时进入待核问题，不得伪造身份、版本、场次或剧情事实。
-6. 剧本来源统一写 `artifacts/script_check/episodes/EPxx.txt`。既有正式分析、正式资产和顺场表使用工具返回的 sourceRef。
+5. {('只输出剧本能够支持的当前故事理解；本阶段不输出待核问题、来源位置或新旧冲突比较。' if screenplay_execution_rules else '剧本事实、确定性推断和专业设计必须按契约区分；证据不足时进入待核问题，不得伪造身份、版本、场次或剧情事实。')}
+6. {('剧本分析正文不附加来源路径或场次证明。' if screenplay_execution_rules else '剧本来源统一写 `artifacts/script_check/episodes/EPxx.txt`。既有正式分析、正式资产和顺场表使用工具返回的 sourceRef。')}
 7. 运行覆盖和程序元数据由编排器根据锁定任务写入并核验，不要在输出中自报或复制。
-8. 输出是本阶段工作结果；通过 Schema 和确定性业务校验、且没有阻断冲突后，程序会自动写入唯一正式产物。只有多个合理答案会显著改变资产身份、版本、故事或视觉方向时才阻断并询问用户。
+8. 输出是本阶段工作结果；通过 Schema 和确定性业务校验后，程序会自动写入唯一正式产物。{('剧本分析不设置普通人工确认或语义门禁。' if screenplay_execution_rules else '只有多个合理答案会显著改变资产身份、版本、故事或视觉方向时才阻断并询问用户。')}
 9. 最终只输出符合 output schema 的 JSON，不附加 Markdown 或解释。
 10. 本次补充要求：{instruction.strip() or '没有额外要求，按正式契约完整执行并优先报告会影响后续生产的冲突。'}
 {scene_manifest_rule}
@@ -1512,25 +1637,7 @@ def validate_run_parameters(value: Any, record: dict[str, Any]) -> list[str]:
             if str(source_context.get("user_requirements") or "") != str(record.get("instruction") or ""):
                 errors.append("顺场候选的用户要求与本次 Run 不一致。")
         return errors
-    if "parameters" not in record:
-        return []
-    if record.get("runMode") == "incremental":
-        source = value.get("current_source") or {}
-    else:
-        history = value.get("source_history") or []
-        if not history or not isinstance(history[-1], dict):
-            return []
-        source = history[-1]
-    expected_chars = int((record.get("parameters") or {}).get("chapterMinChars") or 10000)
-    errors: list[str] = []
-    if str(source.get("task_id") or "") != str(record.get("runId") or ""):
-        errors.append("source_history 最后一项的 task_id 与本次 Run 不一致。")
-    if str(source.get("project_requirements") or "") != str(record.get("instruction") or ""):
-        errors.append("source_history 最后一项的用户要求与本次 Run 不一致。")
-    actual_chars = (source.get("settings") or {}).get("chapter_min_chars")
-    if actual_chars != expected_chars:
-        errors.append(f"章节建议最小字数必须保持为本次 Run 锁定的 {expected_chars}。")
-    return errors
+    return []
 
 
 def validate_json_value(value: Any, schema: dict[str, Any], path: str = "$") -> list[str]:
@@ -1849,31 +1956,17 @@ def lock_series_run_metadata(candidate: dict[str, Any], stage: str, record: dict
     if stage == "series-screenplay":
         context = record.get("context") if isinstance(record.get("context"), dict) else {}
         run_mode = str(record.get("runMode") or "initial")
-        task = context.get("professionalTask") if isinstance(context.get("professionalTask"), dict) else screenplay_task_payload(
-            context, instruction, record.get("parameters") or {}
-        )
-        source = {
-            "task_id": str(record.get("runId") or ""),
-            "screenplay_manifest_ref": "artifacts/script_check/episodes",
-            "episode_ids": expected_ids,
-            "project_requirements": instruction,
-            "official_setting_refs": list(task.get("official_setting_refs") or []),
-            "settings": {"chapter_min_chars": int((record.get("parameters") or {}).get("chapterMinChars") or 10000)},
-        }
-        candidate["schema_version"] = "series-screenplay-analysis/v1"
-        candidate["project_id"] = str(record.get("projectId") or context.get("projectId") or "")
+        scope = context.get("scope") if isinstance(context.get("scope"), dict) else {}
+        all_episode_ids = expected_ids
         if run_mode == "incremental":
-            candidate["artifact_type"] = "update_candidate"
-            candidate["prior_context"] = {
-                "current_analysis_ref": "artifacts/series/screenplay-analysis.json",
-                "episode_ids": list(((context.get("scope") or {}).get("priorEpisodeIds") or [])),
-            }
-            candidate["current_source"] = source
-        else:
-            candidate["artifact_type"] = "current"
-            candidate["series_title"] = str(context.get("projectTitle") or candidate.get("series_title") or candidate["project_id"])
-            prior_history = list(context.get("priorSourceHistory") or [])
-            candidate["source_history"] = [*json.loads(json.dumps(prior_history, ensure_ascii=False)), source]
+            all_episode_ids = [
+                *[str(value).upper() for value in scope.get("priorEpisodeIds") or []],
+                *expected_ids,
+            ]
+        candidate["story_arcs"] = normalize_story_arcs(candidate.get("story_arcs") or [], all_episode_ids)
+        candidate["schema_version"] = "series-screenplay-analysis/v2"
+        if run_mode == "incremental":
+            candidate["artifact_type"] = "incremental_candidate"
     elif stage in {"series-direction", "series-art"}:
         source = candidate.get("current_source") if record.get("runMode") == "incremental" else ((candidate.get("source_history") or [{}])[-1])
         if isinstance(source, dict):

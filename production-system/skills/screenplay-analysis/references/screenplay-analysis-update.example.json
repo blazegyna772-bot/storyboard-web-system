@@ -1,68 +1,19 @@
 {
-  "schema_version": "series-screenplay-analysis/v1",
-  "artifact_type": "update_candidate",
-  "project_id": "EXAMPLE_MY_GIRLFRIEND_IS_A_CAT",
-  "prior_context": {
-    "current_analysis_ref": "analysis/screenplay-current.json",
-    "episode_ids": ["EP01", "EP02", "EP03", "EP04", "EP05", "EP06", "EP07", "EP08", "EP09", "EP10", "EP11", "EP12", "EP13", "EP14", "EP15", "EP16", "EP17", "EP18", "EP19", "EP20", "EP21", "EP22", "EP23", "EP24", "EP25", "EP26", "EP27", "EP28", "EP29", "EP30", "EP31", "EP32", "EP33", "EP34", "EP35", "EP36", "EP37", "EP38", "EP39", "EP40"]
+  "schema_version": "series-screenplay-analysis/v2",
+  "artifact_type": "incremental_candidate",
+  "series_analysis": {
+    "full_story_synopsis": "小禾决定离开旧生活，并在新的落脚处面对改变带来的现实压力。她没有退回原来的处境，而是开始建立新的生活秩序。",
+    "themes": ["自我选择", "成长"],
+    "genre_tags": ["现实", "成长"],
+    "story_world": "当代城市中的现实生活。",
+    "characters": [
+      {"name": "小禾", "profile": "故事主角。她从决定离开旧生活，发展到实际承受改变的代价，并开始建立新的生活秩序。"}
+    ]
   },
-  "current_source": {
-    "task_id": "TASK-INCREMENTAL-DEMO-002",
-    "screenplay_manifest_ref": "screenplay/my-girlfriend-is-a-cat/incremental-demo-manifest.json",
-    "episode_ids": ["EP41"],
-    "project_requirements": "注意：EP41 是为说明增量更新机制而编写的虚构示例，不属于用户提供的原稿。保持 EP01-EP40 已确认结论；没有新证据影响的旧字段不要改写。",
-    "official_setting_refs": [],
-    "settings": {"chapter_min_chars": 8000}
-  },
-  "series_analysis_updates": {},
-  "world_rule_updates": [],
-  "character_updates": [
-    {
-      "update_type": "new_character",
-      "character_name": "Mara",
-      "prior_character_ref": "",
-      "proposed_character": {
-        "name": "Mara",
-        "aliases": [],
-        "story_positioning": "猫族幸存者代表 / 新秩序执行者",
-        "basic_identity": {
-          "gender": "女",
-          "apparent_age": "约30岁",
-          "actual_age": "未明确",
-          "species_or_identity": "猫妖、猫族幸存者",
-          "occupation_or_status": "猫族幸存者临时联络人"
-        },
-        "personality_tags": ["谨慎", "务实", "忠于族群"],
-        "profile": "Mara 在 Victor 统治期间负责暗中联络散居的猫族幸存者。Victor 倒台后，她带着第一批族人来到纽约觐见 Luna，希望王室尽快恢复秩序。她尊重 Luna 的王室继承权，却更关心住处、安全和议会席位等现实问题，并代表幸存者向 Luna 提出具体诉求，使两人的关系从效忠逐步转为需要相互磨合的君主与族群代表。她因此成为 Luna 从赢得决战转向承担治理责任时首先需要面对的人。",
-        "affiliations": [
-          {
-            "affiliation_type": "faction",
-            "name": "猫族幸存者",
-            "summary": "负责联络和代表散居各地的猫族成员，并协助他们回到公开的族群组织中。"
-          }
-        ],
-        "source_locations": [
-          {"source_ref": "screenplay/EP41-fictional-demo.txt", "episode_id": "EP41", "scene_id": ""}
-        ]
-      },
-      "reason": "虚构 EP41 首次引入 Mara，并明确了她在猫族重建中的职责。"
-    }
-  ],
   "episode_summaries": [
-    {
-      "episode_id": "EP41",
-      "title": "新月盟约（虚构增量示例）",
-      "synopsis": "婚礼后的第一个新月夜，Mara 带着猫族幸存者名册来到 Blackwood 庄园，请 Luna 为流散族人安排住处并恢复议会席位。Luna 原想把这些事务暂时交给 Ares，却在庄园议事厅看到幸存者对狼族领地的戒备，意识到自己不能只以 Ares 的妻子身份生活。她当众确认 Mara 的临时联络人身份，并决定在纽约建立猫族办事处；Ares 没有替她作决定，只开放 Blackwood 集团的一处旧楼供其使用。会议结束时，Luna 第一次以猫族王室继承人的身份独立签署新月盟约，双族关系由婚礼象征进入共同治理阶段。"
-    }
+    {"episode_id": "EP02", "title": "", "synopsis": "小禾抵达新的落脚处，在现实压力下仍拒绝返回旧生活，并开始安排接下来的生活。"}
   ],
-  "chapter_additions": [
-    {
-      "chapter_id": "ARC07",
-      "title": "新月盟约（虚构增量示例）",
-      "episode_ids": ["EP41"],
-      "summary": "Victor 倒台后的猫族幸存者开始回归，Luna 从完成复仇和婚姻选择转向承担王室重建与族群治理责任，并与 Ares 建立不代替彼此决策的双族协作方式。"
-    }
-  ],
-  "conflicts_with_prior": [],
-  "issues": []
+  "story_arcs": [
+    {"arc_id": "ARC01", "title": "离开与落脚", "episode_ids": ["EP01", "EP02"], "synopsis": "小禾从决定离开旧生活，到承受改变后的现实压力，并开始建立新的生活秩序。"}
+  ]
 }

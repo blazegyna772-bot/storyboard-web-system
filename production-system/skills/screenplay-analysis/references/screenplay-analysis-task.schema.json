@@ -1,64 +1,25 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "screenplay-analysis-task/v1",
+  "$id": "screenplay-analysis-task/v2",
+  "title": "剧本分析专业任务",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "mode",
-    "current_episode_ids",
-    "prior_episode_ids",
-    "project_requirements",
-    "official_setting_refs",
-    "settings",
-    "prior_analysis_ref"
-  ],
+  "required": ["mode", "current_episode_ids", "prior_episode_ids", "prior_analysis_ref", "project_requirements"],
   "properties": {
     "mode": {"enum": ["initial", "incremental"]},
-    "current_episode_ids": {
-      "type": "array",
-      "minItems": 1,
-      "uniqueItems": true,
-      "items": {"type": "string", "minLength": 1}
-    },
-    "prior_episode_ids": {
-      "type": "array",
-      "uniqueItems": true,
-      "items": {"type": "string", "minLength": 1}
-    },
-    "project_requirements": {"type": "string"},
-    "official_setting_refs": {
-      "type": "array",
-      "uniqueItems": true,
-      "items": {"type": "string", "minLength": 1}
-    },
-    "settings": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["chapter_min_chars"],
-      "properties": {
-        "chapter_min_chars": {"type": "integer", "minimum": 1}
-      }
-    },
-    "prior_analysis_ref": {"type": "string"}
+    "current_episode_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "prior_episode_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "prior_analysis_ref": {"type": "string"},
+    "project_requirements": {"type": "string"}
   },
   "allOf": [
     {
       "if": {"properties": {"mode": {"const": "initial"}}},
-      "then": {
-        "properties": {
-          "prior_episode_ids": {"maxItems": 0},
-          "prior_analysis_ref": {"const": ""}
-        }
-      }
+      "then": {"properties": {"prior_episode_ids": {"maxItems": 0}, "prior_analysis_ref": {"maxLength": 0}}}
     },
     {
       "if": {"properties": {"mode": {"const": "incremental"}}},
-      "then": {
-        "properties": {
-          "prior_episode_ids": {"minItems": 1},
-          "prior_analysis_ref": {"minLength": 1}
-        }
-      }
+      "then": {"properties": {"prior_episode_ids": {"minItems": 1}, "prior_analysis_ref": {"const": "artifacts/series/screenplay-analysis.json"}}}
     }
   ]
 }

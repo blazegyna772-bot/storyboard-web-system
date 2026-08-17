@@ -64,7 +64,7 @@ const STAGES: Array<{
 }> = [
   { id: "overview", index: 0, label: "项目总览", short: "进度与单集入口", description: "全集进度、待办与单集生产准备", icon: <LayoutDashboard size={18} /> },
   { id: "coordination", index: 1, label: "全集统筹", short: "故事、导演与美术", description: "集中审阅剧本分析、导演定调、美术定调与待处理问题", icon: <BookOpen size={18} /> },
-  { id: "series-screenplay", index: 2, label: "全集剧本分析", short: "故事与人物", description: "完整故事、人物小传、分集梗概与分章", icon: <BookOpen size={18} /> },
+  { id: "series-screenplay", index: 2, label: "全集剧本分析", short: "故事与人物", description: "完整故事、人物小传、分集梗概与剧情篇章", icon: <BookOpen size={18} /> },
   { id: "series-direction", index: 3, label: "导演定调", short: "导演视听", description: "导演总指导与视听风格包", icon: <Users size={18} /> },
   { id: "series-art", index: 4, label: "美术定调", short: "美术风格", description: "美术总指导与四类风格包", icon: <Palette size={18} /> },
   { id: "series-assets", index: 5, label: "全集资产", short: "身份与版本", description: "人物、场景、道具身份与稳定版本", icon: <PackageSearch size={18} /> },
@@ -108,7 +108,6 @@ export function SeriesWorkspaceView({
     "series-assets": "",
     "series-continuity": "",
   });
-  const [screenplayChapterMinChars, setScreenplayChapterMinChars] = useState(10000);
   const [isWorking, setIsWorking] = useState(false);
   const [error, setError] = useState("");
   const [chatOpen, setChatOpen] = useState(false);
@@ -204,7 +203,6 @@ export function SeriesWorkspaceView({
         stage,
         episodeId: "",
         instruction: requirements[stage],
-        chapterMinChars: stage === "series-screenplay" ? screenplayChapterMinChars : undefined,
         baseRunId: pipeline?.stages[stage].formal ? "" : selectedRun?.stage === stage && selectedRun.status === "completed" && selectedRun.reviewStatus === "unreviewed" ? selectedRun.runId : "",
       });
       setRuns((current) => [created, ...current]);
@@ -303,11 +301,9 @@ export function SeriesWorkspaceView({
                     runs={stageRuns}
                     selectedRun={selectedRun?.stage === currentAgentStage ? selectedRun : null}
                     requirement={requirements[currentAgentStage]}
-                    chapterMinChars={screenplayChapterMinChars}
                     isWorking={isWorking}
                     compactHeading
                     onRequirementChange={(value) => setRequirements((current) => ({ ...current, [currentAgentStage]: value }))}
-                    onChapterMinCharsChange={setScreenplayChapterMinChars}
                     onStart={() => void startRun(currentAgentStage)}
                     onSelect={(run) => void selectRun(run)}
                     onResolveConflicts={(run, resolutions) => void resolveConflicts(run, resolutions)}
@@ -326,11 +322,9 @@ export function SeriesWorkspaceView({
               runs={stageRuns}
               selectedRun={selectedRun?.stage === currentAgentStage ? selectedRun : null}
               requirement={requirements[currentAgentStage]}
-              chapterMinChars={screenplayChapterMinChars}
               isWorking={isWorking}
               compactHeading
               onRequirementChange={(value) => setRequirements((current) => ({ ...current, [currentAgentStage]: value }))}
-              onChapterMinCharsChange={setScreenplayChapterMinChars}
               onStart={() => void startRun(currentAgentStage)}
               onSelect={(run) => void selectRun(run)}
               onResolveConflicts={(run, resolutions) => void resolveConflicts(run, resolutions)}
@@ -347,7 +341,7 @@ export function SeriesWorkspaceView({
   );
 }
 
-function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRun, requirement, chapterMinChars, isWorking, compactHeading = false, onRequirementChange, onChapterMinCharsChange, onStart, onSelect, onResolveConflicts, onCancel, onAssetSelection, onSceneSelection }: {
+function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRun, requirement, isWorking, compactHeading = false, onRequirementChange, onStart, onSelect, onResolveConflicts, onCancel, onAssetSelection, onSceneSelection }: {
   stage: SeriesAgentStage;
   projectId: string;
   pipeline: SeriesPipelineState | null;
@@ -355,11 +349,9 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
   runs: AgentRunRecord[];
   selectedRun: AgentRunRecord | null;
   requirement: string;
-  chapterMinChars: number;
   isWorking: boolean;
   compactHeading?: boolean;
   onRequirementChange: (value: string) => void;
-  onChapterMinCharsChange: (value: number) => void;
   onStart: () => void;
   onSelect: (run: AgentRunRecord) => void;
   onResolveConflicts: (run: AgentRunRecord, resolutions: ContinuityConflictResolution[]) => void;
@@ -400,18 +392,6 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
             <span>{revisionMode ? "修订要求" : "本次要求"} <small>{revisionMode ? "必须明确填写" : "可留空"}</small></span>
             <textarea value={requirement} onChange={(event) => onRequirementChange(event.target.value)} placeholder={revisionMode ? "明确写出需要修正的结论、范围和预期结果；没有提到的既有结论保持不变。" : stageRequirementPlaceholder(stage)} />
           </label>
-          {stage === "series-screenplay" && (
-            <label className="series-stage-number-input">
-              <span>剧情阶段建议最小字数 <small>防止划分过碎</small></span>
-              <input
-                type="number"
-                min={1000}
-                step={1000}
-                value={chapterMinChars}
-                onChange={(event) => onChapterMinCharsChange(Math.max(1000, Number(event.target.value) || 1000))}
-              />
-            </label>
-          )}
         </div>
         <div className="series-stage-run-row">
           <button className="primary-button" disabled={!canStart || isWorking} onClick={onStart}>{isWorking ? <LoaderCircle className="spin" size={17} /> : <Play size={17} />}{stageState?.formal ? "生成正式结果修订候选" : candidateRevision ? "修订当前候选" : `启动 ${descriptor.label}`}</button>
@@ -439,9 +419,6 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
                 <div><strong>{resultView === "workbench" ? stageWorkspaceLabel(stage) : hasBlockingConflicts(selectedRun) ? "需要决定" : "运行详情"}</strong><span>{resultView === "workbench" ? "正式业务结果" : reviewStatusText(selectedRun)}</span></div>
                 <div className="series-review-header-actions">{compactHeading && stageState?.formal && !showRunControls && <button onClick={() => setShowRunControls(true)}><RefreshCcw size={14} />修订</button>}<button className={showRunHistory ? "active" : ""} onClick={() => setShowRunHistory((value) => !value)}>运行记录 {runs.length}</button>{hasFormalWorkbench && <div className="series-review-switch"><button className={resultView === "workbench" ? "active" : ""} onClick={() => setResultView("workbench")}>{stageWorkspaceLabel(stage)}</button><button className={resultView === "review" ? "active" : ""} onClick={() => setResultView("review")}>运行详情</button></div>}</div>
               </header>}
-              {stage === "series-screenplay" && selectedRun.parameters?.chapterMinChars && (
-                <div className="series-run-parameters">本次剧情阶段建议最小字数：{selectedRun.parameters.chapterMinChars.toLocaleString()}</div>
-              )}
               {selectedRun.status === "queued" || selectedRun.status === "running" ? <RunProgress run={selectedRun} isWorking={isWorking} onCancel={() => onCancel(selectedRun)} /> : null}
               {selectedRun.error && <div className="series-review-error">{selectedRun.error}</div>}
               {selectedRun.validation?.status === "failed" && <div className="series-review-error">{selectedRun.validation.errors.join("；")}</div>}

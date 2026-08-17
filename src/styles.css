@@ -10101,6 +10101,15 @@ blockquote {
 .formal-overview-tabs button span { min-width: 16px; padding: 1px 4px; border-radius: 8px; background: var(--bg-muted); color: var(--text-muted); font-size: 8px; }
 .formal-overview-actions { margin-left: auto; display: flex; align-items: center; gap: 3px; }
 .formal-overview-actions button { color: var(--text-muted); }
+.formal-overview-tabs .formal-overview-actions .primary-button {
+  border-color: var(--bg-active);
+  background: var(--bg-active);
+  color: #fff;
+}
+.formal-overview-tabs .formal-overview-actions .primary-button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--bg-active) 88%, #000);
+  background: color-mix(in srgb, var(--bg-active) 88%, #000);
+}
 .formal-overview-layout { min-height: 0; display: grid; grid-template-columns: 210px minmax(0, 1fr); overflow: hidden; }
 .formal-overview-layout > aside { min-height: 0; overflow-y: auto; border-right: 1px solid var(--border-main); background: var(--bg-soft); }
 .formal-overview-layout > aside button { width: 100%; min-height: 54px; display: grid; justify-content: stretch; gap: 4px; padding: 7px 10px; border: 0; border-bottom: 1px solid var(--border-soft); border-radius: 0; background: transparent; text-align: left; }
@@ -10117,6 +10126,17 @@ blockquote {
 .formal-section > header span { color: var(--text-muted); font-size: 8px; }
 .formal-section > p { margin: 0; padding: 9px 10px; color: var(--text-body-soft); font-size: 10px; line-height: 1.75; }
 .formal-two-column { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.formal-edit-form { display: grid; align-content: start; gap: 9px; }
+.formal-edit-field { min-width: 0; display: grid; gap: 5px; }
+.formal-edit-field > span { color: var(--text-muted); font-size: 10px; }
+.formal-edit-field input,
+.formal-edit-field textarea { width: 100%; border: 1px solid var(--border-main); border-radius: 4px; background: var(--bg-panel); color: var(--text-main); font: inherit; font-size: 11px; line-height: 1.6; }
+.formal-edit-field input { height: 34px; padding: 0 9px; }
+.formal-edit-field textarea { min-height: 120px; padding: 8px 9px; resize: vertical; }
+.formal-section .formal-edit-field { padding: 9px; }
+.formal-section .formal-edit-field + .formal-edit-field { padding-top: 0; }
+.formal-edit-error { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; padding: 8px 9px; border: 1px solid var(--border-error); border-radius: 4px; background: var(--bg-error); color: var(--text-error); font-size: 10px; }
+.series-agent-applied { display: block; margin-top: 6px; color: var(--success); font-size: 10px; }
 .formal-tags { display: flex; flex-wrap: wrap; gap: 5px; padding: 9px; }
 .formal-tags span { padding: 3px 6px; border: 1px solid var(--border-soft); border-radius: 4px; background: var(--bg-soft); color: var(--text-soft); font-size: 9px; }
 .formal-rule-list article { padding: 8px 9px; border-bottom: 1px solid var(--border-soft); }

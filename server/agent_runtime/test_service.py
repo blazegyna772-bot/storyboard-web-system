@@ -24,6 +24,7 @@ from server.agent_runtime.service import (
     chat_context_sources,
     derive_runtime_coverage,
     derive_live_progress,
+    execute_agent_chat_turn,
     execute_agent_run,
     get_agent_run,
     get_formal_series_artifact,
@@ -33,12 +34,13 @@ from server.agent_runtime.service import (
     normalize_candidate_output,
     review_agent_run,
     sanitize_sensitive_message,
+    save_formal_screenplay_analysis,
     series_agent_generation_schema,
     validate_agent_output,
     validate_run_parameters,
 )
 from server.agent_runtime.series_pipeline import compile_continuity_view, contract_payload, materialize_asset_catalog, materialize_series_update, normalized_scene_manifest, resolve_run_scope, stage_schema, validate_stage_output
-from server.storage.json_io import write_json
+from server.storage.json_io import read_json, write_json
 
 
 class FakeVersionProcess:
@@ -133,7 +135,7 @@ class AgentRuntimeTests(unittest.TestCase):
             "只补充遗漏资产",
             Path("candidate-output.json"),
             "RUN-1",
-            {"chapterMinChars": 10000},
+            {},
         )
 
         self.assertIn("`screenplay-analysis`", prompt)
@@ -147,7 +149,7 @@ class AgentRuntimeTests(unittest.TestCase):
             "",
             Path("candidate-output.json"),
             "RUN-1",
-            {"chapterMinChars": 10000},
+            {},
         )
 
         self.assertIn("screenplay-analyst.yaml / series-analysis", prompt)
@@ -176,7 +178,7 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(updated["status"], "queued")
         self.assertEqual(updated["messages"][0]["role"], "user")
         self.assertIn("这个版本为什么存在", prompt)
-        self.assertIn("不得修改文件或正式产物", prompt)
+        self.assertIn("其他阶段不得修改正式产物", prompt)
         self.assertIn("CHAR-001-V01", prompt)
 
     def test_chat_context_uses_locked_script_instead_of_input_draft(self):
@@ -192,6 +194,55 @@ class AgentRuntimeTests(unittest.TestCase):
 
             self.assertIn(checked_path, sources)
             self.assertNotIn(input_path, sources)
+
+    def test_screenplay_chat_can_apply_a_targeted_update_without_reanalysis(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目"})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", minimal_screenplay_output())
+            isolated_home = base / "isolated-home"
+            isolated_home.mkdir()
+
+            async def spawn_process(*args, **kwargs):
+                output_path = Path(args[args.index("--output-last-message") + 1])
+                write_json(output_path, {
+                    "reply": "已按你的要求修正第一集梗概。",
+                    "updates": [{"scope": "episode", "key": "EP01", "field": "synopsis", "value": "修正后的第一集梗概。"}],
+                })
+                return SuccessfulAgentProcess([])
+
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                session = create_agent_chat_session(base, "P", "series-screenplay", "修正分析")
+                append_agent_chat_message(base, "P", session["sessionId"], "把第一集梗概改准确", {})
+                with patch("server.agent_runtime.service.isolated_codex_environment", return_value=(isolated_home, {}, {})), patch(
+                    "server.agent_runtime.service.codex_feature_names", new=no_codex_features
+                ), patch("server.agent_runtime.service.asyncio.create_subprocess_exec", new=spawn_process):
+                    asyncio.run(execute_agent_chat_turn(base, "P", session["sessionId"], "codex"))
+
+            artifact = read_json(base / "artifacts" / "series" / "screenplay-analysis.json", {})
+            session_record = read_json(base / "artifacts" / "agent_chat" / session["sessionId"] / "session.json", {})
+            self.assertEqual(artifact["episode_summaries"][0]["synopsis"], "修正后的第一集梗概。")
+            self.assertEqual(session_record["messages"][-1]["appliedUpdates"], ["EP01 的梗概"])
+            self.assertEqual(session_record["status"], "idle")
+
+    def test_manual_screenplay_edit_keeps_formal_result_valid(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目"})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.meta.json", {"status": "ready", "revision": 2})
+            artifact = minimal_screenplay_output()
+            artifact["series_analysis"]["themes"] = ["成长", "选择"]
+
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                saved = save_formal_screenplay_analysis(base, "P", artifact)
+
+            meta = read_json(base / "artifacts" / "series" / "screenplay-analysis.meta.json", {})
+            self.assertEqual(saved["series_analysis"]["themes"], ["成长", "选择"])
+            self.assertEqual(meta["status"], "ready")
+            self.assertEqual(meta["revision"], 3)
+            self.assertEqual(meta["modifiedBy"], "user")
 
     def test_live_progress_reports_real_episode_reads_and_targeted_verification(self):
         with TemporaryDirectory() as temporary:
@@ -251,8 +302,7 @@ class AgentRuntimeTests(unittest.TestCase):
             isolated_home = base / "isolated-home"
             isolated_home.mkdir()
             output = minimal_screenplay_output()
-            for name in ("schema_version", "artifact_type", "project_id", "series_title", "source_history"):
-                output.pop(name)
+            output.pop("schema_version")
             events = [
                 mcp_event("get_series_manifest", {}),
                 mcp_event("read_episode_batch", {"episode_ids": ["EP01"]}),
@@ -303,18 +353,16 @@ class AgentRuntimeTests(unittest.TestCase):
             write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {}})
             write_checked_episode(base, "EP01")
             with patch("server.agent_runtime.service.get_project_base", return_value=base):
-                run = create_agent_run(base, "P", "series-screenplay", "", "", "完整分析故事", chapter_min_chars=12000)
+                run = create_agent_run(base, "P", "series-screenplay", "", "", "完整分析故事")
                 detail = get_agent_run(base, "P", "series-screenplay", run["runId"])
             self.assertIn("get_series_manifest", detail["prompt"])
             self.assertIn("read_episode_batch", detail["prompt"])
             self.assertIn("全集剧本分析", detail["prompt"])
-            self.assertIn("只负责故事、人物、世界语义和结构判断", detail["prompt"])
+            self.assertIn("故事理解", detail["prompt"])
             self.assertNotIn("第一集", detail["prompt"])
             self.assertEqual(detail["runtimeSecurity"]["agentTools"], "series-context-mcp")
-            self.assertEqual(detail["parameters"]["chapterMinChars"], 12000)
-            self.assertIn('"chapter_min_chars": 12000', detail["prompt"])
+            self.assertEqual(detail["parameters"], {})
             self.assertIn('"current_episode_ids": [', detail["prompt"])
-            self.assertIn('"chapter_min_chars": 12000', detail["prompt"])
             self.assertNotIn('"task_id":', detail["prompt"])
             task_schema_path = Path(__file__).resolve().parents[2] / "production-system" / "skills" / "screenplay-analysis" / "references" / "screenplay-analysis-task.schema.json"
             task_schema = json.loads(task_schema_path.read_text(encoding="utf-8"))
@@ -479,8 +527,8 @@ class AgentRuntimeTests(unittest.TestCase):
     def test_series_schemas_are_loaded_from_production_skills_and_dereferenced(self):
         screenplay = stage_schema("series-screenplay")
         assets = stage_schema("series-assets")
-        self.assertEqual(screenplay["properties"]["schema_version"]["const"], "series-screenplay-analysis/v1")
-        self.assertEqual(screenplay["$defs"]["chapter"]["properties"]["chapter_id"]["pattern"], "^ARC[0-9]{2,}$")
+        self.assertEqual(screenplay["properties"]["schema_version"]["const"], "series-screenplay-analysis/v2")
+        self.assertEqual(screenplay["$defs"]["story_arc"]["properties"]["arc_id"]["pattern"], "^ARC[0-9]{2,}$")
         self.assertNotIn("$ref", json.dumps(assets, ensure_ascii=False))
         self.assertNotIn("verification", assets["properties"])
 
@@ -501,29 +549,28 @@ class AgentRuntimeTests(unittest.TestCase):
 
         self.assertIn("uniqueItems", json.dumps(formal, ensure_ascii=False))
         self.assertNotIn("uniqueItems", json.dumps(runtime, ensure_ascii=False))
-        self.assertNotIn("type", formal["properties"]["artifact_type"])
-        self.assertEqual(runtime["properties"]["artifact_type"]["type"], "string")
+        self.assertNotIn("type", formal["properties"]["schema_version"])
+        self.assertEqual(runtime["properties"]["schema_version"]["type"], "string")
 
     def test_screenplay_generation_schema_excludes_program_owned_metadata(self):
         initial = series_agent_generation_schema("series-screenplay", "initial")
         incremental = series_agent_generation_schema("series-screenplay", "incremental")
 
-        self.assertEqual(set(initial["properties"]), {"series_analysis", "episode_summaries", "chapters", "issues"})
-        self.assertEqual(
-            set(incremental["properties"]),
-            {"series_analysis_updates", "world_rule_updates", "character_updates", "episode_summaries", "chapter_additions", "conflicts_with_prior", "issues"},
-        )
+        self.assertEqual(set(initial["properties"]), {"series_analysis", "episode_summaries", "story_arcs"})
+        self.assertEqual(set(incremental["properties"]), {"series_analysis", "episode_summaries", "story_arcs"})
+        self.assertNotIn("arc_id", initial["properties"]["story_arcs"]["items"]["properties"])
+        self.assertNotIn("arc_id", incremental["properties"]["story_arcs"]["items"]["properties"])
 
     def test_screenplay_normalization_injects_all_program_owned_metadata(self):
         professional = minimal_screenplay_output()
-        for name in ("schema_version", "artifact_type", "project_id", "series_title", "source_history"):
-            professional.pop(name)
+        professional.pop("schema_version")
+        professional["story_arcs"][0].pop("arc_id")
         record = {
             "runId": "RUN-LOCKED",
             "projectId": "P",
             "runMode": "initial",
             "instruction": "完整分析",
-            "parameters": {"chapterMinChars": 12000},
+            "parameters": {},
             "context": {
                 "projectId": "P",
                 "projectTitle": "测试项目",
@@ -535,20 +582,12 @@ class AgentRuntimeTests(unittest.TestCase):
 
         normalized = normalize_candidate_output(professional, "series-screenplay", record["context"], {}, record)
 
-        self.assertEqual(normalized["schema_version"], "series-screenplay-analysis/v1")
-        self.assertEqual(normalized["artifact_type"], "current")
-        self.assertEqual(normalized["project_id"], "P")
-        self.assertEqual(normalized["series_title"], "测试项目")
-        self.assertEqual(normalized["source_history"], [{
-            "task_id": "RUN-LOCKED",
-            "screenplay_manifest_ref": "artifacts/script_check/episodes",
-            "episode_ids": ["EP01"],
-            "project_requirements": "完整分析",
-            "official_setting_refs": [],
-            "settings": {"chapter_min_chars": 12000},
-        }])
+        self.assertEqual(normalized["schema_version"], "series-screenplay-analysis/v2")
+        self.assertEqual(normalized["story_arcs"][0]["arc_id"], "ARC01")
+        self.assertNotIn("project_id", normalized)
+        self.assertNotIn("source_history", normalized)
 
-    def test_incremental_screenplay_validation_rejects_stale_prior_content_and_duplicate_chapter(self):
+    def test_incremental_screenplay_validation_requires_new_summaries_and_complete_story_arcs(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
             write_json(base / "project.json", {"projectId": "P", "name": "测试项目"})
@@ -556,66 +595,38 @@ class AgentRuntimeTests(unittest.TestCase):
             write_checked_episode(base, "EP02")
             current = minimal_screenplay_output()
             current["episode_summaries"] = [{"episode_id": "EP01", "title": "", "synopsis": "第一集。"}]
-            current["chapters"] = [{"chapter_id": "ARC01", "title": "开端", "episode_ids": ["EP01"], "summary": "开端。"}]
+            current["story_arcs"] = [{"arc_id": "ARC01", "title": "开端", "episode_ids": ["EP01"], "synopsis": "开端。"}]
             write_json(base / "artifacts" / "series" / "screenplay-analysis.json", current)
-            location = {"source_ref": "artifacts/script_check/episodes/EP02.txt", "episode_id": "EP02", "scene_id": ""}
             update = {
-                "schema_version": "series-screenplay-analysis/v1",
-                "artifact_type": "update_candidate",
-                "project_id": "P",
-                "prior_context": {"current_analysis_ref": "artifacts/series/screenplay-analysis.json", "episode_ids": ["EP01"]},
-                "current_source": {
-                    "task_id": "RUN-2",
-                    "screenplay_manifest_ref": "artifacts/script_check/episodes",
-                    "episode_ids": ["EP02"],
-                    "project_requirements": "",
-                    "official_setting_refs": [],
-                    "settings": {"chapter_min_chars": 10000},
-                },
-                "series_analysis_updates": {"full_story_synopsis": {
-                    "prior_content": "错误旧内容",
-                    "proposed_content": "合并后的完整故事。",
-                    "reason": "新增剧情延续主线。",
-                    "source_locations": [location],
-                }},
-                "world_rule_updates": [],
-                "character_updates": [],
+                "schema_version": "series-screenplay-analysis/v2",
+                "artifact_type": "incremental_candidate",
+                "series_analysis": current["series_analysis"],
                 "episode_summaries": [{"episode_id": "EP02", "title": "", "synopsis": "第二集。"}],
-                "chapter_additions": [{"chapter_id": "ARC01", "title": "延续", "episode_ids": ["EP02"], "summary": "延续。"}],
-                "conflicts_with_prior": [],
-                "issues": [],
+                "story_arcs": [{"arc_id": "ARC01", "title": "延续", "episode_ids": ["EP02"], "synopsis": "延续。"}],
             }
 
             errors = validate_stage_output(update, "series-screenplay", base, "incremental", ["EP02"])
 
-            self.assertTrue(any("prior_content" in error for error in errors))
-            self.assertTrue(any("章节 ID" in error for error in errors))
+            self.assertTrue(any("剧情篇章" in error for error in errors))
 
-            update["series_analysis_updates"]["full_story_synopsis"]["prior_content"] = current["series_analysis"]["full_story_synopsis"]
-            update["chapter_additions"][0]["chapter_id"] = "ARC02"
+            update["story_arcs"] = [{"arc_id": "ARC01", "title": "完整篇章", "episode_ids": ["EP01", "EP02"], "synopsis": "两集完整剧情。"}]
             self.assertEqual(validate_stage_output(update, "series-screenplay", base, "incremental", ["EP02"]), [])
 
-    def test_incremental_screenplay_materialization_preserves_old_issues_and_blocks_conflicts(self):
+    def test_incremental_screenplay_materialization_replaces_analysis_and_arcs_but_keeps_old_summaries(self):
         current = minimal_screenplay_output()
-        old_issue = {"issue_type": "source_gap", "scope": "旧问题", "description": "仍缺来源。", "source_locations": []}
-        new_issue = {"issue_type": "uncertain_interpretation", "scope": "新问题", "description": "存在多解。", "source_locations": []}
-        current["issues"] = [old_issue]
+        current["episode_summaries"] = [{"episode_id": "EP01", "title": "第一集", "synopsis": "保留的旧分集梗概。"}]
+        updated_analysis = {**current["series_analysis"], "full_story_synopsis": "补充后形成的完整全剧梗概。"}
         update = {
-            "current_source": current["source_history"][0],
-            "series_analysis_updates": {},
-            "world_rule_updates": [],
-            "character_updates": [],
-            "episode_summaries": [],
-            "chapter_additions": [],
-            "conflicts_with_prior": [],
-            "issues": [new_issue],
+            "series_analysis": updated_analysis,
+            "episode_summaries": [{"episode_id": "EP02", "title": "第二集", "synopsis": "新增的分集梗概。"}],
+            "story_arcs": [{"arc_id": "ARC01", "title": "完整篇章", "episode_ids": ["EP01", "EP02"], "synopsis": "新的完整篇章。"}],
         }
 
         materialized = materialize_series_update("series-screenplay", current, update)
-        self.assertEqual(materialized["issues"], [old_issue, new_issue])
-        update["conflicts_with_prior"] = [{"description": "阻断"}]
-        with self.assertRaisesRegex(ValueError, "阻断冲突"):
-            materialize_series_update("series-screenplay", current, update)
+        self.assertEqual(materialized["series_analysis"], updated_analysis)
+        self.assertEqual([row["episode_id"] for row in materialized["episode_summaries"]], ["EP01", "EP02"])
+        self.assertEqual(materialized["episode_summaries"][0]["synopsis"], "保留的旧分集梗概。")
+        self.assertEqual(materialized["story_arcs"], update["story_arcs"])
 
     def test_codex_schema_makes_optional_asset_fields_required_and_nullable_only_at_runtime(self):
         formal = stage_schema("series-assets")
@@ -718,7 +729,7 @@ class AgentRuntimeTests(unittest.TestCase):
             base = Path(temporary)
             write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {}})
             write_checked_episode(base, "EP01", ("茅草屋", "△动作"))
-            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"schema_version": "series-screenplay-analysis/v1"})
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"schema_version": "series-screenplay-analysis/v2"})
 
             with patch("server.agent_runtime.service.get_project_base", return_value=base):
                 run = create_agent_run(base, "P", "series-direction", "", "", "")
@@ -732,7 +743,7 @@ class AgentRuntimeTests(unittest.TestCase):
             base = Path(temporary)
             write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {}})
             write_checked_episode(base, "EP01", ("茅草屋", "△动作"))
-            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"schema_version": "series-screenplay-analysis/v1"})
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"schema_version": "series-screenplay-analysis/v2"})
             write_json(base / "artifacts" / "series" / "project-direction.json", {"schema_version": "project-direction/v1"})
 
             with patch("server.agent_runtime.service.get_project_base", return_value=base):
@@ -809,7 +820,7 @@ class AgentRuntimeTests(unittest.TestCase):
             base = Path(temporary)
             write_json(base / "project.json", {"projectId": "P", "name": "Test", "options": {}})
             write_checked_episode(base, "EP01")
-            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"chapters": [{}, {}]})
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"story_arcs": [{}, {}]})
             write_json(base / "artifacts" / "series" / "asset-catalog.json", {
                 "assets": {"characters": [{"asset_id": "C1"}], "scenes": [{"asset_id": "S1"}], "props": [{"asset_id": "P1"}]},
             })
@@ -879,7 +890,7 @@ class AgentRuntimeTests(unittest.TestCase):
             base = Path(temporary)
             write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {}})
             write_checked_episode(base, "EP01")
-            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"schema_version": "series-screenplay-analysis/v1"})
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"schema_version": "series-screenplay-analysis/v2"})
             style_refs = {
                 "character_asset": "ART-CHAR-01",
                 "scene_asset": "ART-SCENE-01",
@@ -1170,7 +1181,6 @@ class AgentRuntimeTests(unittest.TestCase):
                 run["status"] = "completed"
                 write_json(directory / "run.json", run)
                 output = minimal_screenplay_output()
-                output["source_history"][0]["task_id"] = run["runId"]
                 write_json(directory / "raw-output.json", output)
                 write_json(directory / "coverage.json", {"complete": True, "errors": [], "manifestDigest": "test"})
                 confirmed = review_agent_run(base, "P", "series-screenplay", run["runId"], True)
@@ -1222,35 +1232,20 @@ def mcp_event(tool: str, arguments: dict):
 
 
 def minimal_screenplay_output():
-    location = {"source_ref": "artifacts/script_check/episodes/EP01.txt", "episode_id": "EP01", "scene_id": ""}
     return {
-        "schema_version": "series-screenplay-analysis/v1",
-        "artifact_type": "current",
-        "project_id": "P",
-        "series_title": "测试项目",
-        "source_history": [{
-            "task_id": "RUN-1",
-            "screenplay_manifest_ref": "artifacts/script_check/episodes",
-            "episode_ids": ["EP01"],
-            "project_requirements": "",
-            "official_setting_refs": [],
-        "settings": {"chapter_min_chars": 10000},
-        }],
+        "schema_version": "series-screenplay-analysis/v2",
         "series_analysis": {
             "full_story_synopsis": "小禾在房间里决定离开，并为自己的选择承担后果。",
-            "core_conflict": "小禾的自我选择与既有生活发生冲突。",
             "themes": ["选择"],
-            "creative_positioning": {"target_audience": "短剧观众", "genre_tone_tags": ["现实"], "world_background": "当代城市"},
-            "world_rules": [],
+            "genre_tags": ["现实"],
+            "story_world": "当代城市。",
             "characters": [{
-                "name": "小禾", "aliases": [], "story_positioning": "主角",
-                "basic_identity": {"gender": "女", "apparent_age": "青年", "actual_age": "", "species_or_identity": "人类", "occupation_or_status": "普通人"},
-                "personality_tags": ["果断"], "profile": "在压力中决定离开旧生活。", "affiliations": [], "source_locations": [location],
+                "name": "小禾",
+                "profile": "在压力中决定离开旧生活。",
             }],
         },
         "episode_summaries": [{"episode_id": "EP01", "title": "离开", "synopsis": "小禾在房间里决定离开，故事以她迈出第一步结束。"}],
-        "chapters": [{"chapter_id": "ARC01", "title": "离开", "episode_ids": ["EP01"], "summary": "小禾做出改变生活的决定。"}],
-        "issues": [],
+        "story_arcs": [{"arc_id": "ARC01", "title": "离开", "episode_ids": ["EP01"], "synopsis": "小禾做出改变生活的决定。"}],
     }
 
 

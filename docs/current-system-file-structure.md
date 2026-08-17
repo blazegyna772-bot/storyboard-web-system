@@ -107,6 +107,8 @@ Workflow 阶段
 | 全集资产 | `art-director.yaml` 的资产模式 | `asset-extraction/` | `asset-catalog.json` |
 | 场记与连续性 | `script-supervisor.yaml` | `series-continuity/` | `continuity-sheet.json` |
 
+全集剧本分析的业务、字段、初次与补充运行、校验和修改方式只以 [全集剧本分析现行契约](./screenplay-analysis-contract.md) 为准。旧版本号审核稿和示例不再参与实现判断。
+
 边界如下：
 
 - `Agent YAML` 是岗位定义，不保存项目结果。

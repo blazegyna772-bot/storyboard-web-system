@@ -1,74 +1,17 @@
 {
-  "schema_version": "series-screenplay-analysis/v1",
-  "artifact_type": "current",
-  "project_id": "PROJECT_ID",
-  "series_title": "项目名称",
-  "source_history": [
-    {
-      "task_id": "TASK-1",
-      "screenplay_manifest_ref": "screenplay/manifest.json",
-      "episode_ids": ["EP01"],
-      "project_requirements": "",
-      "official_setting_refs": [],
-      "settings": {"chapter_min_chars": 10000}
-    }
-  ],
   "series_analysis": {
-    "full_story_synopsis": "完整剧透式全剧梗概，覆盖开端、发展、主要转折、终局危机、高潮和结局。",
-    "core_conflict": "全剧核心矛盾。",
-    "themes": ["全剧主题"],
-    "creative_positioning": {
-      "target_audience": "目标受众。",
-      "genre_tone_tags": ["故事类型与叙事调性"],
-      "world_background": "世界观背景。"
-    },
-    "world_rules": [
-      {
-        "name": "必要世界规则",
-        "description": "规则内容。现实题材没有特殊规则时使用空数组。",
-        "story_impact": "该规则如何影响剧情。",
-        "source_locations": [
-          {"source_ref": "screenplay/EP01.txt", "episode_id": "EP01", "scene_id": ""}
-        ]
-      }
-    ],
+    "full_story_synopsis": "当前完整全剧梗概。",
+    "themes": ["主题"],
+    "genre_tags": ["故事类型"],
+    "story_world": "",
     "characters": [
-      {
-        "name": "主要人物",
-        "aliases": [],
-        "story_positioning": "人物在全剧中的定位，如女主角 / 逃亡王室继承人。",
-        "basic_identity": {
-          "gender": "性别",
-          "apparent_age": "外表年龄",
-          "actual_age": "实际年龄，不适用可留空",
-          "species_or_identity": "种族或特殊身份",
-          "occupation_or_status": "职业或地位"
-        },
-        "personality_tags": ["性格标签"],
-        "profile": "完整但不过度的人物小传，融合背景、目标、重要关系和全剧变化。",
-        "affiliations": [
-          {"affiliation_type": "family", "name": "重要家族", "summary": "家族归属和必要亲属关系。"}
-        ],
-        "source_locations": [
-          {"source_ref": "screenplay/EP01.txt", "episode_id": "EP01", "scene_id": ""}
-        ]
-      }
+      {"name": "主要人物", "profile": "人物小传。"}
     ]
   },
   "episode_summaries": [
-    {
-      "episode_id": "EP01",
-      "title": "分集标题，可为空",
-      "synopsis": "融合人物、发生地点、关键事件、剧情推进和结束状态的一段分集梗概。"
-    }
+    {"episode_id": "EP01", "title": "", "synopsis": "分集梗概。"}
   ],
-  "chapters": [
-    {
-      "chapter_id": "ARC01",
-      "title": "章节名称",
-      "episode_ids": ["EP01"],
-      "summary": "该阶段的核心剧情、关系或危机推进及阶段结果。"
-    }
-  ],
-  "issues": []
+  "story_arcs": [
+    {"title": "篇章标题", "episode_ids": ["EP01"], "synopsis": "篇章剧情梗概。"}
+  ]
 }

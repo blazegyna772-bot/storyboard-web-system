@@ -182,19 +182,17 @@ def validate_stage_output(
     if errors or not isinstance(value, dict):
         return errors
     project = read_json(base / "project.json", {})
-    if str(value.get("project_id") or "") != str(project.get("projectId") or ""):
+    if stage != "series-screenplay" and str(value.get("project_id") or "") != str(project.get("projectId") or ""):
         errors.append("project_id 与当前锁定项目不一致。")
     episode_ids = [path.stem.upper() for path in episode_paths(base)]
     expected_ids = [str(value).upper() for value in (task_episode_ids or episode_ids)]
     if stage == "series-screenplay":
-        summary_key = "episode_summaries"
-        chapter_key = "chapter_additions" if run_mode == "incremental" else "chapters"
-        output_ids = [str(row.get("episode_id") or "").upper() for row in value.get(summary_key) or []]
+        output_ids = [str(row.get("episode_id") or "").upper() for row in value.get("episode_summaries") or []]
         if output_ids != expected_ids:
             errors.append("分集梗概必须按顺序且不重不漏地覆盖锁定剧本。")
-        chapter_ids = [str(ep).upper() for row in value.get(chapter_key) or [] for ep in row.get("episode_ids") or []]
-        if chapter_ids != expected_ids:
-            errors.append("章节必须按顺序且不重不漏地覆盖锁定剧本。")
+        arc_episode_ids = [str(ep).upper() for row in value.get("story_arcs") or [] for ep in row.get("episode_ids") or []]
+        if arc_episode_ids != episode_ids:
+            errors.append("剧情篇章必须按顺序且不重不漏地覆盖当前全部剧本。")
         errors.extend(validate_screenplay_candidate_semantics(value, base, run_mode))
     if stage == "series-assets":
         coverage = [str(item).upper() for item in value.get("source_context", {}).get("current_coverage") or []]
@@ -208,72 +206,11 @@ def validate_stage_output(
 
 def validate_screenplay_candidate_semantics(value: dict[str, Any], base: Path, run_mode: str) -> list[str]:
     errors: list[str] = []
-    allowed_sources = {path.relative_to(base).as_posix() for path in episode_paths(base)}
-    source = value.get("current_source") if run_mode == "incremental" else ((value.get("source_history") or [{}])[-1])
-    if isinstance(source, dict):
-        allowed_sources.update(str(ref) for ref in source.get("official_setting_refs") or [])
-    for source_ref in screenplay_source_refs(value):
-        if source_ref not in allowed_sources:
-            errors.append(f"来源引用不属于当前锁定剧本或授权设定：{source_ref}。")
-
-    if run_mode != "incremental":
-        return errors
-    current = read_json(stage_artifact_path(base, "series-screenplay"), None)
-    if not isinstance(current, dict):
-        return [*errors, "增量剧本分析缺少当前正式分析。"]
-    prior_context = value.get("prior_context") or {}
-    expected_prior_ids = formal_episode_ids(base, "series-screenplay")
-    if prior_context.get("current_analysis_ref") != "artifacts/series/screenplay-analysis.json":
-        errors.append("prior_context.current_analysis_ref 必须指向当前正式剧本分析。")
-    if [str(item).upper() for item in prior_context.get("episode_ids") or []] != expected_prior_ids:
-        errors.append("prior_context.episode_ids 必须与当前正式剧本分析的覆盖范围一致。")
-
-    analysis = current.get("series_analysis") or {}
-    for field, change in (value.get("series_analysis_updates") or {}).items():
-        prior_key = "prior_items" if field == "themes" else "prior_content"
-        if change.get(prior_key) != analysis.get(field):
-            errors.append(f"series_analysis_updates.{field}.{prior_key} 必须与当前正式分析完全一致。")
-
-    current_rules = {str(row.get("name") or ""): row for row in analysis.get("world_rules") or []}
-    for change in value.get("world_rule_updates") or []:
-        name = str(change.get("rule_name") or "")
-        proposed_name = str((change.get("proposed_rule") or {}).get("name") or "")
-        if proposed_name != name:
-            errors.append(f"世界规则更新名称不一致：{name}。")
-        if change.get("update_type") == "new_rule":
-            if name in current_rules:
-                errors.append(f"世界规则已存在，不能作为新规则创建：{name}。")
-        else:
-            expected_ref = f"series_analysis.world_rules[name={name}]"
-            if name not in current_rules:
-                errors.append(f"要修订的世界规则不存在：{name}。")
-            if change.get("prior_rule_ref") != expected_ref:
-                errors.append(f"prior_rule_ref 必须精确指向当前正式世界规则：{expected_ref}。")
-
-    current_characters = {str(row.get("name") or ""): row for row in analysis.get("characters") or []}
-    for change in value.get("character_updates") or []:
-        name = str(change.get("character_name") or "")
-        proposed_name = str((change.get("proposed_character") or {}).get("name") or "")
-        if proposed_name != name:
-            errors.append(f"人物更新名称不一致：{name}。")
-        if change.get("update_type") == "new_character":
-            if name in current_characters:
-                errors.append(f"人物已存在，不能作为新人物创建：{name}。")
-        else:
-            expected_ref = f"series_analysis.characters[name={name}]"
-            if name not in current_characters:
-                errors.append(f"要修订的人物不存在：{name}。")
-            if change.get("prior_character_ref") != expected_ref:
-                errors.append(f"prior_character_ref 必须精确指向当前正式人物：{expected_ref}。")
-
-    existing_chapter_ids = {str(row.get("chapter_id") or "") for row in current.get("chapters") or []}
-    duplicate_chapter_ids = sorted(
-        str(row.get("chapter_id") or "")
-        for row in value.get("chapter_additions") or []
-        if str(row.get("chapter_id") or "") in existing_chapter_ids
-    )
-    if duplicate_chapter_ids:
-        errors.append(f"新增章节 ID 与当前正式分析重复：{', '.join(duplicate_chapter_ids)}。")
+    names = [str(row.get("name") or "").strip() for row in (value.get("series_analysis") or {}).get("characters") or []]
+    if len(names) != len(set(names)):
+        errors.append("主要人物姓名不能重复。")
+    if run_mode == "incremental" and not stage_artifact_path(base, "series-screenplay").is_file():
+        errors.append("补充剧本分析缺少当前正式分析。")
     return errors
 
 
@@ -299,7 +236,13 @@ def formal_episode_ids(base: Path, stage: str) -> list[str]:
     current = read_json(stage_artifact_path(base, stage), {})
     if not isinstance(current, dict):
         return []
-    if stage in {"series-screenplay", "series-direction", "series-art"}:
+    if stage == "series-screenplay":
+        return [
+            str(row.get("episode_id") or "").upper()
+            for row in current.get("episode_summaries") or []
+            if str(row.get("episode_id") or "").strip()
+        ]
+    if stage in {"series-direction", "series-art"}:
         result: list[str] = []
         for snapshot in current.get("source_history") or []:
             for episode_id in snapshot.get("episode_ids") or []:
@@ -420,7 +363,29 @@ def validate_continuity_candidate_semantics(value: dict[str, Any], base: Path) -
 
 
 def episode_paths(base: Path) -> list[Path]:
-    return sorted((base / "artifacts" / "script_check" / "episodes").glob("EP*.txt"), key=lambda item: item.name)
+    def episode_key(path: Path) -> tuple[int, str]:
+        match = re.search(r"(\d+)", path.stem)
+        return (int(match.group(1)) if match else 10**9, path.name.upper())
+
+    return sorted((base / "artifacts" / "script_check" / "episodes").glob("EP*.txt"), key=episode_key)
+
+
+def normalize_story_arcs(story_arcs: list[dict[str, Any]], episode_ids: list[str]) -> list[dict[str, Any]]:
+    canonical = [str(episode_id).upper() for episode_id in episode_ids]
+    positions = {episode_id: index for index, episode_id in enumerate(canonical)}
+    normalized: list[dict[str, Any]] = []
+    for row in story_arcs:
+        ids = [str(value).upper() for value in row.get("episode_ids") or []]
+        ids.sort(key=lambda episode_id: (positions.get(episode_id, len(canonical)), episode_id))
+        normalized.append({
+            "title": str(row.get("title") or "").strip(),
+            "episode_ids": ids,
+            "synopsis": str(row.get("synopsis") or "").strip(),
+        })
+    normalized.sort(key=lambda row: min((positions.get(value, len(canonical)) for value in row["episode_ids"]), default=len(canonical)))
+    for index, row in enumerate(normalized, start=1):
+        row["arc_id"] = f"ARC{index:02d}"
+    return normalized
 
 
 def normalized_scene_manifest(base: Path, episode_ids: list[str] | None = None) -> list[dict[str, Any]]:
@@ -531,7 +496,12 @@ def materialize_stage(base: Path, stage: str, candidate_path: Path, run_id: str,
     if not isinstance(candidate, dict):
         raise ValueError("候选产物不存在或格式无效。")
     target = stage_artifact_path(base, stage)
-    if stage in {"series-screenplay", "series-direction", "series-art"}:
+    if stage == "series-screenplay":
+        if candidate.get("artifact_type") == "incremental_candidate":
+            write_json(target, materialize_series_update(stage, read_json(target, None), candidate))
+        else:
+            write_json(target, {key: value for key, value in candidate.items() if key != "artifact_type"})
+    elif stage in {"series-direction", "series-art"}:
         if candidate.get("artifact_type") == "update_candidate":
             write_json(target, materialize_series_update(stage, read_json(target, None), candidate))
         else:
@@ -571,31 +541,16 @@ def materialize_series_update(stage: str, current: dict[str, Any] | None, update
     if not isinstance(current, dict):
         raise ValueError("增量更新缺少当前正式产物。")
     result = json.loads(json.dumps(current, ensure_ascii=False))
-    result.setdefault("source_history", []).append(json.loads(json.dumps(update["current_source"], ensure_ascii=False)))
     if stage == "series-screenplay":
-        if update.get("conflicts_with_prior"):
-            raise ValueError("前情阻断冲突尚未解决，不能写入正式剧本分析。")
-        analysis = result["series_analysis"]
-        for field, change in (update.get("series_analysis_updates") or {}).items():
-            analysis[field] = json.loads(json.dumps(change.get("proposed_items") if field == "themes" else change.get("proposed_content"), ensure_ascii=False))
-        rules = {str(row.get("name") or ""): row for row in analysis.get("world_rules") or []}
-        for change in update.get("world_rule_updates") or []:
-            rules[str(change["rule_name"])] = json.loads(json.dumps(change["proposed_rule"], ensure_ascii=False))
-        analysis["world_rules"] = list(rules.values())
-        characters = {str(row.get("name") or ""): row for row in analysis.get("characters") or []}
-        for change in update.get("character_updates") or []:
-            characters[str(change["character_name"])] = json.loads(json.dumps(change["proposed_character"], ensure_ascii=False))
-        analysis["characters"] = list(characters.values())
-        result["episode_summaries"].extend(json.loads(json.dumps(update.get("episode_summaries") or [], ensure_ascii=False)))
-        result["chapters"].extend(json.loads(json.dumps(update.get("chapter_additions") or [], ensure_ascii=False)))
-        existing_issues = list(result.get("issues") or [])
-        known_issues = {json.dumps(row, ensure_ascii=False, sort_keys=True) for row in existing_issues}
-        for issue in update.get("issues") or []:
-            key = json.dumps(issue, ensure_ascii=False, sort_keys=True)
-            if key not in known_issues:
-                existing_issues.append(json.loads(json.dumps(issue, ensure_ascii=False)))
-                known_issues.add(key)
-        result["issues"] = existing_issues
+        summaries = {str(row.get("episode_id") or "").upper(): row for row in result.get("episode_summaries") or []}
+        for row in update.get("episode_summaries") or []:
+            summaries[str(row.get("episode_id") or "").upper()] = json.loads(json.dumps(row, ensure_ascii=False))
+        return {
+            "schema_version": "series-screenplay-analysis/v2",
+            "series_analysis": json.loads(json.dumps(update["series_analysis"], ensure_ascii=False)),
+            "episode_summaries": list(summaries.values()),
+            "story_arcs": json.loads(json.dumps(update["story_arcs"], ensure_ascii=False)),
+        }
     elif stage == "series-direction":
         if update.get("direction_brief_update"):
             result["direction_brief"] = update["direction_brief_update"]["proposed_content"]
@@ -729,7 +684,7 @@ def build_series_state(base: Path, runs: list[dict[str, Any]]) -> dict[str, Any]
     screenplay_analysis = read_json(artifact_path(base, "screenplay-analysis"), {})
     asset_catalog = read_json(artifact_path(base, "asset-catalog"), {})
     continuity_sheet = read_json(artifact_path(base, "continuity-sheet"), {})
-    chapters = screenplay_analysis.get("chapters") if isinstance(screenplay_analysis, dict) else None
+    chapters = screenplay_analysis.get("story_arcs") if isinstance(screenplay_analysis, dict) else None
     catalog_assets = asset_catalog.get("assets") if isinstance(asset_catalog, dict) else None
     scenes = continuity_sheet.get("scenes") if isinstance(continuity_sheet, dict) else None
     formal_asset_count = 0

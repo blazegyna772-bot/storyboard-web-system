@@ -108,6 +108,7 @@ export interface AgentChatMessage {
   messageId: string;
   role: "user" | "assistant";
   content: string;
+  appliedUpdates?: string[];
   createdAt: string;
 }
 
@@ -140,9 +141,7 @@ export interface AgentRunRecord {
   baseArtifact?: string;
   seriesCohortId?: string;
   instruction: string;
-  parameters?: {
-    chapterMinChars?: number;
-  };
+  parameters?: Record<string, unknown>;
   model: string;
   context: { sources: Array<{ path: string; sha256: string; sizeBytes: number }> };
   events: Array<{ time: string; kind: string; message: string }>;
@@ -231,6 +230,13 @@ export function loadSeriesFormalArtifact<T extends Record<string, unknown>>(proj
   return backendRequest<T>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/series-artifacts/${artifactName}`);
 }
 
+export function saveSeriesScreenplayAnalysis<T extends Record<string, unknown>>(projectId: string, artifact: T) {
+  return backendRequest<T>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/series-artifacts/screenplay-analysis`, {
+    method: "PUT",
+    body: JSON.stringify({ artifact }),
+  });
+}
+
 export function listAgentRuns(projectId: string, stage = "") {
   const query = stage ? `?stage=${encodeURIComponent(stage)}` : "";
   return backendRequest<{ runs: AgentRunRecord[] }>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/runs${query}`);
@@ -240,7 +246,7 @@ export function loadAgentRun(projectId: string, stage: AgentRunStage, runId: str
   return backendRequest<AgentRunRecord>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/runs/${stage}/${encodeURIComponent(runId)}`);
 }
 
-export function createAgentRun(projectId: string, input: { stage: AgentRunStage; episodeId: string; panelId?: string; instruction?: string; model?: string; chapterMinChars?: number; baseRunId?: string }) {
+export function createAgentRun(projectId: string, input: { stage: AgentRunStage; episodeId: string; panelId?: string; instruction?: string; model?: string; baseRunId?: string }) {
   return backendRequest<AgentRunRecord>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/runs`, {
     method: "POST",
     body: JSON.stringify(input),
