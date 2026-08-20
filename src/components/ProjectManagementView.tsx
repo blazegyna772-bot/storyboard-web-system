@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
-  Clock,
   Edit3,
   Film,
   FileText,
@@ -15,7 +14,6 @@ import {
   Plus,
   RefreshCcw,
   Search,
-  Tag,
   Trash2,
   X,
 } from "lucide-react";
@@ -220,25 +218,17 @@ export function ProjectManagementView({
             {isEditingOptions ? (
               <div className="project-options-grid">
                 <label>
-                  题材
-                  <input value={options.genreProfile} onChange={(event) => onOptionsChange({ ...options, genreProfile: event.target.value })} />
-                </label>
-                <label>
-                  导演风格
-                  <input value={options.directorProfile} onChange={(event) => onOptionsChange({ ...options, directorProfile: event.target.value })} />
-                </label>
-                <label>
-                  种类
+                  内容形态
                   <select value={options.contentType} onChange={(event) => onOptionsChange({ ...options, contentType: event.target.value })}>
                     <option value="电影">电影</option>
                     <option value="短剧">短剧</option>
-                    <option value="中剧">中剧</option>
+                    <option value="剧集">剧集</option>
                     <option value="短片">短片</option>
                     <option value="广告">广告</option>
                   </select>
                 </label>
                 <label>
-                  画幅
+                  成片画幅
                   <select value={options.aspectRatio} onChange={(event) => onOptionsChange({ ...options, aspectRatio: event.target.value })}>
                     <option value="9:16">9:16 竖屏</option>
                     <option value="16:9">16:9 横屏</option>
@@ -247,43 +237,18 @@ export function ProjectManagementView({
                     <option value="2.39:1">2.39:1 宽银幕</option>
                   </select>
                 </label>
-                <label>
-                  Panel 目标时长上限
-                  <input
-                    type="number"
-                    min="3"
-                    max="60"
-                    value={options.targetShotSeconds}
-                    onChange={(event) => onOptionsChange({ ...options, targetShotSeconds: Number(event.target.value) })}
-                  />
-                </label>
               </div>
             ) : (
               <div className="project-options-summary">
                 <div>
-                  <Tag size={17} />
-                  <span>题材</span>
-                  <strong>{options.genreProfile || "-"}</strong>
-                </div>
-                <div>
-                  <Edit3 size={17} />
-                  <span>导演风格</span>
-                  <strong>{options.directorProfile || "-"}</strong>
-                </div>
-                <div>
                   <ClipboardList size={17} />
-                  <span>种类</span>
+                  <span>内容形态</span>
                   <strong>{options.contentType || "-"}</strong>
                 </div>
                 <div>
                   <Monitor size={17} />
-                  <span>画幅</span>
+                  <span>成片画幅</span>
                   <strong>{options.aspectRatio || "-"}</strong>
-                </div>
-                <div>
-                  <Clock size={17} />
-                  <span>Panel 目标时长上限</span>
-                  <strong>{options.targetShotSeconds}</strong>
                 </div>
               </div>
             )}
@@ -327,7 +292,7 @@ export function ProjectManagementView({
                   <option value="all">全部</option>
                   <option value="短剧">短剧</option>
                   <option value="电影">电影</option>
-                  <option value="中剧">中剧</option>
+                  <option value="剧集">剧集</option>
                   <option value="短片">短片</option>
                   <option value="广告">广告</option>
                 </select>
@@ -538,12 +503,12 @@ export function ProjectNameDialog({
   defaultName: string;
   onChange: (value: string) => void;
   onCancel: () => void;
-  onConfirm: (options: { contentLanguage: string; aspectRatio: string; scriptPreparationMode: "production_ready"; visualStandard: Exclude<VisualStandard, ""> }) => void;
+  onConfirm: (options: { contentLanguage: string; contentType: string; aspectRatio: string; visualStandard: Exclude<VisualStandard, ""> }) => void;
 }) {
   const [contentLanguage, setContentLanguage] = useState("zh-CN");
+  const [contentType, setContentType] = useState("短剧");
   const [aspectRatio, setAspectRatio] = useState("9:16");
   const [visualStandard, setVisualStandard] = useState<VisualStandard>("");
-  const scriptPreparationMode = "production_ready" as const;
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="创建全集项目">
       <article className="modal-panel create-series-modal">
@@ -563,12 +528,13 @@ export function ProjectNameDialog({
           <div className="create-series-form">
             <label>项目名称<input value={value} onChange={(event) => onChange(event.target.value)} placeholder={`默认：${defaultName}`} autoFocus /></label>
             <div className="create-series-callout"><strong>AI 导演台本 · 原稿直用</strong><span>导入后默认跳过 LLM 格式校检；完成分集确认即可进入全集分析。格式校检仍可按需单独启动。</span></div>
-            <label>项目语言<select value={contentLanguage} onChange={(event) => setContentLanguage(event.target.value)}><option value="zh-CN">中文</option><option value="en-US">英文</option></select></label>
+            <label>产物语言<select value={contentLanguage} onChange={(event) => setContentLanguage(event.target.value)}><option value="zh-CN">中文</option><option value="en-US">英文</option></select></label>
+            <label>内容形态<select value={contentType} onChange={(event) => setContentType(event.target.value)}><option value="短剧">短剧</option><option value="剧集">剧集</option><option value="电影">电影</option><option value="短片">短片</option><option value="广告">广告</option></select></label>
             <label>画面比例<select value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value)}><option value="9:16">9:16 竖屏</option><option value="16:9">16:9 横屏</option><option value="1:1">1:1 方形</option></select></label>
             <label>项目视觉制式<select value={visualStandard} onChange={(event) => setVisualStandard(event.target.value as VisualStandard)}><option value="">请选择</option>{VISUAL_STANDARD_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
           </div>
         </div>
-        <div className="modal-actions"><button onClick={onCancel}>取消</button><button className="primary-button" disabled={!visualStandard} onClick={() => visualStandard && onConfirm({ contentLanguage, aspectRatio, scriptPreparationMode, visualStandard })}><CheckCircle2 size={16} />开始创建</button></div>
+        <div className="modal-actions"><button onClick={onCancel}>取消</button><button className="primary-button" disabled={!visualStandard} onClick={() => visualStandard && onConfirm({ contentLanguage, contentType, aspectRatio, visualStandard })}><CheckCircle2 size={16} />开始创建</button></div>
       </article>
     </div>
   );

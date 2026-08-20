@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { toBackendAssetImageUrl } from "../lib/assetApi";
 import type { StoryboardProject } from "../lib/projectStore";
-import { VISUAL_STANDARD_OPTIONS, visualStandardLabel, type VisualStandard } from "../lib/storyboard";
+import { VISUAL_STANDARD_OPTIONS, visualStandardLabel, type AnalysisOptions, type VisualStandard } from "../lib/storyboard";
 
 export function ProjectCenterView({
   projects,
@@ -28,7 +28,7 @@ export function ProjectCenterView({
   onOpenProject,
   onRequestDeleteProject,
   onUpdateProjectCover,
-  onUpdateVisualStandard,
+  onUpdateProjectOptions,
 }: {
   projects: StoryboardProject[];
   activeProjectId: string;
@@ -36,7 +36,7 @@ export function ProjectCenterView({
   onOpenProject: (projectId: string) => void;
   onRequestDeleteProject: (project: StoryboardProject) => void;
   onUpdateProjectCover: (projectId: string, file: File) => void;
-  onUpdateVisualStandard: (projectId: string, visualStandard: Exclude<VisualStandard, "">) => void;
+  onUpdateProjectOptions: (projectId: string, options: AnalysisOptions) => void;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"updated" | "created" | "name">("updated");
@@ -124,7 +124,7 @@ export function ProjectCenterView({
             onOpen={() => selectedProject && onOpenProject(selectedProject.projectId)}
             onDelete={() => selectedProject && onRequestDeleteProject(selectedProject)}
             onUpdateCover={(file) => selectedProject && onUpdateProjectCover(selectedProject.projectId, file)}
-            onUpdateVisualStandard={(value) => selectedProject && onUpdateVisualStandard(selectedProject.projectId, value)}
+            onUpdateProjectOptions={(options) => selectedProject && onUpdateProjectOptions(selectedProject.projectId, options)}
           />
         </div>
       </section>
@@ -181,13 +181,12 @@ function ProjectCover({ project, large = false }: { project: StoryboardProject; 
   );
 }
 
-function ProjectDetailPanel({ project, onOpen, onDelete, onUpdateCover, onUpdateVisualStandard }: { project: StoryboardProject | null; onOpen: () => void; onDelete: () => void; onUpdateCover: (file: File) => void; onUpdateVisualStandard: (value: Exclude<VisualStandard, "">) => void }) {
+function ProjectDetailPanel({ project, onOpen, onDelete, onUpdateCover, onUpdateProjectOptions }: { project: StoryboardProject | null; onOpen: () => void; onDelete: () => void; onUpdateCover: (file: File) => void; onUpdateProjectOptions: (options: AnalysisOptions) => void }) {
   const fileInput = useRef<HTMLInputElement | null>(null);
   if (!project) return <aside className="project-detail-panel empty"><FolderKanban size={30} /><strong>选择一个项目</strong><span>在左侧查看项目详情。</span></aside>;
   const stats = projectStats(project);
   const state = projectState(project, stats.assetCount);
-  const language = project.options.contentLanguage === "en-US" ? "英文" : "中文";
-  const preparation = project.options.scriptPreparationMode === "production_ready" ? "AI 导演台本" : project.options.scriptPreparationMode === "production_enrichment" ? "制作信息待补全" : "剧本结构待改造";
+  const updateOption = <Key extends keyof AnalysisOptions,>(key: Key, value: AnalysisOptions[Key]) => onUpdateProjectOptions({ ...project.options, [key]: value });
   return (
     <aside className="project-detail-panel" aria-label="项目详情">
       <header><strong>项目详情</strong><span>{formatRelativeTime(project.updatedAt)}</span></header>
@@ -198,7 +197,12 @@ function ProjectDetailPanel({ project, onOpen, onDelete, onUpdateCover, onUpdate
           <div><strong>{project.name}</strong><span>{state.label}</span></div>
         </div>
         <button className="primary-button project-open-button" onClick={onOpen}>进入项目</button>
-        <section className="project-detail-section"><h3>项目基准</h3><dl><div><dt><Languages size={15} />语言</dt><dd>{language}</dd></div><div><dt><Monitor size={15} />画面比例</dt><dd>{project.options.aspectRatio}</dd></div><div><dt><Film size={15} />视觉制式</dt><dd><select aria-label="项目视觉制式" value={project.options.visualStandard} onChange={(event) => event.target.value && onUpdateVisualStandard(event.target.value as Exclude<VisualStandard, "">)}><option value="">未设置</option>{VISUAL_STANDARD_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></dd></div><div><dt><Film size={15} />剧本场景</dt><dd>{preparation}</dd></div></dl>{!project.options.visualStandard && <p>进入美术与资产设计前，请选择项目视觉制式。</p>}{project.options.visualStandard && <p>当前：{visualStandardLabel(project.options.visualStandard)}。修改仅影响后续任务，已有产物继续可用。</p>}</section>
+        <section className="project-detail-section project-settings"><h3>项目设置</h3><dl>
+          <div><dt><Languages size={15} />产物语言</dt><dd><select aria-label="产物语言" value={project.options.contentLanguage} onChange={(event) => updateOption("contentLanguage", event.target.value)}><option value="zh-CN">中文</option><option value="en-US">英文</option></select></dd></div>
+          <div><dt><Film size={15} />内容形态</dt><dd><select aria-label="内容形态" value={project.options.contentType} onChange={(event) => updateOption("contentType", event.target.value)}><option value="短剧">短剧</option><option value="剧集">剧集</option><option value="电影">电影</option><option value="短片">短片</option><option value="广告">广告</option></select></dd></div>
+          <div><dt><Monitor size={15} />成片画幅</dt><dd><select aria-label="成片画幅" value={project.options.aspectRatio} onChange={(event) => updateOption("aspectRatio", event.target.value)}><option value="9:16">9:16 竖屏</option><option value="16:9">16:9 横屏</option><option value="1:1">1:1 方形</option><option value="4:3">4:3</option><option value="2.39:1">2.39:1 宽银幕</option></select></dd></div>
+          <div><dt><Film size={15} />视觉制式</dt><dd><select aria-label="项目视觉制式" value={project.options.visualStandard} onChange={(event) => event.target.value && updateOption("visualStandard", event.target.value as Exclude<VisualStandard, "">)}><option value="">未设置</option>{VISUAL_STANDARD_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></dd></div>
+        </dl>{!project.options.visualStandard && <p>进入美术与资产设计前，请选择项目视觉制式。</p>}{project.options.visualStandard && <p>{visualStandardLabel(project.options.visualStandard)}。设置变更只提示受影响的后续阶段，不使已有产物失效。</p>}</section>
         <section className="project-detail-section"><h3>生产概况</h3><dl><div><dt>集数</dt><dd>{stats.episodeCount}</dd></div><div><dt>资产</dt><dd>{stats.assetCount}</dd></div><div><dt>下一步</dt><dd>{state.next}</dd></div><div><dt>最近更新</dt><dd>{new Date(project.updatedAt).toLocaleString("zh-CN", { hour12: false })}</dd></div></dl></section>
         <section className="project-detail-section secondary"><h3>工程信息</h3><p>{project.folderName || project.name}</p><p>{project.projectId}</p></section>
       </div>

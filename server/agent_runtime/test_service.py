@@ -364,12 +364,16 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertEqual(detail["runtimeSecurity"]["agentTools"], "series-context-mcp")
             self.assertEqual(detail["parameters"], {})
             self.assertIn('"current_episode_ids": [', detail["prompt"])
+            self.assertEqual(detail["context"]["professionalTask"]["output_language"], "zh-CN")
             self.assertNotIn('"task_id":', detail["prompt"])
             task_schema_path = Path(__file__).resolve().parents[2] / "production-system" / "skills" / "screenplay-analysis" / "references" / "screenplay-analysis-task.schema.json"
             task_schema = json.loads(task_schema_path.read_text(encoding="utf-8"))
             self.assertEqual(list(Draft202012Validator(task_schema).iter_errors(detail["context"]["professionalTask"])), [])
             locked_script = base / "artifacts" / "agent_runs" / "series-screenplay" / run["runId"] / "workspace" / "artifacts" / "script_check" / "episodes" / "EP01.txt"
             self.assertTrue(locked_script.is_file())
+            locked_project = base / "artifacts" / "agent_runs" / "series-screenplay" / run["runId"] / "workspace" / "project.json"
+            self.assertFalse(locked_project.exists())
+            self.assertNotIn("project.json", [row["path"] for row in detail["context"]["sources"]])
 
     def test_candidate_revision_locks_previous_candidate_and_requires_instruction(self):
         with TemporaryDirectory() as temporary:
@@ -389,6 +393,9 @@ class AgentRuntimeTests(unittest.TestCase):
 
             self.assertEqual(detail["runMode"], "candidate_revision")
             self.assertEqual(detail["baseRunId"], original["runId"])
+            self.assertEqual(detail["context"]["professionalTask"]["mode"], "revision")
+            self.assertEqual(detail["context"]["professionalTask"]["prior_analysis_ref"], "artifacts/series/revision-base.json")
+            self.assertEqual(detail["context"]["professionalTask"]["project_requirements"], "修正故事概要")
             self.assertTrue((base / "artifacts" / "agent_runs" / "series-screenplay" / revision["runId"] / "workspace" / "artifacts" / "series" / "revision-base.json").is_file())
             self.assertIn("read_series_artifact` 读取 `revision-base", detail["prompt"])
             self.assertIn("不得为了处理不同字段反复整份读取", detail["prompt"])
@@ -405,6 +412,9 @@ class AgentRuntimeTests(unittest.TestCase):
 
             self.assertEqual(detail["runMode"], "formal_revision")
             self.assertEqual(detail["baseArtifact"], "screenplay-analysis")
+            self.assertEqual(detail["context"]["professionalTask"]["mode"], "revision")
+            self.assertEqual(detail["context"]["professionalTask"]["prior_analysis_ref"], "artifacts/series/screenplay-analysis.json")
+            self.assertEqual(detail["context"]["professionalTask"]["project_requirements"], "把题材标签改为古装奇幻")
             self.assertIn("read_series_artifact` 读取 `screenplay-analysis", detail["prompt"])
 
     def test_agent_environment_uses_minimal_codex_home_and_only_provider_key(self):

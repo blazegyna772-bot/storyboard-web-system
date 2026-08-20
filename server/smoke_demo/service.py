@@ -89,13 +89,10 @@ def create_smoke_demo(root: Path, include_test_videos: bool = True) -> dict[str,
         return {"created": False, "project": read_project(root, SMOKE_PROJECT_ID, include_script=True).model_dump(), "message": "试跑项目已经存在，未覆盖任何数据。"}
 
     project = create_project_record(SMOKE_PROJECT_NAME, {
-        "genreProfile": "古装奇幻短剧",
-        "directorProfile": "强冲突、清晰空间、表演连续",
-        "targetShotSeconds": 12,
         "aspectRatio": "9:16",
         "contentType": "短剧",
+        "contentLanguage": "zh-CN",
         "visualStandard": "3d_guoman",
-        "smokeDemo": True,
     })
     project.projectId = SMOKE_PROJECT_ID
     project.folderName = SMOKE_PROJECT_NAME

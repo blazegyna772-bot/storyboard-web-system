@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from server.core.config import APP_CONFIG_FILE, default_project_root_dir
-from server.projects.models import BackendRoot, RootState, StoryboardProject
+from server.projects.models import AnalysisOptions, BackendRoot, RootState, StoryboardProject
 from server.projects.visual_standard import visual_standard_config
 from server.storage.json_io import read_json, write_json
 
@@ -106,11 +106,19 @@ def empty_analysis(options: dict[str, Any] | None) -> dict[str, Any]:
     return {"totalCharacters": 0, "options": options or {}, "episodes": [], "warnings": []}
 
 
+def normalize_project_options(options: dict[str, Any] | None) -> dict[str, Any]:
+    raw = dict(options or {})
+    if raw.get("contentType") == "中剧":
+        raw["contentType"] = "剧集"
+    return AnalysisOptions.model_validate(raw).model_dump()
+
+
 def create_project_record(name: str, options: dict[str, Any] | None) -> StoryboardProject:
     safe_name = name.strip() or default_project_name()
-    normalized_options = dict(options or {})
-    if not visual_standard_config(str(normalized_options.get("visualStandard") or ""))["id"]:
+    raw_options = options or {}
+    if not visual_standard_config(str(raw_options.get("visualStandard") or ""))["id"]:
         raise ValueError("创建项目时必须选择项目视觉制式。")
+    normalized_options = normalize_project_options(raw_options)
     now = now_iso()
     return StoryboardProject(
         projectId=create_project_id(),
@@ -138,9 +146,11 @@ def normalize_episode_text(value: str) -> str:
 
 
 def write_project(root_path: Path, project: StoryboardProject) -> StoryboardProject:
-    visual_standard = str(project.options.get("visualStandard") or "") if isinstance(project.options, dict) else ""
+    raw_options = project.options or {}
+    visual_standard = str(raw_options.get("visualStandard") or "") if isinstance(raw_options, dict) else ""
     if visual_standard and not visual_standard_config(visual_standard)["id"]:
         raise ValueError("项目视觉制式无效。")
+    project.options = normalize_project_options(raw_options)
     folder_name = safe_folder_name(project.folderName or project.name)
     project.folderName = folder_name
     if not project.createdAt:
@@ -248,9 +258,9 @@ def read_project_by_folder(root_path: Path, folder_name: str, include_script: bo
     manifest.setdefault("owner", "")
     manifest.setdefault("status", "制作中")
     manifest.setdefault("coverImage", "")
+    manifest["options"] = normalize_project_options(manifest.get("options"))
     manifest["analysis"] = read_project_analysis(base, manifest.get("options")) if include_script else empty_analysis(manifest.get("options"))
     manifest["stats"] = build_project_stats(base)
-    manifest.setdefault("options", {})
     return StoryboardProject(**manifest)
 
 

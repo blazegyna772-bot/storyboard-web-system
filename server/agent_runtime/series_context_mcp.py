@@ -54,30 +54,37 @@ def read_json(path: Path, fallback: Any) -> Any:
 
 
 def series_manifest(root: Path) -> dict[str, Any]:
-    project = read_json(safe_path(root, Path("project.json")), {})
+    stage = os.environ.get("STORYBOARD_AGENT_STAGE", "")
+    project = read_json(safe_path(root, Path("project.json")), {}) if stage != "series-screenplay" else {}
     episodes = []
     episode_dir = safe_path(root, EPISODE_ROOT)
     for path in sorted(episode_dir.glob("EP*.txt"), key=lambda item: item.name):
-        text = path.read_text(encoding="utf-8", errors="replace")
-        episodes.append({
+        row: dict[str, Any] = {
             "episodeId": path.stem.upper(),
-            "characters": len(text),
-            "lines": len(text.splitlines()),
-            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "sourceRef": f"artifacts/script_check/episodes/{path.name}",
-        })
-    return {
-        "stage": os.environ.get("STORYBOARD_AGENT_STAGE", ""),
-        "project": {
+        }
+        if stage != "series-screenplay":
+            text = path.read_text(encoding="utf-8", errors="replace")
+            row.update({
+                "characters": len(text),
+                "lines": len(text.splitlines()),
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            })
+        episodes.append(row)
+    manifest: dict[str, Any] = {
+        "stage": stage,
+        "episodeCount": len(episodes),
+        "episodes": episodes,
+    }
+    if stage != "series-screenplay":
+        manifest["project"] = {
             "projectId": project.get("projectId", ""),
             "seriesTitle": project.get("name", ""),
             "parameters": project.get("options", {}),
-        },
-        "episodeCount": len(episodes),
-        "episodes": episodes,
-        "formalArtifacts": {name: safe_path(root, path).is_file() for name, path in ARTIFACT_PATHS.items()},
-        "sceneManifest": normalized_scene_manifest(root),
-    }
+        }
+        manifest["formalArtifacts"] = {name: safe_path(root, path).is_file() for name, path in ARTIFACT_PATHS.items()}
+        manifest["sceneManifest"] = normalized_scene_manifest(root)
+    return manifest
 
 
 def normalized_scene_manifest(root: Path) -> list[dict[str, Any]]:
@@ -211,7 +218,7 @@ def scene_units(root: Path, arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 @server.tool(
-    description="列出锁定项目、项目参数、全部分集长度与哈希，以及已有正式全集产物；需要剧本原文的阶段先调用。",
+    description="列出当前阶段允许读取的锁定输入索引。剧本分析只返回集号顺序与正文路径；其他阶段按职责返回项目参数、来源摘要及正式产物状态。",
     annotations=READ_ONLY_TOOL,
     structured_output=True,
 )

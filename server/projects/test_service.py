@@ -18,6 +18,33 @@ class ProjectSummaryTests(unittest.TestCase):
         project = create_project_record("测试项目", {"visualStandard": "3d_guoman"})
         self.assertEqual(project.options["visualStandard"], "3d_guoman")
 
+    def test_project_options_keep_only_confirmed_project_settings(self):
+        project = create_project_record("测试项目", {
+            "contentLanguage": "en-US",
+            "contentType": "电影",
+            "aspectRatio": "2.39:1",
+            "visualStandard": "live_action",
+            "genreProfile": "旧题材占位",
+            "directorProfile": "旧导演占位",
+            "targetShotSeconds": 8,
+            "scriptPreparationMode": "production_ready",
+        })
+
+        self.assertEqual(project.options, {
+            "aspectRatio": "2.39:1",
+            "contentType": "电影",
+            "contentLanguage": "en-US",
+            "visualStandard": "live_action",
+        })
+
+    def test_legacy_mid_length_content_type_is_normalized(self):
+        project = create_project_record("测试项目", {
+            "contentType": "中剧",
+            "visualStandard": "3d_guoman",
+        })
+
+        self.assertEqual(project.options["contentType"], "剧集")
+
     def test_existing_project_may_omit_visual_standard_but_invalid_value_is_rejected(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -214,6 +241,43 @@ class ProjectSummaryTests(unittest.TestCase):
 
             self.assertTrue((checked_dir / "result.json").exists())
             self.assertEqual((checked_dir / "episodes" / "EP01.txt").read_text(encoding="utf-8"), "正式第一集")
+
+    def test_project_settings_are_persisted_without_touching_checked_script(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            project = StoryboardProject(
+                projectId="PRJ-SETTINGS",
+                name="项目设置",
+                folderName="project-settings",
+                updatedAt="2026-07-25T00:00:00+08:00",
+                options={
+                    "contentLanguage": "zh-CN",
+                    "contentType": "短剧",
+                    "aspectRatio": "9:16",
+                    "visualStandard": "3d_guoman",
+                },
+                analysis={"episodes": [{"episodeId": "EP01", "sourceText": "第1集\n正文"}]},
+            )
+            write_project(root, project)
+            checked_dir = root / "project-settings" / "artifacts" / "script_check"
+            (checked_dir / "episodes").mkdir(parents=True)
+            (checked_dir / "episodes" / "EP01.txt").write_text("正式第一集", encoding="utf-8")
+            write_json(checked_dir / "result.json", {"episodes": []})
+
+            project.options.update({
+                "contentLanguage": "en-US",
+                "contentType": "电影",
+                "aspectRatio": "2.39:1",
+                "visualStandard": "live_action",
+            })
+            write_project(root, project)
+            manifest = read_json(root / "project-settings" / "project.json", {})
+
+            self.assertEqual(manifest["options"]["contentLanguage"], "en-US")
+            self.assertEqual(manifest["options"]["contentType"], "电影")
+            self.assertEqual(manifest["options"]["aspectRatio"], "2.39:1")
+            self.assertEqual(manifest["options"]["visualStandard"], "live_action")
+            self.assertTrue((checked_dir / "result.json").exists())
 
     def test_duplicate_episode_ids_are_rejected_before_storage(self):
         with tempfile.TemporaryDirectory() as temp_dir:

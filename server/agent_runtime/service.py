@@ -376,12 +376,20 @@ def remove_schema_properties(schema: Any, names: set[str]) -> None:
 def screenplay_task_payload(context: dict[str, Any], instruction: str, parameters: dict[str, Any]) -> dict[str, Any]:
     scope = context.get("scope") if isinstance(context.get("scope"), dict) else {}
     revision = context.get("revision") if isinstance(context.get("revision"), dict) else {}
-    mode = "incremental" if revision.get("mode") == "incremental" else "initial"
+    revision_mode = str(revision.get("mode") or "initial")
+    mode = "incremental" if revision_mode == "incremental" else "revision" if revision_mode in {"formal_revision", "candidate_revision"} else "initial"
+    base_artifact = str(revision.get("baseArtifact") or "")
+    prior_analysis_ref = ""
+    if mode == "incremental" or base_artifact == "screenplay-analysis":
+        prior_analysis_ref = "artifacts/series/screenplay-analysis.json"
+    elif base_artifact == "revision-base":
+        prior_analysis_ref = "artifacts/series/revision-base.json"
     return {
         "mode": mode,
         "current_episode_ids": list(scope.get("taskEpisodeIds") or []),
-        "prior_episode_ids": list(scope.get("priorEpisodeIds") or []) if mode == "incremental" else [],
-        "prior_analysis_ref": "artifacts/series/screenplay-analysis.json" if mode == "incremental" else "",
+        "prior_episode_ids": list(scope.get("priorEpisodeIds") or []) if mode in {"incremental", "revision"} else [],
+        "prior_analysis_ref": prior_analysis_ref,
+        "output_language": str(context.get("projectLanguage") or "zh-CN"),
         "project_requirements": instruction,
     }
 
@@ -758,6 +766,8 @@ def create_agent_run(
     project = read_json(base / "project.json", {})
     context["projectId"] = project_id
     context["projectTitle"] = str(project.get("name") or project.get("title") or project_id)
+    if stage == "series-screenplay":
+        context["projectLanguage"] = str((project.get("options") or {}).get("contentLanguage") or "zh-CN")
     if stage == "series-art":
         context["visualStandard"] = visual_standard_config(str((project.get("options") or {}).get("visualStandard") or ""))
     locked_workspace = write_locked_workspace(directory, base, context)

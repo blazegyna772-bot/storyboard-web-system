@@ -17,16 +17,12 @@ class RootState(BaseModel):
 
 
 class AnalysisOptions(BaseModel):
-    genreProfile: str = ""
-    directorProfile: str = ""
-    targetShotSeconds: int = 15
-    aspectRatio: str = "9:16"
-    contentType: str = "短剧"
-    contentLanguage: str = "zh-CN"
-    scriptPreparationMode: str = "production_ready"
+    aspectRatio: Literal["9:16", "16:9", "1:1", "4:3", "2.39:1"] = "9:16"
+    contentType: Literal["短剧", "剧集", "电影", "短片", "广告"] = "短剧"
+    contentLanguage: Literal["zh-CN", "en-US"] = "zh-CN"
     visualStandard: Literal["", "live_action", "3d_guoman", "2d_animation"] = ""
 
-    model_config = {"extra": "allow"}
+    model_config = {"extra": "ignore"}
 
 
 class StoryboardProject(BaseModel):

@@ -9454,6 +9454,7 @@ blockquote {
 .project-detail-section dl > div { min-width: 0; display: grid; grid-template-columns: minmax(110px, auto) minmax(0, 1fr); align-items: start; gap: 12px; }
 .project-detail-section dt { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; }
 .project-detail-section dd { min-width: 0; margin: 0; overflow-wrap: anywhere; color: var(--text-main); font-size: 12px; text-align: right; }
+.project-settings select { height: 32px; padding: 0 8px; font-size: 12px; }
 .project-detail-section.secondary p { margin: 5px 0 0; overflow-wrap: anywhere; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
 
 .danger-quiet-button { min-height: 32px; border-color: transparent; color: var(--text-error); background: transparent; }

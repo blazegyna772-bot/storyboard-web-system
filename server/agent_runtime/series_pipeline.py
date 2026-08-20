@@ -546,6 +546,11 @@ def resolve_stage_sources(base: Path, stage: str, task_episode_ids: list[str] | 
         if current.is_file():
             candidates.append(current)
         return candidates
+    if stage == "series-screenplay":
+        selected = set(str(value).upper() for value in (task_episode_ids or []))
+        task_scripts = [path for path in scripts if not selected or path.stem.upper() in selected]
+        current = stage_artifact_path(base, stage)
+        return [*task_scripts, *([current] if current.is_file() else [])]
     if stage == "series-assets":
         project = read_json(base / "project.json", {})
         if not str((project.get("options") or {}).get("visualStandard") or ""):

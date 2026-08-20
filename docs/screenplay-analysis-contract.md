@@ -15,8 +15,12 @@
 
 - 剧本事实来源：`artifacts/script_check/episodes/EPxx.txt` 中已锁定的当前正式剧本。
 - 补充后续剧本时的前提：当前正式 `artifacts/series/screenplay-analysis.json`。
+- 专业任务输入只包含运行模式、本次分集编号、既有分集编号、既有正式分析引用、正式产物语言和用户本次要求。
+- 项目设置中只有 `contentLanguage` 进入剧本分析，用于确定正式分析使用中文或英文，不参与剧情语义判断。项目名称、视觉制式、画幅、内容形态、生成参数、项目状态和其他正式产物均不进入本阶段。
 - Agent Run 输出先是运行候选；结构和确定性边界通过后，由 App 自动写入同一个正式文件。
 - 正式结果始终只有一份：`artifacts/series/screenplay-analysis.json`。不存在并行的新旧分析真源。
+
+当前 `project.json.options` 只保存四项项目标准：`contentLanguage`（正式产物语言）、`contentType`（内容形态）、`aspectRatio`（成片画幅）和 `visualStandard`（视觉制式）。剧本分析只读取 `contentLanguage`；其余字段由对应生产阶段按需读取。
 
 ## 三、唯一正式结构
 
@@ -78,6 +82,12 @@ Agent 读取当前全部锁定分集，生成完整的 `series_analysis`、覆�
 - Agent 全量重写 `story_arcs`，覆盖当前全部分集。
 - App 按锁定分集顺序规范篇章顺序并重新写入连续 `ARC` 编号。
 - 正式文件被直接替换为合并后的当前结果，不保存新旧比较结构。
+
+### 专项修订
+
+- 输入为当前正式分析或待修订候选，以及用户明确提出的修订意见。
+- Agent 以既有分析为基线，仅在需要核对事实时定向读取相关剧本，返回修订后的完整当前结果。
+- App 继续使用现有正式结构校验并替换基线，不建立差异审核结构。
 
 ## 五、职责分工
 

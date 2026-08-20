@@ -56,6 +56,27 @@ class SeriesContextMcpTests(unittest.TestCase):
             self.assertTrue(manifest["formalArtifacts"]["screenplay-analysis"])
             self.assertEqual(locked["value"]["summary"], "confirmed")
 
+    def test_screenplay_manifest_exposes_only_episode_reading_index(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            episode = root / "artifacts" / "script_check" / "episodes" / "EP01.txt"
+            episode.parent.mkdir(parents=True)
+            episode.write_text("第1集\n正文", encoding="utf-8")
+            write_json(root / "project.json", {
+                "projectId": "P",
+                "name": "不应进入专业输入的项目名",
+                "options": {"visualStandard": "3d_guoman", "aspectRatio": "9:16"},
+            })
+
+            with patch.dict(os.environ, {"STORYBOARD_AGENT_CONTEXT_ROOT": str(root), "STORYBOARD_AGENT_STAGE": "series-screenplay"}):
+                manifest = series_manifest(root)
+
+            self.assertEqual(set(manifest), {"stage", "episodeCount", "episodes"})
+            self.assertEqual(manifest["episodes"], [{
+                "episodeId": "EP01",
+                "sourceRef": "artifacts/script_check/episodes/EP01.txt",
+            }])
+
     def test_rejects_unknown_artifact(self):
         with TemporaryDirectory() as temporary:
             with self.assertRaises(ValueError):

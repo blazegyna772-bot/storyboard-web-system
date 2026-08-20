@@ -11,15 +11,10 @@ export function visualStandardLabel(value: VisualStandard | string) {
 }
 
 export interface AnalysisOptions {
-  genreProfile: string;
-  directorProfile: string;
-  targetShotSeconds: number;
   aspectRatio: string;
   contentType: string;
   contentLanguage: string;
-  scriptPreparationMode: "production_ready" | "production_enrichment" | "structural_rewrite";
   visualStandard: VisualStandard;
-  [key: string]: unknown;
 }
 
 export interface ScriptAnalysis {
