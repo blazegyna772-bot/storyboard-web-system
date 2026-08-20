@@ -15,6 +15,8 @@ Agent 只写 `asset-extraction-candidate.schema.json` 规定的候选，按人�
 
 运行时可在内部日志保存阶段进度，但候选不再要求 Agent 自报读取、复核或完成状态。候选只承载资产语义变化和真正的冲突。
 
+`schema_version`、`project_id`、`mode` 和 `source_context` 由 App 根据锁定任务写入，不由 Agent 生成。
+
 ### 正式资产目录
 
 校验通过且没有阻断冲突后，由程序把候选自动应用到唯一 `asset-catalog.json`。正式目录符合 `asset-catalog.schema.json`，包含三类资产和覆盖历史；不保留未解决冲突。
@@ -39,7 +41,7 @@ Agent 只写 `asset-extraction-candidate.schema.json` 规定的候选，按人�
 - `design_description`：资产设计和图片提示词使用的完整可生产描述；
 - `sources`：支持本版本的事实、推断和美术依据。
 
-人物版本可额外提供 `production_views`，只包含可独立生成或确认的近景选角视图和全身定妆视图。它们属于同一版本，不是新版本。
+人物、场景、道具版本的参考图由用户在 App 中导入和选择，保存在 `reference_images` 与 `selected_reference_image`；Agent 不生成这两个字段。
 
 ## ID 规则
 

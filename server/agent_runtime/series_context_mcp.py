@@ -211,7 +211,7 @@ def scene_units(root: Path, arguments: dict[str, Any]) -> dict[str, Any]:
 
 
 @server.tool(
-    description="列出锁定项目、项目参数、全部分集长度与哈希，以及已有正式全集产物。所有全集任务必须先调用。",
+    description="列出锁定项目、项目参数、全部分集长度与哈希，以及已有正式全集产物；需要剧本原文的阶段先调用。",
     annotations=READ_ONLY_TOOL,
     structured_output=True,
 )

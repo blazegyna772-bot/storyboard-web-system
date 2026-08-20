@@ -32,11 +32,13 @@ from server.agent_runtime.series_pipeline import (
     normalized_scene_manifest,
     resolve_run_scope,
     resolve_stage_sources as resolve_series_stage_sources,
+    source_manifest_digest,
     stage_agent_definition,
     stage_artifact_path,
     stage_schema,
     validate_stage_output,
 )
+from server.projects.visual_standard import visual_standard_config
 from server.storage.json_io import read_json, write_json
 
 
@@ -334,18 +336,41 @@ def series_agent_generation_schema(stage: str, run_mode: str = "initial") -> dic
     """Return the schema for Agent-authored content before App metadata injection."""
     schema_mode = "incremental" if run_mode == "incremental" else "initial"
     formal = stage_schema(stage, schema_mode)
-    if stage != "series-screenplay":
+    if stage not in {"series-screenplay", "series-direction", "series-assets"}:
         return codex_output_schema(formal)
     generation = json.loads(json.dumps(formal, ensure_ascii=False))
-    owned = {"schema_version", "artifact_type"} if schema_mode == "incremental" else {"schema_version"}
+    if stage == "series-assets":
+        owned = {"schema_version", "project_id", "mode", "source_context"}
+    else:
+        owned = {"schema_version", "artifact_type"} if stage == "series-screenplay" and schema_mode == "incremental" else {"schema_version"}
     for name in owned:
         generation.get("properties", {}).pop(name, None)
     generation["required"] = [name for name in generation.get("required", []) if name not in owned]
-    arc_schema = (generation.get("properties", {}).get("story_arcs") or {}).get("items") or {}
-    if isinstance(arc_schema.get("properties"), dict):
-        arc_schema["properties"].pop("arc_id", None)
-        arc_schema["required"] = [name for name in arc_schema.get("required", []) if name != "arc_id"]
+    if stage == "series-assets":
+        remove_schema_properties(generation, {"reference_images", "selected_reference_image"})
+    if stage == "series-screenplay":
+        arc_schema = (generation.get("properties", {}).get("story_arcs") or {}).get("items") or {}
+        if isinstance(arc_schema.get("properties"), dict):
+            arc_schema["properties"].pop("arc_id", None)
+            arc_schema["required"] = [name for name in arc_schema.get("required", []) if name != "arc_id"]
     return codex_output_schema(generation)
+
+
+def remove_schema_properties(schema: Any, names: set[str]) -> None:
+    if isinstance(schema, list):
+        for item in schema:
+            remove_schema_properties(item, names)
+        return
+    if not isinstance(schema, dict):
+        return
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        for name in names:
+            properties.pop(name, None)
+        if isinstance(schema.get("required"), list):
+            schema["required"] = [name for name in schema["required"] if name not in names]
+    for value in schema.values():
+        remove_schema_properties(value, names)
 
 
 def screenplay_task_payload(context: dict[str, Any], instruction: str, parameters: dict[str, Any]) -> dict[str, Any]:
@@ -733,6 +758,8 @@ def create_agent_run(
     project = read_json(base / "project.json", {})
     context["projectId"] = project_id
     context["projectTitle"] = str(project.get("name") or project.get("title") or project_id)
+    if stage == "series-art":
+        context["visualStandard"] = visual_standard_config(str((project.get("options") or {}).get("visualStandard") or ""))
     locked_workspace = write_locked_workspace(directory, base, context)
     if stage == "series-continuity":
         write_json(locked_workspace / "task-scene-manifest.json", {
@@ -764,7 +791,7 @@ def create_agent_run(
         "panelId": panel_id,
         "status": "queued",
         "reviewStatus": "unreviewed",
-        "formalizationMode": "automatic" if stage in SERIES_AGENT_STAGES else "manual",
+        "formalizationMode": "manual" if stage == "series-art" or stage not in SERIES_AGENT_STAGES else "automatic",
         "seriesCohortId": run_id if stage in SERIES_AGENT_STAGES else "",
         "instruction": instruction,
         "runMode": revision["mode"],
@@ -862,7 +889,7 @@ async def execute_agent_run(root_path: Path, project_id: str, stage: str, run_id
         if validation["status"] == "passed" and stage in SERIES_AGENT_STAGES:
             write_json(directory / "candidate-output.json", candidate_output)
             blocking = unresolved_confirmation_conflicts(stage, candidate_output)
-            if not blocking:
+            if not blocking and stage != "series-art":
                 formalized_at = utc_now()
                 materialize_stage(base, stage, directory / "candidate-output.json", run_id, formalized_at)
                 record.update({"reviewStatus": "confirmed", "reviewedAt": formalized_at})
@@ -871,6 +898,8 @@ async def execute_agent_run(root_path: Path, project_id: str, stage: str, run_id
             add_event(record, "error", "输出校验失败，未写入正式产物")
         elif record.get("reviewStatus") == "confirmed":
             add_event(record, "success", "输出校验通过，已自动写入正式产物")
+        elif stage == "series-art" and validation["status"] == "passed":
+            add_event(record, "status", "美术方案候选已生成，等待用户对齐")
         else:
             add_event(record, "status", "存在会显著改变结果的阻断冲突，等待用户决定")
     except asyncio.CancelledError:
@@ -960,6 +989,98 @@ def save_formal_screenplay_analysis(
         "modifiedAt": utc_now(),
         "modifiedBy": modified_by,
     })
+    write_json(meta_path, meta)
+    return normalized
+
+
+def save_formal_project_direction(
+    root_path: Path,
+    project_id: str,
+    artifact: dict[str, Any],
+    modified_by: str = "user",
+) -> dict[str, Any]:
+    base = get_project_base(root_path, project_id)
+    normalized = {
+        "schema_version": "series-project-direction/v2",
+        "direction_brief": str(artifact.get("direction_brief") or "").strip(),
+        "performance_guidance": json.loads(json.dumps(artifact.get("performance_guidance") or [], ensure_ascii=False)),
+    }
+    errors = validate_stage_output(normalized, "series-direction", base, "initial")
+    if errors:
+        raise ValueError("正式导演指导无法保存：" + "；".join(errors))
+    target = stage_artifact_path(base, "series-direction")
+    if not target.is_file():
+        raise FileNotFoundError("全集正式产物尚未生成。")
+    write_json(target, normalized)
+    meta_path = target.with_suffix(".meta.json")
+    meta = read_json(meta_path, {})
+    now = utc_now()
+    meta.update({
+        "schemaVersion": "series-artifact-meta/v1",
+        "stage": "series-direction",
+        "revision": int(meta.get("revision") or 0) + 1,
+        "modifiedAt": now,
+        "modifiedBy": modified_by,
+        "confirmedAt": now,
+    })
+    write_json(meta_path, meta)
+    return normalized
+
+
+def save_formal_project_art_direction(
+    root_path: Path,
+    project_id: str,
+    artifact: dict[str, Any],
+    run_id: str = "",
+    modified_by: str = "user",
+) -> dict[str, Any]:
+    base = get_project_base(root_path, project_id)
+    if not episode_paths(base) or not artifact_path(base, "screenplay-analysis").is_file():
+        raise ValueError("正式全集剧本分析尚未生成。")
+    project = read_json(base / "project.json", {})
+    if not str((project.get("options") or {}).get("visualStandard") or ""):
+        raise ValueError("请先在项目设置中选择项目视觉制式。")
+    normalized = {
+        "schema_version": "series-project-art-direction/v2",
+        "art_direction_brief": str(artifact.get("art_direction_brief") or "").strip(),
+    }
+    errors = validate_stage_output(normalized, "series-art", base, "initial")
+    if errors:
+        raise ValueError("正式项目美术方案无法保存：" + "；".join(errors))
+
+    directory: Path | None = None
+    record: dict[str, Any] | None = None
+    if run_id:
+        directory, record = load_run_record(base, "series-art", run_id)
+        if record.get("status") != "completed":
+            raise ValueError("只有已经完成的美术 Run 才能保存为正式方案。")
+        if read_json(directory / "validation.json", {}).get("status") != "passed":
+            raise ValueError("结构校验未通过的美术 Run 不能保存为正式方案。")
+
+    target = stage_artifact_path(base, "series-art")
+    write_json(target, normalized)
+    now = utc_now()
+    screenplay_path = artifact_path(base, "screenplay-analysis")
+    meta_path = target.with_suffix(".meta.json")
+    meta = read_json(meta_path, {})
+    meta.update({
+        "schemaVersion": "series-artifact-meta/v1",
+        "stage": "series-art",
+        "revision": int(meta.get("revision") or 0) + 1,
+        "modifiedAt": now,
+        "modifiedBy": modified_by,
+        "confirmedAt": now,
+        "sourceManifestDigest": source_manifest_digest(base),
+        "sourceArtifactDigests": {
+            "screenplay-analysis": hashlib.sha256(screenplay_path.read_bytes()).hexdigest(),
+        } if screenplay_path.is_file() else {},
+    })
+    if directory is not None and record is not None:
+        write_json(directory / "candidate-output.json", normalized)
+        record.update({"reviewStatus": "confirmed", "reviewedAt": now})
+        add_event(record, "success", "用户编辑并确认美术方案，已写入正式产物")
+        persist_run(directory, record)
+        meta["candidateRef"] = (directory / "candidate-output.json").relative_to(base).as_posix()
     write_json(meta_path, meta)
     return normalized
 
@@ -1310,7 +1431,7 @@ def result_scenes(candidate: dict[str, Any], key: str) -> list[dict[str, Any]]:
 
 
 def unresolved_confirmation_conflicts(stage: str, candidate: dict[str, Any]) -> list[dict[str, Any]]:
-    if stage in {"series-screenplay", "series-direction", "series-art"}:
+    if stage in {"series-screenplay", "series-art"}:
         rows = candidate.get("conflicts_with_prior") or []
     elif stage in {"series-assets", "series-continuity"}:
         rows = [row for row in candidate.get("conflicts") or [] if row.get("blocking")]
@@ -1504,6 +1625,12 @@ def build_series_agent_prompt(
 11. `get_series_manifest` 返回程序锁定的 `sceneManifest`。必须按该清单不重不漏地处理场次，并调用 `read_scene_units` 获取场内带 `scriptOrder` 的原文单元；不得自行编场号、全局顺序或事件位置。
 """
     screenplay_execution_rules = stage == "series-screenplay"
+    targeted_asset_revision = stage == "series-assets" and revision_mode in {"candidate_revision", "formal_revision"}
+    episode_read_rule = (
+        "调用 `get_series_manifest` 取得锁定项目参数与剧本索引，读取修订基线和正式前情；只在本次修订需要核对具体事实时使用 `search_series_text`，搜索不足再回读相关少量分集。"
+        if targeted_asset_revision
+        else "必须先调用 `get_series_manifest`，再使用 `read_episode_batch` 按顺序覆盖本次锁定任务中的全部分集；首次通读每集一次，不得按资产类别或输出栏目反复重读。增量任务不要求重读全部旧剧本，旧范围以正式前情为准，只有冲突核对时才定向回读。"
+    )
     revision_block = ""
     if revision_mode == "incremental":
         current_artifact = {
@@ -1530,13 +1657,77 @@ def build_series_agent_prompt(
 基线完整返回后应在当前上下文中直接复用，不得为了处理不同字段反复整份读取；只有 Codex 明确发生上下文压缩、基线内容已不在可用上下文时，才允许重新读取一次。
 仍需按契约返回一份完整候选，不得只返回补丁。修订要求为：{instruction.strip()}
 """
+    if stage == "series-direction":
+        current_artifact = ""
+        if revision_mode == "candidate_revision":
+            current_artifact = "revision-base"
+        elif revision_mode == "formal_revision":
+            current_artifact = "project-direction"
+        current_input = (
+            f"先读取 `{current_artifact}` 了解当前结果，再按本次要求形成一份完整的新结果。"
+            if current_artifact else ""
+        )
+        return f"""你是本项目的{role}。{focus}。
+
+调用 `read_series_artifact` 读取 `screenplay-analysis`，从全剧关系与冲突的推进出发完成导演定调。
+{current_input}
+
+本次要求：{instruction.strip() or '依据正式剧本分析完成项目导演定调。'}
+
+最终只输出符合 output schema 的 JSON。
+
+## 岗位定义
+
+```json
+{agent_payload}
+```
+
+## 专业方法与字段契约
+
+{contracts}
+
+运行记录预期输出：{output_path}
+"""
+    if stage == "series-art":
+        current_artifact = ""
+        if revision_mode == "candidate_revision":
+            current_artifact = "revision-base"
+        elif revision_mode == "formal_revision":
+            current_artifact = "project-art-direction"
+        current_input = (
+            f"先读取 `{current_artifact}` 了解当前方案，再按本次要求形成一份完整的新方案。"
+            if current_artifact else ""
+        )
+        visual_standard = context.get("visualStandard") if isinstance(context.get("visualStandard"), dict) else {}
+        visual_standard_label = str(visual_standard.get("label") or visual_standard.get("id") or "")
+        return f"""你是本项目的{role}。{focus}。
+
+调用 `read_series_artifact` 读取 `screenplay-analysis`，结合项目视觉制式“{visual_standard_label}”形成项目美术方案。
+{current_input}
+
+本次要求：{instruction.strip() or '依据正式剧本分析完成项目美术方案。'}
+
+最终只输出符合 output schema 的 JSON。
+
+## 岗位定义
+
+```json
+{agent_payload}
+```
+
+## 专业方法与字段契约
+
+{contracts}
+
+运行记录预期输出：{output_path}
+"""
     return f"""你是独立动画生产 App 中的{role}。本次任务是{focus}。
 
 本次 Run 已把正式输入锁定为不可变快照：
 {source_lines}
 
 执行规则：
-1. 必须先调用 `get_series_manifest`，再使用 `read_episode_batch` 按顺序覆盖本次锁定任务中的全部分集；首次通读每集一次，不得按资产类别或输出栏目反复重读。增量任务不要求重读全部旧剧本，旧范围以正式前情为准，只有冲突核对时才定向回读。
+1. {episode_read_rule}
 2. 按下方本阶段正式 Skill 与字段契约执行。{required_artifact_rule} 剧本分析摘要只能作为阅读地图，不能替代剧本原文。
 3. 完成首次全量通读后，核验优先使用 `search_series_text` 定向搜索；只有搜索结果不足以判断时才用 `read_episode_batch` 回读少量相关分集。不得为一般核验再次全量回读。上下文较长时，以正式产物和当前锁定原文为准，不依赖猜测。
 4. 只能使用 `series_context` 提供的白名单业务工具；不得使用终端、任意文件系统、网络、插件、个人 Skill、其他 MCP 或其他 Agent。
@@ -1617,14 +1808,8 @@ def validate_run_parameters(value: Any, record: dict[str, Any]) -> list[str]:
         errors: list[str] = []
         expected_ids = list((((record.get("context") or {}).get("scope") or {}).get("taskEpisodeIds") or []))
         if stage in {"series-direction", "series-art"}:
-            source = value.get("current_source") if record.get("runMode") == "incremental" else ((value.get("source_history") or [{}])[-1])
-            if not isinstance(source, dict):
-                return []
-            if [str(item).upper() for item in source.get("episode_ids") or []] != [str(item).upper() for item in expected_ids]:
-                errors.append("输出记录的 episode_ids 与本次锁定任务范围不一致。")
-            if str(source.get("user_requirements") or "") != str(record.get("instruction") or ""):
-                errors.append("输出记录的用户要求与本次 Run 不一致。")
-        elif stage == "series-assets":
+            return []
+        if stage == "series-assets":
             source_context = value.get("source_context") or {}
             if [str(item).upper() for item in source_context.get("current_coverage") or []] != [str(item).upper() for item in expected_ids]:
                 errors.append("资产候选的本次覆盖范围与 Run 锁定范围不一致。")
@@ -1679,10 +1864,6 @@ def validate_series_semantics(value: dict[str, Any], stage: str, workspace: Path
     errors: list[str] = []
     if not coverage.get("complete"):
         errors.extend(str(error) for error in coverage.get("errors") or ["运行时无法证明已完整读取锁定上下文。"])
-    if stage in {"series-direction", "series-art"}:
-        expected_domain = "direction" if stage == "series-direction" else "art"
-        if value.get("domain") != expected_domain:
-            errors.append(f"$.domain 必须是 {expected_domain}。")
     if workspace is None or not workspace.is_dir():
         return [*errors, "缺少用于业务语义校验的锁定工作区。"]
 
@@ -1870,15 +2051,20 @@ def derive_runtime_coverage(events_path: Path, context: dict[str, Any]) -> dict[
             elif tool == "read_scene_units":
                 scene_unit_ids.update(str(value).upper() for value in arguments.get("scene_ids") or [])
     errors: list[str] = []
-    if not manifest_read:
+    stage = str(context.get("stage") or "")
+    revision = context.get("revision") if isinstance(context.get("revision"), dict) else {}
+    revision_mode = str(revision.get("mode") or "initial")
+    if stage not in {"series-direction", "series-art"} and not manifest_read:
         errors.append("运行记录中没有成功调用 get_series_manifest。")
     missing = sorted(set(expected_ids) - read_ids)
     unknown = sorted(read_ids - set(expected_ids))
-    if missing:
+    requires_episode_coverage = stage not in {"series-direction", "series-art"} and not (
+        stage == "series-assets" and revision_mode in {"candidate_revision", "formal_revision"}
+    )
+    if missing and requires_episode_coverage:
         errors.append(f"未读取全部锁定分集：{', '.join(missing)}。")
     if unknown:
         errors.append(f"读取了锁定清单之外的分集：{', '.join(unknown)}。")
-    stage = str(context.get("stage") or "")
     required_analyses = {
         "series-screenplay": set(),
         "series-direction": {"screenplay-analysis"},
@@ -1886,8 +2072,16 @@ def derive_runtime_coverage(events_path: Path, context: dict[str, Any]) -> dict[
         "series-assets": {"screenplay-analysis", "project-art-direction"},
         "series-continuity": {"asset-catalog"},
     }.get(stage, set())
-    revision = context.get("revision") if isinstance(context.get("revision"), dict) else {}
-    if revision.get("mode") == "incremental":
+    if revision_mode in {"formal_revision", "candidate_revision"}:
+        current_artifact = {
+            "series-screenplay": "screenplay-analysis",
+            "series-direction": "project-direction",
+            "series-art": "project-art-direction",
+            "series-assets": "asset-catalog",
+            "series-continuity": "continuity-sheet",
+        }.get(stage)
+        required_analyses.add(current_artifact if revision_mode == "formal_revision" else "revision-base")
+    if revision_mode == "incremental":
         current_artifact = {
             "series-screenplay": "screenplay-analysis",
             "series-direction": "project-direction",
@@ -1967,13 +2161,29 @@ def lock_series_run_metadata(candidate: dict[str, Any], stage: str, record: dict
         candidate["schema_version"] = "series-screenplay-analysis/v2"
         if run_mode == "incremental":
             candidate["artifact_type"] = "incremental_candidate"
-    elif stage in {"series-direction", "series-art"}:
-        source = candidate.get("current_source") if record.get("runMode") == "incremental" else ((candidate.get("source_history") or [{}])[-1])
-        if isinstance(source, dict):
-            source["task_id"] = str(record.get("runId") or "")
-            source["episode_ids"] = expected_ids
-            source["user_requirements"] = instruction
-    elif stage in {"series-assets", "series-continuity"}:
+    elif stage == "series-direction":
+        candidate["schema_version"] = "series-project-direction/v2"
+    elif stage == "series-art":
+        candidate["schema_version"] = "series-project-art-direction/v2"
+    elif stage == "series-assets":
+        context = record.get("context") if isinstance(record.get("context"), dict) else {}
+        scope = context.get("scope") if isinstance(context.get("scope"), dict) else {}
+        run_mode = str(record.get("runMode") or "initial")
+        incremental = run_mode in {"incremental", "formal_revision"}
+        prior_ids = [str(value).upper() for value in scope.get("priorEpisodeIds") or []] if incremental else []
+        candidate["schema_version"] = "0.1"
+        candidate["project_id"] = str(record.get("projectId") or "")
+        candidate["mode"] = "incremental" if incremental else "initial"
+        candidate["source_context"] = {
+            "prior_coverage": prior_ids,
+            "current_coverage": expected_ids,
+            "screenplay_files": [f"artifacts/script_check/episodes/{episode_id}.txt" for episode_id in expected_ids],
+            "screenplay_analysis_ref": "artifacts/series/screenplay-analysis.json",
+            "art_direction_ref": "artifacts/series/project-art-direction.json",
+            "prior_catalog_ref": "artifacts/series/asset-catalog.json" if incremental else "",
+            "user_requirements": instruction,
+        }
+    elif stage == "series-continuity":
         source = candidate.get("source_context")
         if isinstance(source, dict):
             source["current_coverage"] = expected_ids
@@ -2051,8 +2261,9 @@ def candidate_target_mappings(candidate: dict[str, Any], stage: str) -> list[dic
             {"target": "asset_states.json/events", "mode": "event-diff", "candidateCount": len(candidate.get("stateDrafts") or [])},
         ])
         return mappings
-    domain = "director" if stage == "series-direction" else "art"
-    story_field = "director_direction_analysis" if domain == "director" else "art_direction_analysis"
+    if stage == "series-direction":
+        return [{"target": "artifacts/series/project-direction.json", "mode": "replace", "candidateCount": 1}]
+    story_field = "art_direction_analysis"
     return [
         {"target": f"story_map.json/{story_field}", "mode": "reviewed-text-compile", "candidateCount": len(candidate.get("principles") or [])},
         {"target": "chapter_summary/chapter_summary_*.json/production_context", "mode": "scoped-context-compile", "candidateCount": len(candidate.get("chapterGuidance") or [])},

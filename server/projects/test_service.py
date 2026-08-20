@@ -6,11 +6,28 @@ import json
 from pathlib import Path
 
 from server.projects.models import StoryboardProject
-from server.projects.service import build_project_stats, read_project_by_folder, summarize_project, write_project
+from server.projects.service import build_project_stats, create_project_record, read_project_by_folder, summarize_project, write_project
 from server.storage.json_io import read_json, write_json
 
 
 class ProjectSummaryTests(unittest.TestCase):
+    def test_new_project_requires_supported_visual_standard(self):
+        with self.assertRaisesRegex(ValueError, "视觉制式"):
+            create_project_record("测试项目", {})
+
+        project = create_project_record("测试项目", {"visualStandard": "3d_guoman"})
+        self.assertEqual(project.options["visualStandard"], "3d_guoman")
+
+    def test_existing_project_may_omit_visual_standard_but_invalid_value_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            legacy = StoryboardProject(projectId="LEGACY", name="旧项目", updatedAt="2026-01-01T00:00:00Z")
+            write_project(root, legacy)
+            legacy.options["visualStandard"] = "unknown"
+
+            with self.assertRaisesRegex(ValueError, "视觉制式无效"):
+                write_project(root, legacy)
+
     def test_project_stats_prefers_formal_series_asset_catalog(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             base = Path(temp_dir)

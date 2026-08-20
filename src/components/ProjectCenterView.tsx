@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toBackendAssetImageUrl } from "../lib/assetApi";
 import type { StoryboardProject } from "../lib/projectStore";
+import { VISUAL_STANDARD_OPTIONS, visualStandardLabel, type VisualStandard } from "../lib/storyboard";
 
 export function ProjectCenterView({
   projects,
@@ -27,6 +28,7 @@ export function ProjectCenterView({
   onOpenProject,
   onRequestDeleteProject,
   onUpdateProjectCover,
+  onUpdateVisualStandard,
 }: {
   projects: StoryboardProject[];
   activeProjectId: string;
@@ -34,6 +36,7 @@ export function ProjectCenterView({
   onOpenProject: (projectId: string) => void;
   onRequestDeleteProject: (project: StoryboardProject) => void;
   onUpdateProjectCover: (projectId: string, file: File) => void;
+  onUpdateVisualStandard: (projectId: string, visualStandard: Exclude<VisualStandard, "">) => void;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<"updated" | "created" | "name">("updated");
@@ -121,6 +124,7 @@ export function ProjectCenterView({
             onOpen={() => selectedProject && onOpenProject(selectedProject.projectId)}
             onDelete={() => selectedProject && onRequestDeleteProject(selectedProject)}
             onUpdateCover={(file) => selectedProject && onUpdateProjectCover(selectedProject.projectId, file)}
+            onUpdateVisualStandard={(value) => selectedProject && onUpdateVisualStandard(selectedProject.projectId, value)}
           />
         </div>
       </section>
@@ -177,7 +181,7 @@ function ProjectCover({ project, large = false }: { project: StoryboardProject; 
   );
 }
 
-function ProjectDetailPanel({ project, onOpen, onDelete, onUpdateCover }: { project: StoryboardProject | null; onOpen: () => void; onDelete: () => void; onUpdateCover: (file: File) => void }) {
+function ProjectDetailPanel({ project, onOpen, onDelete, onUpdateCover, onUpdateVisualStandard }: { project: StoryboardProject | null; onOpen: () => void; onDelete: () => void; onUpdateCover: (file: File) => void; onUpdateVisualStandard: (value: Exclude<VisualStandard, "">) => void }) {
   const fileInput = useRef<HTMLInputElement | null>(null);
   if (!project) return <aside className="project-detail-panel empty"><FolderKanban size={30} /><strong>选择一个项目</strong><span>在左侧查看项目详情。</span></aside>;
   const stats = projectStats(project);
@@ -194,7 +198,7 @@ function ProjectDetailPanel({ project, onOpen, onDelete, onUpdateCover }: { proj
           <div><strong>{project.name}</strong><span>{state.label}</span></div>
         </div>
         <button className="primary-button project-open-button" onClick={onOpen}>进入项目</button>
-        <section className="project-detail-section"><h3>项目基准</h3><dl><div><dt><Languages size={15} />语言</dt><dd>{language}</dd></div><div><dt><Monitor size={15} />画面比例</dt><dd>{project.options.aspectRatio}</dd></div><div><dt><Film size={15} />剧本场景</dt><dd>{preparation}</dd></div></dl></section>
+        <section className="project-detail-section"><h3>项目基准</h3><dl><div><dt><Languages size={15} />语言</dt><dd>{language}</dd></div><div><dt><Monitor size={15} />画面比例</dt><dd>{project.options.aspectRatio}</dd></div><div><dt><Film size={15} />视觉制式</dt><dd><select aria-label="项目视觉制式" value={project.options.visualStandard} onChange={(event) => event.target.value && onUpdateVisualStandard(event.target.value as Exclude<VisualStandard, "">)}><option value="">未设置</option>{VISUAL_STANDARD_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></dd></div><div><dt><Film size={15} />剧本场景</dt><dd>{preparation}</dd></div></dl>{!project.options.visualStandard && <p>进入美术与资产设计前，请选择项目视觉制式。</p>}{project.options.visualStandard && <p>当前：{visualStandardLabel(project.options.visualStandard)}。修改仅影响后续任务，已有产物继续可用。</p>}</section>
         <section className="project-detail-section"><h3>生产概况</h3><dl><div><dt>集数</dt><dd>{stats.episodeCount}</dd></div><div><dt>资产</dt><dd>{stats.assetCount}</dd></div><div><dt>下一步</dt><dd>{state.next}</dd></div><div><dt>最近更新</dt><dd>{new Date(project.updatedAt).toLocaleString("zh-CN", { hour12: false })}</dd></div></dl></section>
         <section className="project-detail-section secondary"><h3>工程信息</h3><p>{project.folderName || project.name}</p><p>{project.projectId}</p></section>
       </div>

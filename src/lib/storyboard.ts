@@ -1,3 +1,15 @@
+export type VisualStandard = "" | "live_action" | "3d_guoman" | "2d_animation";
+
+export const VISUAL_STANDARD_OPTIONS: Array<{ value: Exclude<VisualStandard, "">; label: string }> = [
+  { value: "live_action", label: "写实影视" },
+  { value: "3d_guoman", label: "3D 国漫" },
+  { value: "2d_animation", label: "二维动画" },
+];
+
+export function visualStandardLabel(value: VisualStandard | string) {
+  return VISUAL_STANDARD_OPTIONS.find((item) => item.value === value)?.label ?? "未设置";
+}
+
 export interface AnalysisOptions {
   genreProfile: string;
   directorProfile: string;
@@ -6,6 +18,7 @@ export interface AnalysisOptions {
   contentType: string;
   contentLanguage: string;
   scriptPreparationMode: "production_ready" | "production_enrichment" | "structural_rewrite";
+  visualStandard: VisualStandard;
   [key: string]: unknown;
 }
 

@@ -1,9 +1,9 @@
-import { AlertTriangle, BookOpen, Clapperboard, LoaderCircle, Palette, Pencil, Save, UserRound, X } from "lucide-react";
+import { AlertTriangle, BookOpen, Clapperboard, LoaderCircle, Palette, Pencil, Plus, Save, Trash2, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { loadSeriesFormalArtifact, saveSeriesScreenplayAnalysis, type SeriesAgentStage, type SeriesArtifactName } from "../lib/agentRuntimeApi";
+import { loadSeriesFormalArtifact, saveSeriesProjectArtDirection, saveSeriesProjectDirection, saveSeriesScreenplayAnalysis, type SeriesAgentStage, type SeriesArtifactName } from "../lib/agentRuntimeApi";
 
 type AnyRecord = Record<string, any>;
-export type CoordinationView = "screenplay" | "direction" | "art" | "issues";
+export type CoordinationView = "screenplay" | "direction" | "issues";
 
 const ARTIFACT_BY_STAGE: Record<Extract<SeriesAgentStage, "series-screenplay" | "series-direction" | "series-art">, SeriesArtifactName> = {
   "series-screenplay": "screenplay-analysis",
@@ -25,7 +25,8 @@ export function SeriesFormalOverview({ projectId, stage, refreshToken = "", acti
   if (busy && !artifact) return <LoadingState />;
   if (!artifact) return <EmptyState error={error} />;
   if (stage === "series-screenplay") return <ScreenplayOverview projectId={projectId} artifact={artifact} editable actions={actions} onSaved={setArtifact} />;
-  return <StyleOverview artifact={artifact} art={stage === "series-art"} actions={actions} />;
+  if (stage === "series-direction") return <DirectionOverview projectId={projectId} artifact={artifact} editable actions={actions} onSaved={setArtifact} />;
+  return <ArtDirectionOverview projectId={projectId} artifact={artifact} editable actions={actions} onSaved={setArtifact} />;
 }
 
 export function SeriesCoordinationOverview({ projectId, view, refreshToken = "" }: { projectId: string; view: CoordinationView; refreshToken?: string }) {
@@ -42,10 +43,11 @@ export function SeriesCoordinationOverview({ projectId, view, refreshToken = "" 
   }, [projectId, refreshToken]);
   if (busy && !Object.keys(artifacts).length) return <LoadingState />;
   if (view === "issues") return <UnifiedIssues artifacts={artifacts} />;
-  const stage = view === "screenplay" ? "series-screenplay" : view === "direction" ? "series-direction" : "series-art";
+  const stage = view === "screenplay" ? "series-screenplay" : "series-direction";
   const artifact = artifacts[stage];
   if (!artifact) return <EmptyState error="该项正式结果尚未生成。可切换到对应页运行 Agent。" />;
-  return view === "screenplay" ? <ScreenplayOverview projectId={projectId} artifact={artifact} /> : <StyleOverview artifact={artifact} art={view === "art"} />;
+  if (view === "screenplay") return <ScreenplayOverview projectId={projectId} artifact={artifact} />;
+  return <DirectionOverview projectId={projectId} artifact={artifact} />;
 }
 
 function ScreenplayOverview({ projectId, artifact, editable = false, actions, onSaved }: { projectId: string; artifact: AnyRecord; editable?: boolean; actions?: ReactNode; onSaved?: (value: AnyRecord) => void }) {
@@ -123,14 +125,100 @@ function StoryDetail({ analysis, arc }: { analysis: AnyRecord; arc: AnyRecord })
 function CharacterDetail({ value }: { value: AnyRecord }) { return value ? <div className="formal-detail"><Section title={value.name}><p>{value.profile}</p></Section></div> : null; }
 function TextDetail({ title, subtitle, text }: { title?: string; subtitle?: string; text?: string }) { return <div className="formal-detail"><Section title={[title, subtitle].filter(Boolean).join(" · ")}><p>{text}</p></Section></div>; }
 
-function StyleOverview({ artifact, art, actions }: { artifact: AnyRecord; art: boolean; actions?: ReactNode }) {
-  const brief = art ? artifact.art_direction_brief : artifact.direction_brief;
-  const selectedPackages = art ? Object.entries(artifact.style_selections ?? {}).map(([scope, value]) => ({ scope, ...(value as AnyRecord) })) : [{ scope: "direction", name: "导演与摄影风格包", ...(artifact.style_selection ?? {}) }];
-  const definitions = new Map<string, AnyRecord>((artifact.custom_style_packages ?? []).map((item: AnyRecord) => [String(item.package_id), item]));
-  const packages = selectedPackages.map((selection: AnyRecord) => ({ ...(definitions.get(selection.package_ref) ?? {}), ...selection, selected: true }));
-  const extraPackages = (artifact.custom_style_packages ?? []).filter((item: AnyRecord) => !selectedPackages.some((selection: AnyRecord) => selection.package_ref === item.package_id));
-  const [view, setView] = useState<"packages" | "brief">("packages");
-  return <div className="formal-overview style-overview"><header className="formal-overview-tabs"><button className={view === "packages" ? "active" : ""} onClick={() => setView("packages")}>{art ? <Palette size={14} /> : <Clapperboard size={14} />}{art ? "当前美术风格包" : "当前导演风格包"} <span>{packages.length}</span></button><button className={view === "brief" ? "active" : ""} onClick={() => setView("brief")}>{art ? "美术阐述" : "导演阐述"}</button>{actions && <div className="formal-overview-actions">{actions}</div>}</header><div className="style-overview-body">{view === "packages" && <><div className="style-package-grid primary">{packages.map((item: AnyRecord, index: number) => <StylePackage key={`${item.scope}-${item.package_ref}-${index}`} value={item} />)}</div>{extraPackages.length > 0 && <details className="style-package-extra"><summary>其他项目专用包（{extraPackages.length}）</summary><div className="style-package-grid">{extraPackages.map((item: AnyRecord, index: number) => <StylePackage key={item.package_id || index} value={item} />)}</div></details>}</>}{view === "brief" && <ReadableBrief text={brief} />}</div></div>;
+function DirectionOverview({ projectId, artifact, editable = false, actions, onSaved }: { projectId: string; artifact: AnyRecord; editable?: boolean; actions?: ReactNode; onSaved?: (value: AnyRecord) => void }) {
+  const normalized = () => ({
+    schema_version: "series-project-direction/v2",
+    direction_brief: String(artifact.direction_brief ?? ""),
+    performance_guidance: clone(artifact.performance_guidance ?? []),
+  });
+  const [current, setCurrent] = useState<AnyRecord>(normalized);
+  const [draft, setDraft] = useState<AnyRecord>(normalized);
+  const [view, setView] = useState<"brief" | "performance">("brief");
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const value = { schema_version: "series-project-direction/v2", direction_brief: String(artifact.direction_brief ?? ""), performance_guidance: clone(artifact.performance_guidance ?? []) };
+    setCurrent(value); setDraft(clone(value)); setEditing(false); setError("");
+  }, [artifact]);
+  function beginEdit() { setDraft(clone(current)); setEditing(true); setError(""); }
+  function cancelEdit() { setDraft(clone(current)); setEditing(false); setError(""); }
+  async function save() {
+    setSaving(true); setError("");
+    try {
+      const saved = await saveSeriesProjectDirection(projectId, draft);
+      setCurrent(saved); setDraft(clone(saved)); setEditing(false); onSaved?.(saved);
+    } catch (saveError) { setError(messageOf(saveError, "正式导演指导保存失败")); }
+    finally { setSaving(false); }
+  }
+  const rows = current.performance_guidance ?? [];
+  return <div className="formal-overview style-overview">
+    <header className="formal-overview-tabs">
+      <button className={view === "brief" ? "active" : ""} onClick={() => setView("brief")}><Clapperboard size={14} />导演阐述</button>
+      <button className={view === "performance" ? "active" : ""} onClick={() => setView("performance")}><UserRound size={14} />阶段表演指导 <span>{rows.length}</span></button>
+      <div className="formal-overview-actions">
+        {editable && (editing ? <><button title="取消修改" onClick={cancelEdit} disabled={saving}><X size={14} /></button><button className="primary-button" onClick={() => void save()} disabled={saving}>{saving ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />}保存</button></> : <button onClick={beginEdit}><Pencil size={14} />编辑文字</button>)}
+        {actions}
+      </div>
+    </header>
+    <div className="style-overview-body">
+      {error && <div className="formal-edit-error"><AlertTriangle size={15} />{error}</div>}
+      {editing ? <DirectionEditor artifact={draft} view={view} onChange={setDraft} /> : view === "brief" ? <ReadableBrief text={current.direction_brief} /> : <PerformanceGuidance rows={rows} />}
+    </div>
+  </div>;
+}
+
+function DirectionEditor({ artifact, view, onChange }: { artifact: AnyRecord; view: "brief" | "performance"; onChange: (value: AnyRecord) => void }) {
+  function update(mutator: (value: AnyRecord) => void) { const next = clone(artifact); mutator(next); onChange(next); }
+  if (view === "brief") return <div className="formal-edit-form"><Field label="项目导演总指导" multiline value={artifact.direction_brief} onChange={(value) => update((next) => { next.direction_brief = value; })} /></div>;
+  const rows = artifact.performance_guidance ?? [];
+  return <div className="formal-edit-form">
+    {rows.map((row: AnyRecord, index: number) => <Section key={index} title={`阶段表演指导 ${index + 1}`}>
+      <div className="formal-two-column"><Field label="人物" value={(row.characters ?? []).join("、")} onChange={(value) => update((next) => { next.performance_guidance[index].characters = splitTags(value); })} /><Field label="适用分集" value={(row.episode_ids ?? []).join("、")} onChange={(value) => update((next) => { next.performance_guidance[index].episode_ids = splitTags(value).map((item) => item.toUpperCase()); })} /></div>
+      <Field label="表演指导" multiline value={row.guidance} onChange={(value) => update((next) => { next.performance_guidance[index].guidance = value; })} />
+      <button title="删除这条指导" onClick={() => update((next) => { next.performance_guidance.splice(index, 1); })}><Trash2 size={14} />删除</button>
+    </Section>)}
+    <button onClick={() => update((next) => { next.performance_guidance.push({ characters: [], episode_ids: [], guidance: "" }); })}><Plus size={14} />增加阶段指导</button>
+  </div>;
+}
+
+function PerformanceGuidance({ rows }: { rows: AnyRecord[] }) {
+  if (!rows.length) return <div className="series-catalog-empty"><UserRound size={22} /><strong>当前没有单独的阶段表演指导</strong></div>;
+  return <div className="formal-detail">{rows.map((row, index) => <Section key={index} title={(row.characters ?? []).join("、") || `指导 ${index + 1}`} meta={(row.episode_ids ?? []).join("、")}><p>{row.guidance}</p></Section>)}</div>;
+}
+
+function ArtDirectionOverview({ projectId, artifact, editable = false, actions, onSaved }: { projectId: string; artifact: AnyRecord; editable?: boolean; actions?: ReactNode; onSaved?: (value: AnyRecord) => void }) {
+  const normalized = () => ({ schema_version: "series-project-art-direction/v2", art_direction_brief: String(artifact.art_direction_brief ?? "") });
+  const [current, setCurrent] = useState<AnyRecord>(normalized);
+  const [draft, setDraft] = useState<AnyRecord>(normalized);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const value = { schema_version: "series-project-art-direction/v2", art_direction_brief: String(artifact.art_direction_brief ?? "") };
+    setCurrent(value); setDraft(clone(value)); setEditing(false); setError("");
+  }, [artifact]);
+  async function save() {
+    setSaving(true); setError("");
+    try {
+      const saved = await saveSeriesProjectArtDirection(projectId, draft);
+      setCurrent(saved); setDraft(clone(saved)); setEditing(false); onSaved?.(saved);
+    } catch (saveError) { setError(messageOf(saveError, "正式项目美术方案保存失败")); }
+    finally { setSaving(false); }
+  }
+  return <div className="formal-overview style-overview">
+    <header className="formal-overview-tabs">
+      <button className="active"><Palette size={14} />项目美术方案</button>
+      <div className="formal-overview-actions">
+        {editable && (editing ? <><button title="取消修改" onClick={() => { setDraft(clone(current)); setEditing(false); setError(""); }} disabled={saving}><X size={14} /></button><button className="primary-button" onClick={() => void save()} disabled={saving || !String(draft.art_direction_brief ?? "").trim()}>{saving ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />}保存</button></> : <button onClick={() => { setDraft(clone(current)); setEditing(true); setError(""); }}><Pencil size={14} />编辑文字</button>)}
+        {actions}
+      </div>
+    </header>
+    <div className="style-overview-body">
+      {error && <div className="formal-edit-error"><AlertTriangle size={15} />{error}</div>}
+      {editing ? <div className="formal-edit-form"><Field label="项目美术方案" multiline value={draft.art_direction_brief} onChange={(value) => setDraft({ ...draft, art_direction_brief: value })} /></div> : <ReadableBrief text={current.art_direction_brief} />}
+    </div>
+  </div>;
 }
 
 function UnifiedIssues({ artifacts }: { artifacts: Record<string, AnyRecord | null> }) {
@@ -141,7 +229,6 @@ function UnifiedIssues({ artifacts }: { artifacts: Record<string, AnyRecord | nu
 
 function Field({ label, value, multiline = false, onChange }: { label: string; value?: string; multiline?: boolean; onChange: (value: string) => void }) { return <label className="formal-edit-field"><span>{label}</span>{multiline ? <textarea value={value ?? ""} onChange={(event) => onChange(event.target.value)} /> : <input value={value ?? ""} onChange={(event) => onChange(event.target.value)} />}</label>; }
 function ReadableBrief({ text }: { text?: string }) { const blocks = useMemo(() => String(text || "").split(/\n+|(?=【[^】]+】)/).map((row) => row.trim()).filter(Boolean), [text]); return <div className="readable-brief">{blocks.map((block, index) => { const match = block.match(/^【([^】]+)】\s*/); return <section key={index}>{match && <h4>{match[1]}</h4>}<p>{block.replace(/^【[^】]+】\s*/, "")}</p></section>; })}</div>; }
-function StylePackage({ value }: { value: AnyRecord }) { return <article className="style-package selected"><header><div><span>{scopeLabel(value.scope)}</span><strong>{value.name || value.package_ref || "当前风格包"}</strong></div><code>{value.package_ref || value.package_id}</code></header>{value.project_keywords && <div className="style-keywords"><span>项目命中标签</span><p>{value.project_keywords}</p></div>}{value.project_adjustment && <p>{value.project_adjustment}</p>}{value.design_rules && <details><summary>执行规则</summary><p>{value.design_rules}</p></details>}{(value.prompt_prefix || value.avoid) && <details><summary>模型装配内容</summary>{value.prompt_prefix && <pre>{value.prompt_prefix}</pre>}{value.avoid && <small>避免：{value.avoid}</small>}</details>}</article>; }
 function Section({ title, meta, children }: { title: string; meta?: string; children: ReactNode }) { return <section className="formal-section"><header><strong>{title}</strong>{meta && <span>{meta}</span>}</header>{children}</section>; }
 function TagList({ values }: { values: unknown[] }) { return <div className="formal-tags">{values.map((value, index) => <span key={index}>{String(value)}</span>)}</div>; }
 function LoadingState() { return <div className="series-catalog-empty"><LoaderCircle className="spin" size={22} /><strong>正在读取正式产物</strong></div>; }
@@ -149,7 +236,6 @@ function EmptyState({ error }: { error: string }) { return <div className="serie
 function rowKey(row: AnyRecord, index: number, view: string) { return String(row.arc_id || row.episode_id || row.name || `${view}-${index}`); }
 function rowTitle(row: AnyRecord, index: number, view: string) { return row.title || row.name || row.episode_id || `${view === "episodes" ? "分集" : "条目"} ${index + 1}`; }
 function rowMeta(row: AnyRecord, view: string) { if (view === "story") return (row.episode_ids ?? []).join(" - "); if (view === "episodes") return row.episode_id; return "人物小传"; }
-function scopeLabel(scope: string) { return ({ direction: "导演与摄影", character_asset: "人物资产", scene_asset: "场景资产", prop_asset: "道具资产", storyboard_visual: "故事板画面" } as Record<string, string>)[scope] || scope || "风格包"; }
 function sourceLabel(source: string) { return ({ "series-direction": "导演定调", "series-art": "美术定调" } as Record<string, string>)[source] || source; }
 function splitTags(value: string) { return [...new Set(value.split(/[，,、\n]/).map((item) => item.trim()).filter(Boolean))]; }
 function clone<T>(value: T): T { return JSON.parse(JSON.stringify(value)); }

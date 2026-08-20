@@ -4,7 +4,7 @@
   "title": "全集资产提取任务",
   "type": "object",
   "additionalProperties": false,
-  "required": ["task_id", "project_id", "project_root", "mode", "execution_authorized", "prior_context", "current_source", "screenplay_analysis_ref", "art_direction_ref", "style_library_manifest_ref", "user_requirements", "batching", "phase_plan", "output_candidate_ref"],
+  "required": ["task_id", "project_id", "project_root", "mode", "execution_authorized", "prior_context", "current_source", "screenplay_analysis_ref", "art_direction_ref", "user_requirements", "batching", "phase_plan", "output_candidate_ref"],
   "properties": {
     "task_id": {"type": "string", "minLength": 1},
     "project_id": {"type": "string", "minLength": 1},
@@ -29,7 +29,6 @@
     },
     "screenplay_analysis_ref": {"type": "string", "minLength": 1},
     "art_direction_ref": {"type": "string", "minLength": 1},
-    "style_library_manifest_ref": {"type": "string", "minLength": 1},
     "user_requirements": {"type": "string"},
     "batching": {
       "type": "object", "additionalProperties": false,

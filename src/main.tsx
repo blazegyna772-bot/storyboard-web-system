@@ -134,7 +134,7 @@ import {
 } from "./lib/scriptCheckApi";
 import { convertScriptFile, type ScriptImportResult } from "./lib/scriptImportApi";
 import { buildScriptIndex } from "./lib/storyboard";
-import type { AnalysisOptions, EpisodeResult, ScriptAnalysis } from "./lib/storyboard";
+import type { AnalysisOptions, EpisodeResult, ScriptAnalysis, VisualStandard } from "./lib/storyboard";
 import { loadLlmExecutorConfig, normalizeLlmConfig, saveLlmExecutorConfig } from "./lib/llmConfig";
 import { loadImageGenerationConfig, normalizeImageConfig, saveImageGenerationConfig } from "./lib/imageConfig";
 import type { ImageGenerationConfig, LlmExecutorConfig } from "./lib/providerConfig";
@@ -165,6 +165,7 @@ function App() {
     contentType: "短剧",
     contentLanguage: "zh-CN",
     scriptPreparationMode: "production_ready",
+    visualStandard: "",
   };
   const [projectStore, setProjectStore] = useState<ProjectStoreState>({ activeProjectId: "", projects: [] });
   const [projectRoot, setProjectRoot] = useState<BackendRoot | null>(null);
@@ -196,6 +197,7 @@ function App() {
   const [contentType, setContentType] = useState(() => activeProject.options.contentType);
   const [contentLanguage, setContentLanguage] = useState(() => activeProject.options.contentLanguage);
   const [scriptPreparationMode, setScriptPreparationMode] = useState(() => activeProject.options.scriptPreparationMode);
+  const [visualStandard, setVisualStandard] = useState<VisualStandard>(() => activeProject.options.visualStandard);
   const [selectedEpisodeId, setSelectedEpisodeId] = useLocalState("selected-episode", "EP01");
   const [storyboardExecutionModeRaw, setStoryboardExecutionMode] = useLocalState("storyboard-execution-mode", "integrated");
   const [analysis, setAnalysis] = useState<ScriptAnalysis>(() => activeProject.analysis);
@@ -230,8 +232,9 @@ function App() {
       contentType,
       contentLanguage,
       scriptPreparationMode,
+      visualStandard,
     }),
-    [genreProfile, directorProfile, targetShotSeconds, aspectRatio, contentType, contentLanguage, scriptPreparationMode],
+    [genreProfile, directorProfile, targetShotSeconds, aspectRatio, contentType, contentLanguage, scriptPreparationMode, visualStandard],
   );
   const storyboardExecutionMode: StoryboardExecutionMode = storyboardExecutionModeRaw === "separate" ? "separate" : "integrated";
   const isCollapsed = isNavCollapsed === "true";
@@ -327,6 +330,7 @@ function App() {
     setContentType(normalizedProject.options.contentType);
     setContentLanguage(normalizedProject.options.contentLanguage);
     setScriptPreparationMode(normalizedProject.options.scriptPreparationMode);
+    setVisualStandard(normalizedProject.options.visualStandard);
     setAnalysis(nextAnalysis);
     setSelectedEpisodeId(nextAnalysis.episodes[0]?.episodeId ?? "EP01");
     setHasDraftChanges(false);
@@ -472,13 +476,14 @@ function App() {
     }
   }
 
-  async function handleCreateProject(createOptions?: { contentLanguage: string; aspectRatio: string; scriptPreparationMode: "production_ready" }) {
+  async function handleCreateProject(createOptions?: { contentLanguage: string; aspectRatio: string; scriptPreparationMode: "production_ready"; visualStandard: Exclude<VisualStandard, ""> }) {
     const name = newProjectName.trim() || createDefaultProjectName(projectStore.projects.length);
     const nextOptions = {
       ...fallbackOptions,
       aspectRatio: createOptions?.aspectRatio || fallbackOptions.aspectRatio,
       contentLanguage: createOptions?.contentLanguage || fallbackOptions.contentLanguage,
       scriptPreparationMode: createOptions?.scriptPreparationMode || fallbackOptions.scriptPreparationMode,
+      visualStandard: createOptions?.visualStandard || fallbackOptions.visualStandard,
     };
     const project = normalizeProject((await createBackendProject(name, nextOptions)).project, fallbackOptions);
     setProjectStore((current) => ({
@@ -609,6 +614,34 @@ function App() {
     } catch (error) {
       appendLog("project-files", "warning", "项目封面保存失败", error instanceof Error ? error.message : "未知错误");
       showToast("项目封面保存失败");
+    }
+  }
+
+  async function handleUpdateProjectVisualStandard(projectId: string, nextVisualStandard: Exclude<VisualStandard, "">) {
+    const project = projectStore.projects.find((item) => item.projectId === projectId);
+    if (!project || project.options.visualStandard === nextVisualStandard) return;
+    const nextProject = {
+      ...project,
+      updatedAt: new Date().toISOString(),
+      options: { ...project.options, visualStandard: nextVisualStandard },
+    };
+    setProjectStore((current) => ({
+      ...current,
+      projects: current.projects.map((item) => item.projectId === projectId ? nextProject : item),
+    }));
+    if (projectId === activeProject.projectId) setVisualStandard(nextVisualStandard);
+    try {
+      await saveBackendProject({ ...nextProject, rootName: projectRoot?.rootName });
+      showToast("视觉制式已更新；已有产物继续可用");
+      appendLog("project-options", "info", "项目视觉制式已更新", "新设置仅用于后续任务，已有产物未失效。");
+    } catch (error) {
+      setProjectStore((current) => ({
+        ...current,
+        projects: current.projects.map((item) => item.projectId === projectId ? project : item),
+      }));
+      if (projectId === activeProject.projectId) setVisualStandard(project.options.visualStandard);
+      showToast("视觉制式保存失败");
+      appendLog("project-options", "error", "项目视觉制式保存失败", error instanceof Error ? error.message : "未知错误");
     }
   }
 
@@ -954,6 +987,7 @@ function App() {
       setContentType: (value: string) => void;
       setContentLanguage: (value: string) => void;
       setScriptPreparationMode: (value: AnalysisOptions["scriptPreparationMode"]) => void;
+      setVisualStandard: (value: VisualStandard) => void;
     },
   ) {
     setters.setGenreProfile(nextOptions.genreProfile);
@@ -963,6 +997,7 @@ function App() {
     setters.setContentType(nextOptions.contentType);
     setters.setContentLanguage(nextOptions.contentLanguage);
     setters.setScriptPreparationMode(nextOptions.scriptPreparationMode);
+    setters.setVisualStandard(nextOptions.visualStandard);
     updateActiveProject((project) =>
       updateProjectSnapshot(project, {
         projectId: project.projectId,
@@ -1311,6 +1346,7 @@ function App() {
               onOpenProject={openSeriesProject}
               onRequestDeleteProject={setProjectPendingDelete}
               onUpdateProjectCover={handleUpdateProjectCover}
+              onUpdateVisualStandard={(projectId, value) => void handleUpdateProjectVisualStandard(projectId, value)}
             />
           )}
           {activePage === "script" && (

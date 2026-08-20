@@ -7,6 +7,8 @@
 | 文档 | 用途 |
 |---|---|
 | [全集剧本分析现行契约](./screenplay-analysis-contract.md) | **剧本分析唯一现行依据**，完整定义业务目的、字段、初次与补充运行、职责、校验、人工编辑和会话修正 |
+| [全集导演定调现行契约](./project-direction-contract.md) | **导演定调唯一现行依据**，定义输入、字段、运行、更新、校验、人工编辑与本集消费 |
+| [美术与资产现行契约](./project-art-and-assets-contract.md) | **美术与资产唯一现行依据**，定义视觉制式、项目美术对齐、全集资产设计、人工节点、工程边界和下游消费 |
 | [当前系统文件结构](./current-system-file-structure.md) | **临时现行目录基准**，区分 App 代码、Agent/Skill、动画项目数据、正式真源、运行记录和旧过渡结构；全集阶段梳理完成后统一复核清理 |
 | [技术架构](./architecture.md) | 当前模块、数据流、文件边界和运行终点 |
 | [工作流设计](./vertical-short-drama-workflow.md) | 当前八节点职责、依赖和上下文继承 |
@@ -33,12 +35,12 @@
 | [剧本分析师全集部分 v0.3](./screenplay-analyst-series-review-v0.3.md) | **历史审核稿**，已由不带版本号的全集剧本分析现行契约取代 |
 | [剧本分析中文审核示例 v0.3](./screenplay-analysis-human-review-example-v0.3.md) | **历史示例**，字段和流程不再作为实现依据 |
 | [剧本分析字段写作规范](../production-system/skills/screenplay-analysis/references/field-writing-guide.md) | **现行运行细则**，必须服从全集剧本分析现行契约 |
-| [导演 Agent 全集部分 v0.2](./director-series-review-v0.2.md) | **待复核**，合并导演与摄影风格包，取消独立表演包，并明确真实下游消费路线 |
-| [项目导演定调中文审核示例 v0.2](./project-direction-human-review-example-v0.2.md) | **本轮主要审核入口**，按全剧默认、阶段切换和执行边界展示可执行导演指导 |
-| [项目导演定调字段写作规范](../production-system/skills/project-direction/references/field-writing-guide.md) | **待复核**，逐项说明总指导、唯一生效风格包、项目专用包和增量更新怎样写 |
-| [美术指导 Agent 全集定调部分 v0.1](./art-director-series-review-v0.1.md) | **待复核**，定义项目美术总指导、四类独立风格选择、项目专用包与真实下游消费路线 |
-| [项目美术定调中文审核示例 v0.1](./project-art-direction-human-review-example-v0.1.md) | **本轮主要审核入口**，用《我的女友是只猫》展示总指导、四类风格包和增量更新 |
-| [项目美术定调字段写作规范](../production-system/skills/project-art-direction/references/field-writing-guide.md) | **待复核**，说明总指导、四类装配范围、项目关键词、参考图和增量更新怎样写 |
+| [导演 Agent 全集部分 v0.2](./director-series-review-v0.2.md) | **历史审核稿**，已由不带版本号的全集导演定调现行契约取代 |
+| [项目导演定调中文审核示例 v0.2](./project-direction-human-review-example-v0.2.md) | **历史示例**，风格包和旧字段不再作为实现依据 |
+| [项目导演定调字段写作规范](../production-system/skills/project-direction/references/field-writing-guide.md) | **现行运行细则**，必须服从全集导演定调现行契约 |
+| [美术指导 Agent 全集定调部分 v0.1](./art-director-series-review-v0.1.md) | **历史审核稿**，四类风格包方案已由美术与资产现行契约取代 |
+| [项目美术定调中文审核示例 v0.1](./project-art-direction-human-review-example-v0.1.md) | **历史示例**，旧字段和增量更新不再作为实现依据 |
+| [项目美术定调字段写作规范](../production-system/skills/project-art-direction/references/field-writing-guide.md) | **现行运行细则**，必须服从美术与资产现行契约 |
 | [导演 Agent 全集部分 v0.1](./director-series-review-v0.1.md) | **历史审核稿**，已被 v0.2 取代 |
 | [项目导演定调中文审核示例 v0.1](./project-direction-human-review-example-v0.1.md) | **历史示例**，已被 v0.2 取代 |
 | [剧本分析师全集部分 v0.2](./screenplay-analyst-series-review-v0.2.md) | **历史审核稿**，已被 v0.3 取代 |

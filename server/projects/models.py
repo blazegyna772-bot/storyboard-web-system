@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -24,6 +24,7 @@ class AnalysisOptions(BaseModel):
     contentType: str = "短剧"
     contentLanguage: str = "zh-CN"
     scriptPreparationMode: str = "production_ready"
+    visualStandard: Literal["", "live_action", "3d_guoman", "2d_animation"] = ""
 
     model_config = {"extra": "allow"}
 

@@ -86,6 +86,7 @@ export function normalizeProjectOptions(options: Partial<AnalysisOptions> | unde
     contentType: options?.contentType || fallback.contentType || "短剧",
     contentLanguage: options?.contentLanguage || fallback.contentLanguage || "zh-CN",
     scriptPreparationMode: options?.scriptPreparationMode || fallback.scriptPreparationMode || "production_ready",
+    visualStandard: options?.visualStandard || fallback.visualStandard || "",
   };
 }
 

@@ -22,7 +22,7 @@ import {
 import type { BackendRoot } from "../lib/projectApi";
 import { toBackendAssetImageUrl, type AssetReviewBundle } from "../lib/assetApi";
 import { toSafeFolderName, type StoryboardProject } from "../lib/projectStore";
-import type { AnalysisOptions } from "../lib/storyboard";
+import { VISUAL_STANDARD_OPTIONS, type AnalysisOptions, type VisualStandard } from "../lib/storyboard";
 
 export function ProjectManagementView({
   activeProjectId,
@@ -538,10 +538,11 @@ export function ProjectNameDialog({
   defaultName: string;
   onChange: (value: string) => void;
   onCancel: () => void;
-  onConfirm: (options: { contentLanguage: string; aspectRatio: string; scriptPreparationMode: "production_ready" }) => void;
+  onConfirm: (options: { contentLanguage: string; aspectRatio: string; scriptPreparationMode: "production_ready"; visualStandard: Exclude<VisualStandard, ""> }) => void;
 }) {
   const [contentLanguage, setContentLanguage] = useState("zh-CN");
   const [aspectRatio, setAspectRatio] = useState("9:16");
+  const [visualStandard, setVisualStandard] = useState<VisualStandard>("");
   const scriptPreparationMode = "production_ready" as const;
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="创建全集项目">
@@ -564,9 +565,10 @@ export function ProjectNameDialog({
             <div className="create-series-callout"><strong>AI 导演台本 · 原稿直用</strong><span>导入后默认跳过 LLM 格式校检；完成分集确认即可进入全集分析。格式校检仍可按需单独启动。</span></div>
             <label>项目语言<select value={contentLanguage} onChange={(event) => setContentLanguage(event.target.value)}><option value="zh-CN">中文</option><option value="en-US">英文</option></select></label>
             <label>画面比例<select value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value)}><option value="9:16">9:16 竖屏</option><option value="16:9">16:9 横屏</option><option value="1:1">1:1 方形</option></select></label>
+            <label>项目视觉制式<select value={visualStandard} onChange={(event) => setVisualStandard(event.target.value as VisualStandard)}><option value="">请选择</option>{VISUAL_STANDARD_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
           </div>
         </div>
-        <div className="modal-actions"><button onClick={onCancel}>取消</button><button className="primary-button" onClick={() => onConfirm({ contentLanguage, aspectRatio, scriptPreparationMode })}><CheckCircle2 size={16} />开始创建</button></div>
+        <div className="modal-actions"><button onClick={onCancel}>取消</button><button className="primary-button" disabled={!visualStandard} onClick={() => visualStandard && onConfirm({ contentLanguage, aspectRatio, scriptPreparationMode, visualStandard })}><CheckCircle2 size={16} />开始创建</button></div>
       </article>
     </div>
   );

@@ -10281,3 +10281,19 @@ blockquote {
 .series-production-page .formal-issue header span,
 .series-production-page .formal-issue > small,
 .series-production-page .style-package pre { font-size: 10px; }
+.art-asset-progress { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--border-soft); background: var(--surface); }
+.art-asset-progress > div { min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; column-gap: 8px; flex: 1; }
+.art-asset-progress > div > span { grid-row: span 2; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--border-soft); color: var(--text-muted); font-size: 11px; }
+.art-asset-progress > div.active > span, .art-asset-progress > div.complete > span { border-color: var(--accent); color: var(--accent); }
+.art-asset-progress strong { font-size: 12px; }
+.art-asset-progress small { color: var(--text-muted); font-size: 11px; }
+.art-direction-alignment { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--border-soft); background: var(--surface); }
+.art-direction-alignment > header { display: flex; align-items: center; gap: 9px; }
+.art-direction-alignment > header > div { display: flex; align-items: center; gap: 9px; }
+.art-direction-alignment > header span { display: grid; gap: 2px; }
+.art-direction-alignment > header small, .art-direction-alignment > footer > span { color: var(--text-muted); font-size: 11px; }
+.art-direction-alignment > label { display: grid; gap: 6px; }
+.art-direction-alignment > label > span { color: var(--text-muted); font-size: 12px; }
+.art-direction-alignment textarea { width: 100%; min-height: 220px; resize: vertical; }
+.art-direction-alignment > footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.art-direction-alignment > footer > div { display: flex; gap: 8px; }

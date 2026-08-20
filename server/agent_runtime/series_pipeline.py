@@ -46,7 +46,7 @@ SERIES_STAGE_CONFIG: dict[str, dict[str, Any]] = {
         "artifact": "project-direction.json",
         "required_artifacts": ["screenplay-analysis"],
         "gate_artifacts": ["screenplay-analysis"],
-        "style_manifest": "manifest.json",
+        "style_manifest": "",
     },
     "series-art": {
         "label": "美术定调",
@@ -57,7 +57,7 @@ SERIES_STAGE_CONFIG: dict[str, dict[str, Any]] = {
         "artifact": "project-art-direction.json",
         "required_artifacts": ["screenplay-analysis"],
         "gate_artifacts": ["screenplay-analysis"],
-        "style_manifest": "art-manifest.json",
+        "style_manifest": "",
     },
     "series-assets": {
         "label": "全集资产",
@@ -68,7 +68,7 @@ SERIES_STAGE_CONFIG: dict[str, dict[str, Any]] = {
         "artifact": "asset-catalog.json",
         "required_artifacts": ["screenplay-analysis", "project-art-direction"],
         "gate_artifacts": ["screenplay-analysis", "project-art-direction"],
-        "style_manifest": "art-manifest.json",
+        "style_manifest": "",
         "extra_contracts": ["extraction-rules.md"],
     },
     "series-continuity": {
@@ -129,12 +129,8 @@ def stage_meta_path(base: Path, stage: str) -> Path:
 def stage_schema(stage: str, run_mode: str = "initial") -> dict[str, Any]:
     config = stage_config(stage)
     schema_name = str(config["schema"])
-    if run_mode == "incremental" and stage in {"series-screenplay", "series-direction", "series-art"}:
-        schema_name = {
-            "series-screenplay": "screenplay-analysis-update.schema.json",
-            "series-direction": "project-direction-update.schema.json",
-            "series-art": "project-art-direction-update.schema.json",
-        }[stage]
+    if run_mode == "incremental" and stage == "series-screenplay":
+        schema_name = "screenplay-analysis-update.schema.json"
     path = PRODUCTION_ROOT / "skills" / str(config["skill"]) / "references" / schema_name
     root = json.loads(path.read_text(encoding="utf-8"))
     return _dereference_schema(root, root, path)
@@ -182,7 +178,7 @@ def validate_stage_output(
     if errors or not isinstance(value, dict):
         return errors
     project = read_json(base / "project.json", {})
-    if stage != "series-screenplay" and str(value.get("project_id") or "") != str(project.get("projectId") or ""):
+    if stage not in {"series-screenplay", "series-direction", "series-art"} and str(value.get("project_id") or "") != str(project.get("projectId") or ""):
         errors.append("project_id 与当前锁定项目不一致。")
     episode_ids = [path.stem.upper() for path in episode_paths(base)]
     expected_ids = [str(value).upper() for value in (task_episode_ids or episode_ids)]
@@ -194,6 +190,8 @@ def validate_stage_output(
         if arc_episode_ids != episode_ids:
             errors.append("剧情篇章必须按顺序且不重不漏地覆盖当前全部剧本。")
         errors.extend(validate_screenplay_candidate_semantics(value, base, run_mode))
+    if stage == "series-direction":
+        errors.extend(validate_direction_candidate_references(value, base))
     if stage == "series-assets":
         coverage = [str(item).upper() for item in value.get("source_context", {}).get("current_coverage") or []]
         if coverage != expected_ids:
@@ -211,6 +209,31 @@ def validate_screenplay_candidate_semantics(value: dict[str, Any], base: Path, r
         errors.append("主要人物姓名不能重复。")
     if run_mode == "incremental" and not stage_artifact_path(base, "series-screenplay").is_file():
         errors.append("补充剧本分析缺少当前正式分析。")
+    return errors
+
+
+def validate_direction_candidate_references(value: dict[str, Any], base: Path) -> list[str]:
+    """Validate only references the App can determine exactly."""
+    analysis = read_json(artifact_path(base, "screenplay-analysis"), {})
+    series_analysis = analysis.get("series_analysis") if isinstance(analysis, dict) else {}
+    known_characters = {
+        str(row.get("name") or "").strip()
+        for row in (series_analysis or {}).get("characters") or []
+        if isinstance(row, dict) and str(row.get("name") or "").strip()
+    }
+    known_episodes = {
+        str(row.get("episode_id") or "").upper()
+        for row in analysis.get("episode_summaries") or []
+        if isinstance(row, dict) and str(row.get("episode_id") or "").strip()
+    }
+    errors: list[str] = []
+    for index, row in enumerate(value.get("performance_guidance") or []):
+        unknown_characters = [name for name in row.get("characters") or [] if str(name).strip() not in known_characters]
+        unknown_episodes = [episode_id for episode_id in row.get("episode_ids") or [] if str(episode_id).upper() not in known_episodes]
+        if unknown_characters:
+            errors.append(f"performance_guidance[{index}].characters 引用了剧本分析中不存在的人物：{'、'.join(unknown_characters)}。")
+        if unknown_episodes:
+            errors.append(f"performance_guidance[{index}].episode_ids 引用了剧本分析中不存在的分集：{'、'.join(unknown_episodes)}。")
     return errors
 
 
@@ -242,7 +265,7 @@ def formal_episode_ids(base: Path, stage: str) -> list[str]:
             for row in current.get("episode_summaries") or []
             if str(row.get("episode_id") or "").strip()
         ]
-    if stage in {"series-direction", "series-art"}:
+    if stage == "series-art":
         result: list[str] = []
         for snapshot in current.get("source_history") or []:
             for episode_id in snapshot.get("episode_ids") or []:
@@ -265,6 +288,9 @@ def formal_episode_ids(base: Path, stage: str) -> list[str]:
 
 def resolve_run_scope(base: Path, stage: str) -> dict[str, Any]:
     all_ids = [path.stem.upper() for path in episode_paths(base)]
+    if stage in {"series-direction", "series-art"}:
+        mode = "formal_revision" if stage_artifact_path(base, stage).is_file() else "initial"
+        return {"mode": mode, "priorEpisodeIds": [], "taskEpisodeIds": all_ids}
     prior_ids = formal_episode_ids(base, stage)
     current_ids = [episode_id for episode_id in all_ids if episode_id not in set(prior_ids)]
     if not stage_artifact_path(base, stage).is_file():
@@ -278,21 +304,10 @@ def resolve_run_scope(base: Path, stage: str) -> dict[str, Any]:
 
 def validate_asset_candidate_semantics(value: dict[str, Any], base: Path) -> list[str]:
     errors: list[str] = []
-    art = read_json(artifact_path(base, "project-art-direction"), {})
-    selections = art.get("style_selections") if isinstance(art, dict) else {}
-    expected_style_refs = {
-        scope: str((selections or {}).get(scope, {}).get("package_ref") or "")
-        for scope in ("character_asset", "scene_asset", "prop_asset")
-    }
-    actual_style_refs = (value.get("source_context") or {}).get("asset_style_refs") or {}
     source_context = value.get("source_context") or {}
     prior_coverage = [str(item) for item in source_context.get("prior_coverage") or []]
     current_coverage = [str(item) for item in source_context.get("current_coverage") or []]
     formal_revision = bool(prior_coverage) and prior_coverage == current_coverage
-    for scope, expected in expected_style_refs.items():
-        if expected and str(actual_style_refs.get(scope) or "") != expected:
-            errors.append(f"资产候选未使用已确认美术方案中的 {scope} 风格包 {expected}。")
-
     existing = read_json(artifact_path(base, "asset-catalog"), {})
     known_assets: dict[str, str] = {}
     known_versions: set[str] = set()
@@ -329,6 +344,68 @@ def validate_asset_candidate_semantics(value: dict[str, Any], base: Path) -> lis
                     if version_id in known_versions or version_id in new_version_ids:
                         errors.append(f"资产版本 ID 重复：{version_id}。")
                     new_version_ids.add(version_id)
+    errors.extend(validate_asset_source_references(value, base))
+    return errors
+
+
+def validate_asset_source_references(value: dict[str, Any], base: Path) -> list[str]:
+    """Validate only source locations that can be resolved exactly by the App."""
+    errors: list[str] = []
+    known_episodes = {path.stem.upper(): path for path in episode_paths(base)}
+    known_scenes = {
+        row["scene_id"]: row
+        for row in normalized_scene_manifest(base)
+    }
+
+    def validate_location(location: Any, label: str) -> None:
+        if not isinstance(location, dict):
+            return
+        source_ref = str(location.get("source_ref") or "").replace("\\", "/")
+        relative = Path(source_ref)
+        if not source_ref or relative.is_absolute() or ".." in relative.parts:
+            errors.append(f"{label} 的 source_ref 不是有效的项目内相对路径。")
+            return
+        target = (base / relative).resolve()
+        try:
+            target.relative_to(base.resolve())
+        except ValueError:
+            errors.append(f"{label} 的 source_ref 超出项目目录。")
+            return
+        if not target.is_file():
+            errors.append(f"{label} 引用了不存在的来源文件：{source_ref}。")
+        episode_id = str(location.get("episode_id") or "").upper()
+        scene_id = str(location.get("scene_id") or "").upper()
+        if episode_id and episode_id not in known_episodes:
+            errors.append(f"{label} 引用了不存在的分集：{episode_id}。")
+        if source_ref.startswith("artifacts/script_check/episodes/"):
+            source_episode_id = relative.stem.upper()
+            if episode_id and episode_id != source_episode_id:
+                errors.append(f"{label} 的 episode_id 与来源文件不一致。")
+        if scene_id:
+            scene = known_scenes.get(scene_id)
+            if scene is None:
+                errors.append(f"{label} 引用了不存在的规范场次：{scene_id}。")
+            elif episode_id and scene["episode_id"] != episode_id:
+                errors.append(f"{label} 的 scene_id 与 episode_id 不一致。")
+
+    for group in ("characters", "scenes", "props"):
+        for change_index, change in enumerate((value.get("changes") or {}).get(group) or []):
+            action = str(change.get("action") or "")
+            subject = change.get("asset") if action == "create_asset" else change.get("version") if action == "create_version" else None
+            prefix = f"{group}[{change_index}]"
+            if isinstance(subject, dict):
+                validate_location(subject.get("first_seen"), f"{prefix}.first_seen")
+                for source_index, source in enumerate(subject.get("sources") or []):
+                    validate_location((source or {}).get("location"), f"{prefix}.sources[{source_index}]")
+                for version_index, version in enumerate(subject.get("versions") or []):
+                    validate_location(version.get("first_seen"), f"{prefix}.versions[{version_index}].first_seen")
+                    for source_index, source in enumerate(version.get("sources") or []):
+                        validate_location((source or {}).get("location"), f"{prefix}.versions[{version_index}].sources[{source_index}]")
+            for location_index, location in enumerate(change.get("source_locations") or []):
+                validate_location(location, f"{prefix}.source_locations[{location_index}]")
+    for conflict_index, conflict in enumerate(value.get("conflicts") or []):
+        for location_index, location in enumerate(conflict.get("source_locations") or []):
+            validate_location(location, f"conflicts[{conflict_index}].source_locations[{location_index}]")
     return errors
 
 
@@ -447,14 +524,32 @@ def resolve_stage_sources(base: Path, stage: str, task_episode_ids: list[str] | 
         labels = "、".join(ARTIFACT_FILES[name] for name in missing)
         raise ValueError(f"当前阶段缺少已确认的前置产物：{labels}")
     digest = source_manifest_digest(base)
+    coverage_bound_artifacts = {"screenplay-analysis", "asset-catalog", "continuity-sheet"}
     stale = [
         name for name in config["gate_artifacts"]
+        if name in coverage_bound_artifacts
         if stage_meta_path(base, next(stage_name for stage_name, row in SERIES_STAGE_CONFIG.items() if row["artifact"] == ARTIFACT_FILES[name])).is_file()
         and read_json(stage_meta_path(base, next(stage_name for stage_name, row in SERIES_STAGE_CONFIG.items() if row["artifact"] == ARTIFACT_FILES[name])), {}).get("sourceManifestDigest") != digest
     ]
     if stale:
         labels = "、".join(ARTIFACT_FILES[name] for name in stale)
         raise ValueError(f"前置产物尚未继承本次新增剧本，请先更新并确认：{labels}")
+    if stage in {"series-direction", "series-art"}:
+        if stage == "series-art":
+            project = read_json(base / "project.json", {})
+            if not str((project.get("options") or {}).get("visualStandard") or ""):
+                raise ValueError("请先在项目设置中选择项目视觉制式。")
+            candidates = [base / "project.json", artifact_path(base, "screenplay-analysis")]
+        else:
+            candidates = [artifact_path(base, "screenplay-analysis")]
+        current = stage_artifact_path(base, stage)
+        if current.is_file():
+            candidates.append(current)
+        return candidates
+    if stage == "series-assets":
+        project = read_json(base / "project.json", {})
+        if not str((project.get("options") or {}).get("visualStandard") or ""):
+            raise ValueError("请先在项目设置中选择项目视觉制式。")
     selected = set(str(value).upper() for value in (task_episode_ids or []))
     task_scripts = [path for path in scripts if not selected or path.stem.upper() in selected]
     candidates = [base / "project.json", *task_scripts]
@@ -501,13 +596,12 @@ def materialize_stage(base: Path, stage: str, candidate_path: Path, run_id: str,
             write_json(target, materialize_series_update(stage, read_json(target, None), candidate))
         else:
             write_json(target, {key: value for key, value in candidate.items() if key != "artifact_type"})
-    elif stage in {"series-direction", "series-art"}:
-        if candidate.get("artifact_type") == "update_candidate":
-            write_json(target, materialize_series_update(stage, read_json(target, None), candidate))
-        else:
-            write_json(target, candidate)
+    elif stage == "series-direction":
+        write_json(target, candidate)
+    elif stage == "series-art":
+        write_json(target, candidate)
     elif stage == "series-assets":
-        write_json(target, materialize_asset_catalog(candidate, read_json(target, None), candidate_path.as_posix(), confirmed_at))
+        write_json(target, materialize_asset_catalog(candidate, read_json(target, None), candidate_path.relative_to(base).as_posix(), confirmed_at))
     elif stage == "series-continuity":
         module_path = PRODUCTION_ROOT / "skills" / "series-continuity" / "scripts" / "materialize_candidate.py"
         module = _load_module(module_path, "series_continuity_materializer")
@@ -532,6 +626,11 @@ def materialize_stage(base: Path, stage: str, candidate_path: Path, run_id: str,
         "revisionHistory": previous_history[-100:],
         "confirmedAt": confirmed_at,
         "sourceManifestDigest": source_manifest_digest(base),
+        "sourceArtifactDigests": {
+            name: hashlib.sha256(artifact_path(base, name).read_bytes()).hexdigest()
+            for name in stage_config(stage).get("required_artifacts") or []
+            if artifact_path(base, name).is_file()
+        },
         "candidateRef": candidate_path.relative_to(base).as_posix(),
     })
     return target
@@ -551,20 +650,6 @@ def materialize_series_update(stage: str, current: dict[str, Any] | None, update
             "episode_summaries": list(summaries.values()),
             "story_arcs": json.loads(json.dumps(update["story_arcs"], ensure_ascii=False)),
         }
-    elif stage == "series-direction":
-        if update.get("direction_brief_update"):
-            result["direction_brief"] = update["direction_brief_update"]["proposed_content"]
-        if update.get("style_selection_update"):
-            result["style_selection"] = json.loads(json.dumps(update["style_selection_update"]["proposed_selection"], ensure_ascii=False))
-        result["custom_style_packages"] = apply_package_updates(result.get("custom_style_packages") or [], update.get("custom_style_package_updates") or [])
-        result["issues"] = json.loads(json.dumps(update.get("issues") or [], ensure_ascii=False))
-    elif stage == "series-art":
-        if update.get("art_direction_brief_update"):
-            result["art_direction_brief"] = update["art_direction_brief_update"]["proposed_content"]
-        for change in update.get("style_selection_updates") or []:
-            result["style_selections"][change["scope"]] = json.loads(json.dumps(change["proposed_selection"], ensure_ascii=False))
-        result["custom_style_packages"] = apply_package_updates(result.get("custom_style_packages") or [], update.get("custom_style_package_updates") or [])
-        result["issues"] = json.loads(json.dumps(update.get("issues") or [], ensure_ascii=False))
     return result
 
 
@@ -707,16 +792,32 @@ def build_series_state(base: Path, runs: list[dict[str, Any]]) -> dict[str, Any]
         except ValueError:
             ready_now = False
         if formal:
-            status = "stale" if meta.get("sourceManifestDigest") != digest else "confirmed"
+            dependencies = meta.get("sourceArtifactDigests") if isinstance(meta.get("sourceArtifactDigests"), dict) else {}
+            dependency_changed = bool(dependencies) and any(
+                artifact_path(base, name).is_file()
+                and dependencies.get(name) != hashlib.sha256(artifact_path(base, name).read_bytes()).hexdigest()
+                for name in stage_config(stage).get("required_artifacts") or []
+            )
+            update_suggested = stage in {"series-direction", "series-art"} and dependency_changed
+            if stage in {"series-direction", "series-art"}:
+                needs_update = False
+            else:
+                needs_update = meta.get("sourceManifestDigest") != digest or dependency_changed
+            status = "stale" if needs_update else "confirmed"
         elif not ready_now:
+            update_suggested = False
             status = "not_ready"
         elif latest and latest.get("status") in {"queued", "running"}:
+            update_suggested = False
             status = "running"
         elif latest and (latest.get("status") == "execution_failed" or latest.get("validationStatus") == "failed"):
+            update_suggested = False
             status = "failed"
         elif latest and latest.get("status") == "completed" and latest.get("reviewStatus") != "confirmed":
+            update_suggested = False
             status = "awaiting_review"
         else:
+            update_suggested = False
             status = "ready"
         stages[stage] = {
             "status": status,
@@ -724,6 +825,7 @@ def build_series_state(base: Path, runs: list[dict[str, Any]]) -> dict[str, Any]
             "artifactPath": target.relative_to(base).as_posix(),
             "confirmedAt": str(meta.get("confirmedAt") or ""),
             "latestRunId": str((latest or {}).get("runId") or ""),
+            "updateSuggested": update_suggested,
         }
     episodes = episode_paths(base)
     return {

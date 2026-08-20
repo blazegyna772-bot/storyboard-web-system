@@ -23,6 +23,18 @@
         "note": {"type": "string", "minLength": 1}
       }
     },
+    "reference_image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "url"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "label": {"type": "string", "minLength": 1},
+        "url": {"type": "string", "minLength": 1},
+        "path": {"type": "string"},
+        "added_at": {"type": "string"}
+      }
+    },
     "scene_version": {
       "type": "object",
       "additionalProperties": false,
@@ -34,7 +46,9 @@
         "version_trigger": {"type": "string"},
         "brief_description": {"type": "string", "minLength": 1},
         "design_description": {"type": "string", "minLength": 1},
-        "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}}
+        "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}},
+        "reference_images": {"type": "array", "items": {"$ref": "#/$defs/reference_image"}},
+        "selected_reference_image": {"type": "string"}
       }
     },
     "prop_version": {
@@ -48,7 +62,9 @@
         "version_trigger": {"type": "string"},
         "brief_description": {"type": "string", "minLength": 1},
         "design_description": {"type": "string", "minLength": 1},
-        "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}}
+        "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}},
+        "reference_images": {"type": "array", "items": {"$ref": "#/$defs/reference_image"}},
+        "selected_reference_image": {"type": "string"}
       }
     },
     "character_version": {
@@ -63,15 +79,8 @@
         "brief_description": {"type": "string", "minLength": 1},
         "design_description": {"type": "string", "minLength": 1},
         "sources": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/source_note"}},
-        "production_views": {
-          "type": "object",
-          "additionalProperties": false,
-          "minProperties": 1,
-          "properties": {
-            "selection_closeup": {"type": "string", "minLength": 1},
-            "full_body_reference": {"type": "string", "minLength": 1}
-          }
-        }
+        "reference_images": {"type": "array", "items": {"$ref": "#/$defs/reference_image"}},
+        "selected_reference_image": {"type": "string"}
       }
     },
     "character_asset": {

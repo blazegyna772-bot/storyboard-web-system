@@ -7,7 +7,9 @@ export interface EpisodeStoryContext {
   chapterRange: string;
   chapterNarrative: string;
   directorGuidance: string;
+  performanceGuidance: Array<{ characters: string[]; episodeIds: string[]; guidance: string }>;
   artGuidance: string;
+  visualStandard: { id: string; label: string; adapters: Record<string, string> };
   worldGuidance: string;
   visualGuidance: string;
   characterConstraints: Array<{ target: string; scope: string; note: string }>;

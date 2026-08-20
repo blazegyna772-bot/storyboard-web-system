@@ -5,7 +5,7 @@ import asyncio
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from server.agent_runtime.service import append_agent_chat_message, codex_capabilities, create_agent_chat_session, create_agent_run, execute_agent_chat_turn, execute_agent_run, get_agent_chat_session, get_agent_run, get_formal_series_artifact, get_series_pipeline_state, list_agent_chat_sessions, list_agent_runs, resolve_continuity_conflicts, review_agent_run, save_formal_screenplay_analysis
+from server.agent_runtime.service import append_agent_chat_message, codex_capabilities, create_agent_chat_session, create_agent_run, execute_agent_chat_turn, execute_agent_run, get_agent_chat_session, get_agent_run, get_formal_series_artifact, get_series_pipeline_state, list_agent_chat_sessions, list_agent_runs, resolve_continuity_conflicts, review_agent_run, save_formal_project_art_direction, save_formal_project_direction, save_formal_screenplay_analysis
 from server.projects.service import require_active_root
 
 
@@ -68,6 +68,15 @@ class SaveScreenplayAnalysisBody(BaseModel):
     artifact: dict
 
 
+class SaveProjectDirectionBody(BaseModel):
+    artifact: dict
+
+
+class SaveProjectArtDirectionBody(BaseModel):
+    artifact: dict
+    runId: str = ""
+
+
 @router.get("/capabilities")
 async def get_agent_capabilities(project_id: str):
     return await codex_capabilities()
@@ -107,6 +116,26 @@ async def put_screenplay_analysis(project_id: str, body: SaveScreenplayAnalysisB
         raise HTTPException(status_code=400, detail=str(exc))
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="全集正式产物尚未生成")
+
+
+@router.put("/series-artifacts/project-direction")
+async def put_project_direction(project_id: str, body: SaveProjectDirectionBody):
+    try:
+        return save_formal_project_direction(require_active_root(), project_id, body.artifact)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="全集正式产物尚未生成")
+
+
+@router.put("/series-artifacts/project-art-direction")
+async def put_project_art_direction(project_id: str, body: SaveProjectArtDirectionBody):
+    try:
+        return save_formal_project_art_direction(require_active_root(), project_id, body.artifact, body.runId)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Agent Run 不存在")
 
 
 @router.get("/chat/sessions")

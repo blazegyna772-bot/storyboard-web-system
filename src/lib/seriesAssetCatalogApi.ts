@@ -15,7 +15,6 @@ export interface SeriesAssetVersion {
   brief_description?: string;
   design_description?: string;
   version_trigger?: string;
-  production_views?: Record<string, string>;
   first_seen?: { episode_id?: string; scene_id?: string; source_ref?: string };
   sources?: unknown[];
   reference_images?: SeriesAssetReferenceImage[];

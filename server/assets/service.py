@@ -18,6 +18,7 @@ from server.projects.service import list_projects, project_dir
 from server.rulepacks.service import read_prompt
 from server.script_check.service import read_checked_episode_texts
 from server.storage.json_io import read_json, write_json
+from server.projects.visual_standard import visual_standard_config
 from server.llm.models import ChatMessage, LlmChatRequest
 from server.llm.service import call_llm
 
@@ -694,24 +695,12 @@ def render_asset_prompt(template: str, variables: dict[str, str]) -> str:
 
 def character_art_direction_text(base: Path) -> str:
     project = read_json(base / "project.json", {})
-    story_map = read_json(base / "artifacts" / "story_workflow" / "story_map.json", {})
+    art_direction = read_json(base / "artifacts" / "series" / "project-art-direction.json", {})
     options = project.get("options") if isinstance(project, dict) and isinstance(project.get("options"), dict) else {}
-    story_map = story_map if isinstance(story_map, dict) else {}
+    art_direction = art_direction if isinstance(art_direction, dict) else {}
     return compact_json({
-        "project_options": {
-            "genre_profile": str(options.get("genreProfile") or ""),
-            "director_profile": str(options.get("directorProfile") or ""),
-            "aspect_ratio": str(options.get("aspectRatio") or ""),
-            "content_type": str(options.get("contentType") or ""),
-            "selected_style_package": str(options.get("stylePackage") or options.get("stylePack") or ""),
-        },
-        "series_analysis": {
-            "genre_analysis": str(story_map.get("genre_analysis") or ""),
-            "world_setting_analysis": str(story_map.get("world_setting_analysis") or ""),
-            "art_direction_analysis": str(story_map.get("art_direction_analysis") or ""),
-            "director_direction_analysis": str(story_map.get("director_direction_analysis") or ""),
-            "style_pack_guidance": str(story_map.get("style_pack_guidance") or ""),
-        },
+        "visual_standard": visual_standard_config(str(options.get("visualStandard") or "")),
+        "art_direction_brief": str(art_direction.get("art_direction_brief") or ""),
     })
 
 

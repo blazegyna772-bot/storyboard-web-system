@@ -10,6 +10,7 @@ from typing import Any
 
 from server.core.config import APP_CONFIG_FILE, default_project_root_dir
 from server.projects.models import BackendRoot, RootState, StoryboardProject
+from server.projects.visual_standard import visual_standard_config
 from server.storage.json_io import read_json, write_json
 
 
@@ -107,6 +108,9 @@ def empty_analysis(options: dict[str, Any] | None) -> dict[str, Any]:
 
 def create_project_record(name: str, options: dict[str, Any] | None) -> StoryboardProject:
     safe_name = name.strip() or default_project_name()
+    normalized_options = dict(options or {})
+    if not visual_standard_config(str(normalized_options.get("visualStandard") or ""))["id"]:
+        raise ValueError("创建项目时必须选择项目视觉制式。")
     now = now_iso()
     return StoryboardProject(
         projectId=create_project_id(),
@@ -119,8 +123,8 @@ def create_project_record(name: str, options: dict[str, Any] | None) -> Storyboa
         status="制作中",
         coverImage="",
         script="",
-        options=options or {},
-        analysis=empty_analysis(options),
+        options=normalized_options,
+        analysis=empty_analysis(normalized_options),
     )
 
 
@@ -134,6 +138,9 @@ def normalize_episode_text(value: str) -> str:
 
 
 def write_project(root_path: Path, project: StoryboardProject) -> StoryboardProject:
+    visual_standard = str(project.options.get("visualStandard") or "") if isinstance(project.options, dict) else ""
+    if visual_standard and not visual_standard_config(visual_standard)["id"]:
+        raise ValueError("项目视觉制式无效。")
     folder_name = safe_folder_name(project.folderName or project.name)
     project.folderName = folder_name
     if not project.createdAt:

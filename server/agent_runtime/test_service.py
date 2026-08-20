@@ -34,12 +34,13 @@ from server.agent_runtime.service import (
     normalize_candidate_output,
     review_agent_run,
     sanitize_sensitive_message,
+    save_formal_project_art_direction,
     save_formal_screenplay_analysis,
     series_agent_generation_schema,
     validate_agent_output,
     validate_run_parameters,
 )
-from server.agent_runtime.series_pipeline import compile_continuity_view, contract_payload, materialize_asset_catalog, materialize_series_update, normalized_scene_manifest, resolve_run_scope, stage_schema, validate_stage_output
+from server.agent_runtime.series_pipeline import compile_continuity_view, contract_payload, materialize_asset_catalog, materialize_series_update, normalized_scene_manifest, resolve_run_scope, resolve_stage_sources, source_manifest_digest, stage_schema, validate_stage_output
 from server.storage.json_io import read_json, write_json
 
 
@@ -297,7 +298,7 @@ class AgentRuntimeTests(unittest.TestCase):
     def test_successful_series_run_auto_materializes_without_review_document(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
-            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {}})
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {"visualStandard": "3d_guoman"}})
             write_checked_episode(base, "EP01", ("房间", "△小禾决定离开。"))
             isolated_home = base / "isolated-home"
             isolated_home.mkdir()
@@ -561,6 +562,48 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertNotIn("arc_id", initial["properties"]["story_arcs"]["items"]["properties"])
         self.assertNotIn("arc_id", incremental["properties"]["story_arcs"]["items"]["properties"])
 
+    def test_asset_generation_schema_excludes_app_owned_metadata_and_reference_images(self):
+        formal = stage_schema("series-assets")
+        runtime = series_agent_generation_schema("series-assets", "initial")
+        serialized = json.dumps(runtime, ensure_ascii=False)
+
+        self.assertEqual(set(runtime["properties"]), {"changes", "conflicts"})
+        self.assertIn("reference_images", json.dumps(formal, ensure_ascii=False))
+        self.assertNotIn("reference_images", serialized)
+        self.assertNotIn("selected_reference_image", serialized)
+
+    def test_asset_normalization_injects_locked_app_metadata(self):
+        record = {
+            "runId": "RUN-LOCKED",
+            "projectId": "P",
+            "runMode": "incremental",
+            "instruction": "只补新增资产",
+            "context": {
+                "revision": {"mode": "incremental"},
+                "scope": {"priorEpisodeIds": ["EP01"], "taskEpisodeIds": ["EP02"]},
+            },
+        }
+        normalized = normalize_candidate_output(
+            {"changes": {"characters": [], "scenes": [], "props": []}, "conflicts": []},
+            "series-assets",
+            record["context"],
+            {},
+            record,
+        )
+
+        self.assertEqual(normalized["schema_version"], "0.1")
+        self.assertEqual(normalized["project_id"], "P")
+        self.assertEqual(normalized["mode"], "incremental")
+        self.assertEqual(normalized["source_context"], {
+            "prior_coverage": ["EP01"],
+            "current_coverage": ["EP02"],
+            "screenplay_files": ["artifacts/script_check/episodes/EP02.txt"],
+            "screenplay_analysis_ref": "artifacts/series/screenplay-analysis.json",
+            "art_direction_ref": "artifacts/series/project-art-direction.json",
+            "prior_catalog_ref": "artifacts/series/asset-catalog.json",
+            "user_requirements": "只补新增资产",
+        })
+
     def test_screenplay_normalization_injects_all_program_owned_metadata(self):
         professional = minimal_screenplay_output()
         professional.pop("schema_version")
@@ -643,8 +686,6 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("anyOf", runtime["$defs"]["character_change"])
         self.assertIn("allOf", formal)
         self.assertNotIn("allOf", runtime)
-        self.assertIn("minProperties", json.dumps(formal, ensure_ascii=False))
-        self.assertNotIn("minProperties", json.dumps(runtime, ensure_ascii=False))
         self.assertEqual(
             normalize_candidate_output(
                 {"source_ref": "artifacts/script_check/episodes/EP01.txt", "episode_id": "EP01", "scene_id": None},
@@ -671,14 +712,11 @@ class AgentRuntimeTests(unittest.TestCase):
 
         self.assertIsNone(normalized["changes"]["append_scenes"][0]["props"][0]["state_anchor"]["state_delta"]["holder_asset_id"])
 
-    def test_candidate_normalization_locks_direction_run_metadata(self):
+    def test_candidate_normalization_injects_direction_schema_version(self):
         normalized = normalize_candidate_output(
             {
-                "source_history": [{
-                    "task_id": "agent-invented",
-                    "episode_ids": ["EP99"],
-                    "user_requirements": "没有额外要求",
-                }],
+                "direction_brief": "关系冲突保持克制观察。",
+                "performance_guidance": [],
             },
             "series-direction",
             {"revision": {"mode": "initial"}},
@@ -691,10 +729,8 @@ class AgentRuntimeTests(unittest.TestCase):
             },
         )
 
-        source = normalized["source_history"][-1]
-        self.assertEqual(source["task_id"], "RUN-LOCKED")
-        self.assertEqual(source["episode_ids"], ["EP01", "EP02"])
-        self.assertEqual(source["user_requirements"], "")
+        self.assertEqual(normalized["schema_version"], "series-project-direction/v2")
+        self.assertNotIn("source_history", normalized)
 
     def test_runtime_coverage_is_derived_from_completed_mcp_calls(self):
         with TemporaryDirectory() as temporary:
@@ -716,6 +752,75 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(coverage["readEpisodeIds"], ["EP01", "EP02"])
         self.assertEqual(coverage["analysisArtifacts"], ["screenplay-analysis"])
 
+    def test_direction_runtime_coverage_needs_only_screenplay_analysis(self):
+        with TemporaryDirectory() as temporary:
+            events = Path(temporary) / "events.jsonl"
+            events.write_text(json.dumps(mcp_event("read_series_artifact", {"artifact": "screenplay-analysis"})), encoding="utf-8")
+            coverage = derive_runtime_coverage(events, {
+                "stage": "series-direction",
+                "sources": [{"path": "artifacts/series/screenplay-analysis.json", "sha256": "a" * 64}],
+                "revision": {"mode": "initial"},
+            })
+
+        self.assertTrue(coverage["complete"])
+        self.assertEqual(coverage["expectedEpisodeIds"], [])
+        self.assertEqual(coverage["analysisArtifacts"], ["screenplay-analysis"])
+
+    def test_art_runtime_coverage_needs_only_screenplay_analysis(self):
+        with TemporaryDirectory() as temporary:
+            events = Path(temporary) / "events.jsonl"
+            events.write_text(json.dumps(mcp_event("read_series_artifact", {"artifact": "screenplay-analysis"})), encoding="utf-8")
+            coverage = derive_runtime_coverage(events, {
+                "stage": "series-art",
+                "sources": [
+                    {"path": "project.json", "sha256": "a" * 64},
+                    {"path": "artifacts/series/screenplay-analysis.json", "sha256": "b" * 64},
+                ],
+                "revision": {"mode": "initial"},
+            })
+
+        self.assertTrue(coverage["complete"])
+        self.assertEqual(coverage["expectedEpisodeIds"], [])
+        self.assertEqual(coverage["analysisArtifacts"], ["screenplay-analysis"])
+
+    def test_asset_candidate_revision_reads_baseline_without_rereading_episodes(self):
+        with TemporaryDirectory() as temporary:
+            events = Path(temporary) / "events.jsonl"
+            rows = [
+                mcp_event("get_series_manifest", {}),
+                mcp_event("read_series_artifact", {"artifact": "screenplay-analysis"}),
+                mcp_event("read_series_artifact", {"artifact": "project-art-direction"}),
+                mcp_event("read_series_artifact", {"artifact": "revision-base"}),
+            ]
+            events.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+            coverage = derive_runtime_coverage(events, {
+                "stage": "series-assets",
+                "revision": {"mode": "candidate_revision"},
+                "sources": [{"path": "artifacts/script_check/episodes/EP01.txt", "sha256": "a" * 64}],
+            })
+
+        self.assertTrue(coverage["complete"], coverage["errors"])
+        self.assertEqual(coverage["readEpisodeIds"], [])
+        self.assertIn("revision-base", coverage["analysisArtifacts"])
+
+    def test_initial_asset_run_still_requires_locked_episode_reads(self):
+        with TemporaryDirectory() as temporary:
+            events = Path(temporary) / "events.jsonl"
+            rows = [
+                mcp_event("get_series_manifest", {}),
+                mcp_event("read_series_artifact", {"artifact": "screenplay-analysis"}),
+                mcp_event("read_series_artifact", {"artifact": "project-art-direction"}),
+            ]
+            events.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
+            coverage = derive_runtime_coverage(events, {
+                "stage": "series-assets",
+                "revision": {"mode": "initial"},
+                "sources": [{"path": "artifacts/script_check/episodes/EP01.txt", "sha256": "a" * 64}],
+            })
+
+        self.assertFalse(coverage["complete"])
+        self.assertTrue(any("EP01" in error for error in coverage["errors"]))
+
     def test_structured_agent_progress_is_compacted(self):
         line = json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": '{"status":"working"}'}})
 
@@ -736,12 +841,33 @@ class AgentRuntimeTests(unittest.TestCase):
                 detail = get_agent_run(base, "P", "series-direction", run["runId"])
 
             self.assertTrue(any(row["path"] == "artifacts/series/screenplay-analysis.json" for row in detail["context"]["sources"]))
+            self.assertFalse(any(row["path"].endswith("EP01.txt") for row in detail["context"]["sources"]))
+            self.assertNotIn("read_episode_batch", detail["prompt"])
+            self.assertNotIn("公共风格库", detail["prompt"])
             self.assertNotIn("asset-catalog", json.dumps(detail["context"], ensure_ascii=False))
+
+    def test_direction_validation_checks_only_known_character_and_episode_references(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P"})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", minimal_screenplay_output())
+            candidate = {
+                "schema_version": "series-project-direction/v2",
+                "direction_brief": "通过人物距离和行动结果组织关系变化。",
+                "performance_guidance": [{"characters": ["小禾"], "episode_ids": ["EP01"], "guidance": "保持主动寻找。"}],
+            }
+
+            self.assertEqual(validate_stage_output(candidate, "series-direction", base), [])
+            candidate["performance_guidance"][0]["characters"] = ["不存在的人物"]
+            errors = validate_stage_output(candidate, "series-direction", base)
+
+        self.assertTrue(any("不存在的人物" in error for error in errors))
 
     def test_art_run_reads_screenplay_analysis_without_direction_dependency(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
-            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {}})
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {"visualStandard": "3d_guoman"}})
             write_checked_episode(base, "EP01", ("茅草屋", "△动作"))
             write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"schema_version": "series-screenplay-analysis/v2"})
             write_json(base / "artifacts" / "series" / "project-direction.json", {"schema_version": "project-direction/v1"})
@@ -754,6 +880,107 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertIn("artifacts/series/screenplay-analysis.json", paths)
             self.assertNotIn("artifacts/series/project-direction.json", paths)
             self.assertNotIn("`project-direction`", detail["prompt"])
+            self.assertNotIn("get_series_manifest", detail["prompt"])
+            self.assertNotIn("read_episode_batch", detail["prompt"])
+            self.assertNotIn("覆盖本次锁定任务中的全部分集", detail["prompt"])
+            self.assertIn("3D 国漫", detail["prompt"])
+            self.assertEqual(detail["context"]["visualStandard"]["id"], "3d_guoman")
+            self.assertEqual(detail["formalizationMode"], "manual")
+
+    def test_completed_art_run_waits_for_user_alignment(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {"visualStandard": "3d_guoman"}})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", minimal_screenplay_output())
+            isolated_home = base / "isolated-home"
+            isolated_home.mkdir()
+
+            async def spawn_process(*args, **kwargs):
+                output_path = Path(args[args.index("--output-last-message") + 1])
+                write_json(output_path, {"art_direction_brief": "身份层级通过轮廓、材质和色彩秩序表达。"})
+                return SuccessfulAgentProcess([
+                    mcp_event("read_series_artifact", {"artifact": "screenplay-analysis"}),
+                ])
+
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                run = create_agent_run(base, "P", "series-art", "", "", "")
+                with patch("server.agent_runtime.service.isolated_codex_environment", return_value=(isolated_home, {}, {})), patch(
+                    "server.agent_runtime.service.codex_feature_names", new=no_codex_features
+                ), patch("server.agent_runtime.service.asyncio.create_subprocess_exec", new=spawn_process):
+                    asyncio.run(execute_agent_run(base, "P", "series-art", run["runId"], "codex"))
+                detail = get_agent_run(base, "P", "series-art", run["runId"])
+
+            self.assertEqual(detail["status"], "completed")
+            self.assertEqual(detail["validation"]["status"], "passed", detail["validation"])
+            self.assertEqual(detail["reviewStatus"], "unreviewed")
+            self.assertEqual(detail["formalizationMode"], "manual")
+            self.assertFalse((base / "artifacts" / "series" / "project-art-direction.json").is_file())
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                state = get_series_pipeline_state(base, "P")
+            self.assertEqual(state["stages"]["series-art"]["status"], "awaiting_review")
+
+    def test_art_run_requires_visual_standard(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {}})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", minimal_screenplay_output())
+
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                with self.assertRaisesRegex(ValueError, "视觉制式"):
+                    create_agent_run(base, "P", "series-art", "", "", "")
+
+    def test_manual_art_save_creates_formal_result_and_visual_standard_change_does_not_stale_it(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            project_path = base / "project.json"
+            write_json(project_path, {"projectId": "P", "name": "测试项目", "options": {"visualStandard": "3d_guoman"}})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", minimal_screenplay_output())
+
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                saved = save_formal_project_art_direction(base, "P", {"art_direction_brief": "身份层级通过材质、轮廓和色彩秩序表达。"})
+                before = get_series_pipeline_state(base, "P")
+                write_json(project_path, {"projectId": "P", "name": "测试项目", "options": {"visualStandard": "live_action"}})
+                after = get_series_pipeline_state(base, "P")
+
+            self.assertEqual(saved["schema_version"], "series-project-art-direction/v2")
+            self.assertEqual(before["stages"]["series-art"]["status"], "confirmed")
+            self.assertEqual(after["stages"]["series-art"]["status"], "confirmed")
+
+    def test_updated_screenplay_does_not_make_confirmed_art_block_assets(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "options": {"visualStandard": "3d_guoman"}})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", minimal_screenplay_output())
+            write_json(base / "artifacts" / "series" / "project-art-direction.json", {
+                "schema_version": "series-project-art-direction/v2",
+                "art_direction_brief": "身份层级通过材质与轮廓表达。",
+            })
+            write_json(base / "artifacts" / "series" / "project-art-direction.meta.json", {
+                "sourceManifestDigest": source_manifest_digest(base),
+                "sourceArtifactDigests": {"screenplay-analysis": "old-digest"},
+                "confirmedAt": "now",
+            })
+            write_checked_episode(base, "EP02")
+            analysis_path = base / "artifacts" / "series" / "screenplay-analysis.json"
+            analysis = minimal_screenplay_output()
+            analysis["episode_summaries"].append({"episode_id": "EP02", "title": "第二集", "synopsis": "继续前进。"})
+            write_json(analysis_path, analysis)
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.meta.json", {
+                "sourceManifestDigest": source_manifest_digest(base),
+                "confirmedAt": "now",
+            })
+
+            sources = resolve_stage_sources(base, "series-assets", ["EP01", "EP02"])
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                state = get_series_pipeline_state(base, "P")
+
+            self.assertIn(base / "artifacts" / "series" / "project-art-direction.json", sources)
+            self.assertEqual(state["stages"]["series-art"]["status"], "confirmed")
+            self.assertTrue(state["stages"]["series-art"]["updateSuggested"])
 
     def test_new_episode_is_incremental_instead_of_formal_revision(self):
         with TemporaryDirectory() as temporary:
@@ -888,21 +1115,16 @@ class AgentRuntimeTests(unittest.TestCase):
     def test_blocking_asset_conflict_completes_without_auto_materialization(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
-            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {}})
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {"visualStandard": "3d_guoman"}})
             write_checked_episode(base, "EP01")
             write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"schema_version": "series-screenplay-analysis/v2"})
-            style_refs = {
-                "character_asset": "ART-CHAR-01",
-                "scene_asset": "ART-SCENE-01",
-                "prop_asset": "ART-PROP-01",
-            }
             write_json(base / "artifacts" / "series" / "project-art-direction.json", {
-                "style_selections": {scope: {"package_ref": package_ref} for scope, package_ref in style_refs.items()},
+                "schema_version": "series-project-art-direction/v2",
+                "art_direction_brief": "以低饱和村居和清晰身份层级组织资产设计。",
             })
             template_path = Path(__file__).resolve().parents[2] / "production-system" / "skills" / "asset-extraction" / "assets" / "asset-extraction-candidate-template.json"
             output = json.loads(template_path.read_text(encoding="utf-8"))
             output["project_id"] = "P"
-            output["source_context"]["asset_style_refs"] = style_refs
             output["conflicts"] = [{
                 "conflict_id": "CONFLICT-001",
                 "asset_type": "prop",
@@ -912,7 +1134,7 @@ class AgentRuntimeTests(unittest.TestCase):
                 "impact": "错误归并会污染后续版本与连续性。",
                 "recommendation": "保持未决，不自动建档。",
                 "review_question": "该称呼指向哪件道具？",
-                "source_locations": [{"source_ref": "artifacts/script_check/episodes/EP01.txt", "episode_id": "EP01", "scene_id": "1-1"}],
+                "source_locations": [{"source_ref": "artifacts/script_check/episodes/EP01.txt", "episode_id": "EP01", "scene_id": "EP01-SC01"}],
             }]
             isolated_home = base / "isolated-home"
             isolated_home.mkdir()
@@ -941,6 +1163,90 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertEqual(detail["validation"]["status"], "passed")
             self.assertFalse((base / "artifacts" / "series" / "asset-catalog.json").exists())
 
+    def test_successful_asset_run_auto_materializes_with_relative_candidate_ref(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "options": {"visualStandard": "3d_guoman"}})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", minimal_screenplay_output())
+            write_json(base / "artifacts" / "series" / "project-art-direction.json", {
+                "schema_version": "series-project-art-direction/v2",
+                "art_direction_brief": "身份层级通过材质与轮廓表达。",
+            })
+            isolated_home = base / "isolated-home"
+            isolated_home.mkdir()
+            events = [
+                mcp_event("get_series_manifest", {}),
+                mcp_event("read_episode_batch", {"episode_ids": ["EP01"]}),
+                mcp_event("read_series_artifact", {"artifact": "screenplay-analysis"}),
+                mcp_event("read_series_artifact", {"artifact": "project-art-direction"}),
+            ]
+
+            async def spawn_process(*args, **kwargs):
+                output_path = Path(args[args.index("--output-last-message") + 1])
+                write_json(output_path, {"changes": {"characters": [], "scenes": [], "props": []}, "conflicts": []})
+                return SuccessfulAgentProcess(events)
+
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                run = create_agent_run(base, "P", "series-assets", "", "", "")
+                with patch("server.agent_runtime.service.isolated_codex_environment", return_value=(isolated_home, {}, {})), patch(
+                    "server.agent_runtime.service.codex_feature_names", new=no_codex_features
+                ), patch("server.agent_runtime.service.asyncio.create_subprocess_exec", new=spawn_process):
+                    asyncio.run(execute_agent_run(base, "P", "series-assets", run["runId"], "codex"))
+                detail = get_agent_run(base, "P", "series-assets", run["runId"])
+
+            catalog = read_json(base / "artifacts" / "series" / "asset-catalog.json", {})
+            candidate_ref = catalog["source_history"][-1]["applied_candidate_ref"]
+            self.assertEqual(detail["reviewStatus"], "confirmed")
+            self.assertFalse(Path(candidate_ref).is_absolute())
+            self.assertTrue(candidate_ref.startswith("artifacts/agent_runs/series-assets/"))
+
+    def test_asset_source_references_must_match_project_episode_and_scene(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P"})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {})
+            write_json(base / "artifacts" / "series" / "project-art-direction.json", {})
+            candidate = {
+                "schema_version": "0.1",
+                "project_id": "P",
+                "mode": "initial",
+                "source_context": {
+                    "prior_coverage": [],
+                    "current_coverage": ["EP01"],
+                    "screenplay_files": ["artifacts/script_check/episodes/EP01.txt"],
+                    "screenplay_analysis_ref": "artifacts/series/screenplay-analysis.json",
+                    "art_direction_ref": "artifacts/series/project-art-direction.json",
+                    "prior_catalog_ref": "",
+                    "user_requirements": "",
+                },
+                "changes": {"characters": [], "scenes": [], "props": []},
+                "conflicts": [{
+                    "conflict_id": "CONFLICT-001",
+                    "asset_type": "prop",
+                    "blocking": True,
+                    "target_refs": ["未决道具"],
+                    "finding": "称呼存在多解。",
+                    "impact": "可能错误归并。",
+                    "recommendation": "保持未决。",
+                    "review_question": "具体指哪一件？",
+                    "source_locations": [{
+                        "source_ref": "artifacts/script_check/episodes/EP01.txt",
+                        "episode_id": "EP01",
+                        "scene_id": "EP01-SC01",
+                    }],
+                }],
+            }
+
+            self.assertEqual(validate_stage_output(candidate, "series-assets", base, task_episode_ids=["EP01"]), [])
+            candidate["conflicts"][0]["source_locations"][0]["episode_id"] = "EP02"
+            errors = validate_stage_output(candidate, "series-assets", base, task_episode_ids=["EP01"])
+            self.assertTrue(any("episode_id 与来源文件不一致" in error for error in errors))
+            candidate["conflicts"][0]["source_locations"][0].update({"episode_id": "EP01", "scene_id": "EP01-SC99"})
+            errors = validate_stage_output(candidate, "series-assets", base, task_episode_ids=["EP01"])
+            self.assertTrue(any("不存在的规范场次" in error for error in errors))
+
     def test_continuity_missing_asset_conflict_cannot_group_independent_identities(self):
         schema = stage_schema("series-continuity")
         example_path = Path(__file__).resolve().parents[2] / "production-system" / "skills" / "series-continuity" / "references" / "series-continuity-candidate.example.json"
@@ -968,26 +1274,20 @@ class AgentRuntimeTests(unittest.TestCase):
 
         self.assertTrue(any(list(error.absolute_path) == ["conflicts", 0, "target_refs"] and "too long" in error.message for error in errors))
 
-    def test_asset_candidate_must_use_confirmed_art_style_packages(self):
-        with TemporaryDirectory() as temporary:
-            base = Path(temporary)
-            write_json(base / "project.json", {"projectId": "P"})
-            write_json(base / "artifacts" / "series" / "project-art-direction.json", {
-                "style_selections": {
-                    "character_asset": {"package_ref": "ART-CHAR-01"},
-                    "scene_asset": {"package_ref": "ART-SCENE-01"},
-                    "prop_asset": {"package_ref": "ART-PROP-01"},
-                },
-            })
-            candidate_path = Path(__file__).resolve().parents[2] / "production-system" / "skills" / "asset-extraction" / "references" / "asset-extraction-candidate.example.json"
-            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
-            candidate["project_id"] = "P"
-            candidate["source_context"]["asset_style_refs"]["character_asset"] = "WRONG"
+    def test_asset_candidate_contract_does_not_accept_legacy_style_package_refs(self):
+        schema = stage_schema("series-assets")
+        source_context = schema["$defs"]["source_context"]
 
-            with patch("server.agent_runtime.series_pipeline.Draft202012Validator.iter_errors", return_value=[]):
-                errors = validate_stage_output(candidate, "series-assets", base, task_episode_ids=candidate["source_context"]["current_coverage"])
+        self.assertNotIn("asset_style_refs", source_context["properties"])
+        self.assertNotIn("asset_style_refs", source_context["required"])
 
-            self.assertTrue(any("character_asset" in error and "ART-CHAR-01" in error for error in errors))
+    def test_asset_task_contract_does_not_require_style_library(self):
+        skill_root = Path(__file__).resolve().parents[2] / "production-system" / "skills" / "asset-extraction"
+        schema = json.loads((skill_root / "references" / "asset-extraction-task.schema.json").read_text(encoding="utf-8"))
+        template = json.loads((skill_root / "assets" / "asset-extraction-task-template.json").read_text(encoding="utf-8"))
+
+        self.assertNotIn("style_library_manifest_ref", schema["properties"])
+        self.assertEqual(list(Draft202012Validator(schema).iter_errors(template)), [])
 
     def test_formal_asset_revision_can_replace_existing_asset_with_same_ids(self):
         with TemporaryDirectory() as temporary:
@@ -1009,7 +1309,6 @@ class AgentRuntimeTests(unittest.TestCase):
                     "prior_coverage": ["EP01"],
                     "current_coverage": ["EP01"],
                     "screenplay_files": ["artifacts/script_check/episodes/EP01.txt"],
-                    "asset_style_refs": {},
                 },
                 "changes": {"characters": [{"action": "create_asset", "asset": replacement}], "scenes": [], "props": []},
             }
@@ -1031,7 +1330,7 @@ class AgentRuntimeTests(unittest.TestCase):
             candidate = {
                 "project_id": "P",
                 "mode": "incremental",
-                "source_context": {"prior_coverage": ["EP01"], "current_coverage": ["EP02"], "asset_style_refs": {}},
+                "source_context": {"prior_coverage": ["EP01"], "current_coverage": ["EP02"]},
                 "changes": {"characters": [{"action": "create_asset", "asset": {"asset_id": "CHAR-0001", "versions": [{"version_id": "CHAR-0001-V01"}]}}], "scenes": [], "props": []},
             }
 

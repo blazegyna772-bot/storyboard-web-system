@@ -11,6 +11,7 @@ from server.assets.production import read_asset_production_slice
 from server.assets.service import get_project_base
 from server.script_check.service import read_checked_episode_texts
 from server.storage.json_io import read_json, write_json
+from server.projects.visual_standard import visual_standard_config
 
 
 SCHEMA_VERSION = "episode-production-context/v1"
@@ -27,7 +28,7 @@ def read_episode_context_slice(root_path: Path, project_id: str, episode_id: str
     digest = ""
     try:
         source_payload = context_source_payload(root_path, project_id, selected)
-        digest = digest_payload(source_payload)
+        digest = context_source_digest(source_payload)
     except ValueError as exc:
         blockers.append(str(exc))
     snapshot_digest = str(snapshot.get("sourceDigest") or "") if isinstance(snapshot, dict) else ""
@@ -61,6 +62,8 @@ def context_source_payload(root_path: Path, project_id: str, episode_id: str) ->
         raise ValueError(f"本集不存在或尚未形成正式剧本：{episode_id}")
     workflow_base = base / "artifacts" / "story_workflow"
     sources = {node_id: read_confirmed_source(workflow_base, node_id) for node_id in REQUIRED_SERIES_SOURCES}
+    sources["project_direction"] = read_formal_series_source(base, "project-direction")
+    sources["project_art_direction"] = read_formal_series_source(base, "project-art-direction")
     chapter = chapter_for_episode(sources["story_map"]["output"], episode_id)
     if not chapter:
         raise ValueError(f"全集生产定位没有覆盖 {episode_id} 的生产章节。")
@@ -73,12 +76,15 @@ def context_source_payload(root_path: Path, project_id: str, episode_id: str) ->
         raise ValueError("本集正式资产快照尚未编译。")
     if asset_status.get("stale"):
         raise ValueError("本集正式资产快照已过期，请先重新编译资产快照。")
+    project = read_json(base / "project.json", {})
+    options = project.get("options") if isinstance(project, dict) and isinstance(project.get("options"), dict) else {}
     return {
         "projectId": project_id,
         "episode": {"episodeId": episode_id, "title": str(episode.get("title") or ""), "text": str(episode.get("text") or "")},
         "chapter": chapter,
         "sources": sources,
         "assetSnapshot": asset_snapshot,
+        "projectVisual": visual_standard_config(str(options.get("visualStandard") or "")),
     }
 
 
@@ -91,15 +97,24 @@ def build_episode_context_document(source_payload: dict[str, Any]) -> dict[str, 
     character_constraints = relevant_contexts(sources["character_summary"]["output"].get("character_constraints"), episode_id)
     continuity_constraints = relevant_contexts(sources["continuity"]["output"].get("visual_continuity"), episode_id)
     chapter_contexts = relevant_contexts(sources["chapter_summary"]["output"].get("production_context"), episode_id)
-    source_digest = digest_payload(source_payload)
+    direction = sources["project_direction"]["output"]
+    art_direction = sources["project_art_direction"]["output"]
+    performance_guidance = relevant_performance_guidance(
+        direction.get("performance_guidance"),
+        episode_id,
+        source_payload["assetSnapshot"],
+    )
+    source_digest = context_source_digest(source_payload)
     story_context = {
         "seriesNarrative": str(story_map.get("series_narrative") or ""),
         "episodeTitle": episode.get("title") or "",
         "chapterId": str(chapter.get("chapter_id") or ""),
         "chapterRange": str(chapter.get("episode_range") or ""),
         "chapterNarrative": str(chapter.get("chapter_note") or ""),
-        "directorGuidance": str(story_map.get("director_direction_analysis") or ""),
-        "artGuidance": str(story_map.get("art_direction_analysis") or ""),
+        "directorGuidance": str(direction.get("direction_brief") or ""),
+        "performanceGuidance": performance_guidance,
+        "artGuidance": str(art_direction.get("art_direction_brief") or ""),
+        "visualStandard": source_payload.get("projectVisual") or {},
         "worldGuidance": str(story_map.get("world_setting_analysis") or ""),
         "visualGuidance": str(chapter.get("visual_note") or ""),
         "characterConstraints": character_constraints,
@@ -113,10 +128,7 @@ def build_episode_context_document(source_payload: dict[str, Any]) -> dict[str, 
         "compiledAt": utc_now(),
         "sourceDigest": source_digest,
         "sourceRefs": {
-            node_id: {
-                "updatedAt": source["meta"].get("updatedAt", ""),
-                "confirmedAt": source["meta"].get("confirmedAt", ""),
-            }
+            node_id: source_reference(source)
             for node_id, source in sources.items()
         },
         "scriptDigest": hashlib.sha256(str(episode.get("text") or "").encode("utf-8")).hexdigest(),
@@ -153,6 +165,32 @@ def read_confirmed_chapter_source(workflow_base: Path, chapter_id: str) -> dict[
     return {"output": output, "meta": meta}
 
 
+def read_formal_series_source(base: Path, artifact_name: str) -> dict[str, Any]:
+    path = base / "artifacts" / "series" / f"{artifact_name}.json"
+    output = read_json(path, {})
+    if not isinstance(output, dict) or not output:
+        raise ValueError(f"{source_label(artifact_name.replace('-', '_'))}尚未生成。")
+    meta = read_json(path.with_suffix(".meta.json"), {})
+    return {
+        "output": output,
+        "meta": meta if isinstance(meta, dict) else {},
+        "contentDigest": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+
+
+def source_reference(source: dict[str, Any]) -> dict[str, str]:
+    if source.get("contentDigest"):
+        return {
+            "contentDigest": str(source["contentDigest"]),
+            "modifiedAt": str((source.get("meta") or {}).get("modifiedAt") or ""),
+        }
+    meta = source.get("meta") or {}
+    return {
+        "updatedAt": str(meta.get("updatedAt") or ""),
+        "confirmedAt": str(meta.get("confirmedAt") or ""),
+    }
+
+
 def chapter_for_episode(story_map: dict[str, Any], episode_id: str) -> dict[str, Any]:
     for chapter in story_map.get("chapter_map") or []:
         if isinstance(chapter, dict) and scope_contains_episode(str(chapter.get("episode_range") or ""), episode_id):
@@ -169,6 +207,28 @@ def relevant_contexts(value: Any, episode_id: str) -> list[dict[str, str]]:
             "target": str(item.get("target") or ""),
             "scope": str(item.get("scope") or ""),
             "note": str(item.get("note") or ""),
+        })
+    return rows
+
+
+def relevant_performance_guidance(value: Any, episode_id: str, asset_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
+    characters = (asset_snapshot.get("assets") or {}).get("characters") or []
+    present_names = {
+        str(row.get("displayName") or row.get("name") or "").strip()
+        for row in characters
+        if isinstance(row, dict) and str(row.get("displayName") or row.get("name") or "").strip()
+    }
+    rows: list[dict[str, Any]] = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict) or episode_id not in {str(value).upper() for value in item.get("episode_ids") or []}:
+            continue
+        targets = [str(name).strip() for name in item.get("characters") or [] if str(name).strip()]
+        if not present_names or not present_names.intersection(targets):
+            continue
+        rows.append({
+            "characters": targets,
+            "episodeIds": [str(value).upper() for value in item.get("episode_ids") or []],
+            "guidance": str(item.get("guidance") or ""),
         })
     return rows
 
@@ -198,6 +258,14 @@ def render_story_context_text(context: dict[str, Any]) -> str:
     ):
         if context.get(key):
             lines.append(f"【{title}】{context[key]}")
+    visual_standard = context.get("visualStandard") if isinstance(context.get("visualStandard"), dict) else {}
+    if visual_standard.get("id"):
+        storyboard_adapter = str((visual_standard.get("adapters") or {}).get("storyboard") or "")
+        lines.append(f"【项目视觉制式】{visual_standard.get('label')}；故事板技术适配：{storyboard_adapter}")
+    performance_rows = context.get("performanceGuidance") or []
+    if performance_rows:
+        lines.append("【本集阶段表演指导】")
+        lines.extend(f"- {'、'.join(row['characters'])}：{row['guidance']}" for row in performance_rows)
     for title, key in (("角色约束", "characterConstraints"), ("连续性约束", "continuityConstraints"), ("章节共享信息", "chapterContexts")):
         rows = context[key]
         if rows:
@@ -237,6 +305,19 @@ def episode_context_stale_reason(project_base: Path, snapshot: dict[str, Any], e
             return f"{source_label(node_id)}不再是已确认状态"
         if str(meta.get("updatedAt") or "") != str(expected.get("updatedAt") or "") or str(meta.get("confirmedAt") or "") != str(expected.get("confirmedAt") or ""):
             return f"{source_label(node_id)}已经更新"
+    direction_path = project_base / "artifacts" / "series" / "project-direction.json"
+    expected_direction = source_refs.get("project_direction") if isinstance(source_refs.get("project_direction"), dict) else {}
+    if not direction_path.is_file():
+        return "项目导演指导已不存在"
+    current_direction_digest = hashlib.sha256(direction_path.read_bytes()).hexdigest()
+    if current_direction_digest != str(expected_direction.get("contentDigest") or ""):
+        return "项目导演指导已经更新"
+    art_path = project_base / "artifacts" / "series" / "project-art-direction.json"
+    expected_art = source_refs.get("project_art_direction") if isinstance(source_refs.get("project_art_direction"), dict) else {}
+    if not art_path.is_file():
+        return "项目美术方案已不存在"
+    if hashlib.sha256(art_path.read_bytes()).hexdigest() != str(expected_art.get("contentDigest") or ""):
+        return "项目美术方案已经更新"
     asset_snapshot = read_json(project_base / "artifacts" / "episode_assets" / f"{snapshot.get('episodeId')}.json", {})
     expected_asset = snapshot.get("assetSnapshotRef") if isinstance(snapshot.get("assetSnapshotRef"), dict) else {}
     if not isinstance(asset_snapshot, dict) or str(asset_snapshot.get("sourceDigest") or "") != str(expected_asset.get("sourceDigest") or ""):
@@ -249,6 +330,11 @@ def digest_payload(payload: dict[str, Any]) -> str:
     return hashlib.sha256(stable.encode("utf-8")).hexdigest()
 
 
+def context_source_digest(payload: dict[str, Any]) -> str:
+    stable_payload = {key: value for key, value in payload.items() if key != "projectVisual"}
+    return digest_payload(stable_payload)
+
+
 def episode_context_path(base: Path, episode_id: str) -> Path:
     return base / "artifacts" / "episode_context" / f"{episode_id}.json"
 
@@ -259,6 +345,8 @@ def source_label(node_id: str) -> str:
         "character_summary": "全集角色生产约束",
         "continuity": "全集视觉连续性约束",
         "chapter_summary": "章节生产上下文",
+        "project_direction": "项目导演指导",
+        "project_art_direction": "项目美术方案",
     }.get(node_id, node_id)
 
 

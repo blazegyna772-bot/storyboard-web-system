@@ -212,6 +212,7 @@ export interface SeriesPipelineState {
     artifactPath: string;
     confirmedAt: string;
     latestRunId: string;
+    updateSuggested?: boolean;
   }>;
   complete: boolean;
 }
@@ -234,6 +235,20 @@ export function saveSeriesScreenplayAnalysis<T extends Record<string, unknown>>(
   return backendRequest<T>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/series-artifacts/screenplay-analysis`, {
     method: "PUT",
     body: JSON.stringify({ artifact }),
+  });
+}
+
+export function saveSeriesProjectDirection<T extends Record<string, unknown>>(projectId: string, artifact: T) {
+  return backendRequest<T>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/series-artifacts/project-direction`, {
+    method: "PUT",
+    body: JSON.stringify({ artifact }),
+  });
+}
+
+export function saveSeriesProjectArtDirection<T extends Record<string, unknown>>(projectId: string, artifact: T, runId = "") {
+  return backendRequest<T>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/series-artifacts/project-art-direction`, {
+    method: "PUT",
+    body: JSON.stringify({ artifact, runId }),
   });
 }
 

@@ -10,11 +10,10 @@
   },
   "current_source": {
     "episode_ids": ["EP01"],
-    "screenplay_files": ["screenplay/EP01.txt"]
+    "screenplay_files": ["artifacts/script_check/episodes/EP01.txt"]
   },
-  "screenplay_analysis_ref": "analysis/screenplay-analysis.json",
-  "art_direction_ref": "art/project-art-direction.json",
-  "style_library_manifest_ref": "style-library/art-manifest.json",
+  "screenplay_analysis_ref": "artifacts/series/screenplay-analysis.json",
+  "art_direction_ref": "artifacts/series/project-art-direction.json",
   "user_requirements": "",
   "batching": {
     "recommended_chars": 12000,
@@ -23,7 +22,7 @@
   "phase_plan": {
     "strategy": "single_run_continuous_phases",
     "phase_order": ["characters", "scenes", "props", "verification"],
-    "shared_work_dir": "runs/asset-extraction/work"
+    "shared_work_dir": "artifacts/agent_runs/series-assets/RUN-asset-extraction-001/work"
   },
-  "output_candidate_ref": "runs/asset-extraction/candidate.json"
+  "output_candidate_ref": "artifacts/agent_runs/series-assets/RUN-asset-extraction-001/candidate-output.json"
 }

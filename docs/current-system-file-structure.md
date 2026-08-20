@@ -103,11 +103,15 @@ Workflow 阶段
 |---|---|---|---|
 | 全集剧本分析 | `screenplay-analyst.yaml` | `screenplay-analysis/` | `screenplay-analysis.json` |
 | 导演定调 | `director.yaml` | `project-direction/` | `project-direction.json` |
-| 美术定调 | `art-director.yaml` | `project-art-direction/` | `project-art-direction.json` |
-| 全集资产 | `art-director.yaml` 的资产模式 | `asset-extraction/` | `asset-catalog.json` |
+| 美术与资产第 1 步：项目美术对齐 | `art-director.yaml` | `project-art-direction/` | `project-art-direction.json` |
+| 美术与资产第 2 步：全集资产设计 | `art-director.yaml` 的资产模式 | `asset-extraction/` | `asset-catalog.json` |
 | 场记与连续性 | `script-supervisor.yaml` | `series-continuity/` | `continuity-sheet.json` |
 
 全集剧本分析的业务、字段、初次与补充运行、校验和修改方式只以 [全集剧本分析现行契约](./screenplay-analysis-contract.md) 为准。旧版本号审核稿和示例不再参与实现判断。
+
+全集导演定调的业务、字段、运行、校验、人工修改和本集消费只以 [全集导演定调现行契约](./project-direction-contract.md) 为准。旧风格包方案和带版本号审核稿不再参与实现判断。
+
+项目视觉制式、项目美术对齐、全集资产设计、人工节点和下游消费只以 [美术与资产现行契约](./project-art-and-assets-contract.md) 为准。旧四类美术风格包和带版本号审核稿不再参与实现判断。
 
 边界如下：
 

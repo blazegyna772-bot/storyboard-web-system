@@ -94,6 +94,7 @@ def create_smoke_demo(root: Path, include_test_videos: bool = True) -> dict[str,
         "targetShotSeconds": 12,
         "aspectRatio": "9:16",
         "contentType": "短剧",
+        "visualStandard": "3d_guoman",
         "smokeDemo": True,
     })
     project.projectId = SMOKE_PROJECT_ID
@@ -106,6 +107,7 @@ def create_smoke_demo(root: Path, include_test_videos: bool = True) -> dict[str,
     persist_assets(base)
     compile_episode_asset_snapshot(root, SMOKE_PROJECT_ID, EPISODE_ID)
     persist_workflow(base)
+    persist_project_direction(base)
     compile_episode_context(root, SMOKE_PROJECT_ID, EPISODE_ID)
     document = compile_episode_panels(root, SMOKE_PROJECT_ID, EPISODE_ID)
     for panel in document["panels"]:
@@ -225,6 +227,37 @@ def persist_workflow(base: Path) -> None:
     for scene_id, blocks in smoke_blocks().items():
         output = {"episode_id": EPISODE_ID, "scene_id": scene_id, "block_max_seconds": 15, "video_blocks": blocks}
         write_scoped_workflow_output(workflow, confirmed_artifact("storyboard_design", "分块规划", output), EPISODE_ID, scene_id)
+
+
+def persist_project_direction(base: Path) -> None:
+    target = base / "artifacts" / "series" / "project-direction.json"
+    write_json(target, {
+        "schema_version": "series-project-direction/v2",
+        "direction_brief": "以人物当下的行动目标组织镜头，保持空间关系清楚；关系变化通过接近、退让和视线反应被看见，危险出现时节奏迅速收紧。",
+        "performance_guidance": [
+            {"characters": ["团团"], "episode_ids": ["EP01"], "guidance": "保持直接、坚韧的行动感；疼痛和恐惧出现后仍让救爷爷的目标推动身体。"},
+            {"characters": ["灵儿"], "episode_ids": ["EP01"], "guidance": "公开交流维持温和表面，独处或确认计划时才让恶意和占有欲进入表情与动作。"},
+        ],
+    })
+    write_json(target.with_suffix(".meta.json"), {
+        "schemaVersion": "series-artifact-meta/v1",
+        "stage": "series-direction",
+        "confirmedAt": utc_now(),
+        "modifiedAt": utc_now(),
+        "sourceArtifactDigests": {},
+    })
+    art_target = base / "artifacts" / "series" / "project-art-direction.json"
+    write_json(art_target, {
+        "schema_version": "series-project-art-direction/v2",
+        "art_direction_brief": "以山村粗粝生活质感和奇幻生灵的冷冽异质感形成对照；人物身份通过朴素织物、旧木器与少量高纯度关键道具建立层级，雪莲和玉佩作为贯穿视觉母题。",
+    })
+    write_json(art_target.with_suffix(".meta.json"), {
+        "schemaVersion": "series-artifact-meta/v1",
+        "stage": "series-art",
+        "confirmedAt": utc_now(),
+        "modifiedAt": utc_now(),
+        "sourceArtifactDigests": {},
+    })
 
 
 def smoke_blocks() -> dict[str, list[dict[str, Any]]]:

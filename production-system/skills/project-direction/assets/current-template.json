@@ -1,11 +1,5 @@
 {
-  "schema_version": "project-direction/v1",
-  "artifact_type": "current",
-  "project_id": "",
-  "series_title": "",
-  "source_history": [],
+  "schema_version": "series-project-direction/v2",
   "direction_brief": "",
-  "style_selection": {"package_ref": "", "project_adjustment": ""},
-  "custom_style_packages": [],
-  "issues": []
+  "performance_guidance": []
 }

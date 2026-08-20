@@ -29,6 +29,8 @@ import {
   loadAgentRun,
   loadSeriesPipelineState,
   resolveAgentRunConflicts,
+  reviewAgentRun,
+  saveSeriesProjectArtDirection,
   type AgentRunRecord,
   type AgentRuntimeCapabilities,
   type ContinuityConflict,
@@ -63,19 +65,19 @@ const STAGES: Array<{
   icon: ReactNode;
 }> = [
   { id: "overview", index: 0, label: "项目总览", short: "进度与单集入口", description: "全集进度、待办与单集生产准备", icon: <LayoutDashboard size={18} /> },
-  { id: "coordination", index: 1, label: "全集统筹", short: "故事、导演与美术", description: "集中审阅剧本分析、导演定调、美术定调与待处理问题", icon: <BookOpen size={18} /> },
+  { id: "coordination", index: 1, label: "全集统筹", short: "故事与导演", description: "集中审阅剧本分析、导演指导与待处理问题", icon: <BookOpen size={18} /> },
   { id: "series-screenplay", index: 2, label: "全集剧本分析", short: "故事与人物", description: "完整故事、人物小传、分集梗概与剧情篇章", icon: <BookOpen size={18} /> },
-  { id: "series-direction", index: 3, label: "导演定调", short: "导演视听", description: "导演总指导与视听风格包", icon: <Users size={18} /> },
-  { id: "series-art", index: 4, label: "美术定调", short: "美术风格", description: "美术总指导与四类风格包", icon: <Palette size={18} /> },
-  { id: "series-assets", index: 5, label: "全集资产", short: "身份与版本", description: "人物、场景、道具身份与稳定版本", icon: <PackageSearch size={18} /> },
+  { id: "series-direction", index: 3, label: "导演定调", short: "导演指导", description: "项目导演总指导与阶段表演指导", icon: <Users size={18} /> },
+  { id: "series-art", index: 4, label: "美术与资产", short: "项目美术对齐", description: "先确定项目美术方案，再进行全集资产设计", icon: <Palette size={18} /> },
+  { id: "series-assets", index: 5, label: "美术与资产", short: "全集资产设计", description: "人物、场景、道具身份、版本与具体设计", icon: <PackageSearch size={18} /> },
   { id: "series-continuity", index: 6, label: "场记顺场表", short: "使用与状态", description: "逐场资产版本、入场状态与持续事件", icon: <ListChecks size={18} /> },
 ];
 
 const STAGE_PREREQUISITES: Record<SeriesAgentStage, string[]> = {
   "series-screenplay": ["分集剧本原文"],
-  "series-direction": ["分集剧本原文", "正式全集剧本分析", "导演视听风格库"],
-  "series-art": ["分集剧本原文", "正式全集剧本分析", "项目锁定参数", "美术风格库"],
-  "series-assets": ["分集剧本原文", "正式全集剧本分析", "正式美术定调", "三类资产风格包"],
+  "series-direction": ["正式全集剧本分析"],
+  "series-art": ["正式全集剧本分析", "项目视觉制式"],
+  "series-assets": ["分集剧本原文", "正式全集剧本分析", "已确认项目美术方案", "项目视觉制式"],
   "series-continuity": ["分集剧本原文", "正式全集资产目录"],
 };
 
@@ -116,7 +118,7 @@ export function SeriesWorkspaceView({
   const updateChatAsset = useCallback((selection: { assetId: string; assetName: string; versionId: string; versionName: string }) => setChatSelection((current) => ({ ...current, ...selection })), []);
   const updateChatScene = useCallback((sceneId: string) => setChatSelection((current) => ({ ...current, sceneId })), []);
 
-  const coordinationAgentStage: SeriesAgentStage | null = coordinationView === "screenplay" ? "series-screenplay" : coordinationView === "direction" ? "series-direction" : coordinationView === "art" ? "series-art" : null;
+  const coordinationAgentStage: SeriesAgentStage | null = coordinationView === "screenplay" ? "series-screenplay" : coordinationView === "direction" ? "series-direction" : null;
   const currentAgentStage = activeStage === "coordination" ? coordinationAgentStage : isAgentStage(activeStage) ? activeStage : null;
   const stageRuns = useMemo(
     () => currentAgentStage ? runs.filter((run) => run.stage === currentAgentStage) : [],
@@ -245,9 +247,42 @@ export function SeriesWorkspaceView({
     }
   }
 
+  async function acceptArtRun(run: AgentRunRecord) {
+    setIsWorking(true);
+    setError("");
+    try {
+      const confirmed = await reviewAgentRun(project.projectId, "series-art", run.runId, true);
+      setRuns((current) => current.map((item) => item.runId === confirmed.runId ? { ...item, ...confirmed } : item));
+      setSelectedRun(confirmed);
+      await refreshWorkspace();
+      setActiveStage("series-assets");
+    } catch (reviewError) {
+      setError(errorMessage(reviewError, "美术方案确认失败"));
+    } finally {
+      setIsWorking(false);
+    }
+  }
+
+  async function saveArtRun(run: AgentRunRecord, artDirectionBrief: string) {
+    setIsWorking(true);
+    setError("");
+    try {
+      await saveSeriesProjectArtDirection(project.projectId, {
+        schema_version: "series-project-art-direction/v2",
+        art_direction_brief: artDirectionBrief,
+      }, run.runId);
+      await refreshWorkspace();
+      setActiveStage("series-assets");
+    } catch (saveError) {
+      setError(errorMessage(saveError, "美术方案保存失败"));
+    } finally {
+      setIsWorking(false);
+    }
+  }
+
   function selectWorkspaceStage(stage: WorkspaceStage) {
-    if (["series-screenplay", "series-direction", "series-art"].includes(stage)) {
-      setCoordinationView(stage === "series-screenplay" ? "screenplay" : stage === "series-direction" ? "direction" : "art");
+    if (["series-screenplay", "series-direction"].includes(stage)) {
+      setCoordinationView(stage === "series-screenplay" ? "screenplay" : "direction");
       setActiveStage("coordination");
       return;
     }
@@ -284,6 +319,7 @@ export function SeriesWorkspaceView({
               pipeline={pipeline}
               analysis={analysis}
               runs={runs}
+              hasVisualStandard={Boolean(project.options.visualStandard)}
               onSelectStage={selectWorkspaceStage}
               onEnterEpisode={onEnterEpisode}
               onManageScript={() => onOpenGlobalStage("script")}
@@ -300,6 +336,7 @@ export function SeriesWorkspaceView({
                     capabilities={capabilities}
                     runs={stageRuns}
                     selectedRun={selectedRun?.stage === currentAgentStage ? selectedRun : null}
+                    hasVisualStandard={Boolean(project.options.visualStandard)}
                     requirement={requirements[currentAgentStage]}
                     isWorking={isWorking}
                     compactHeading
@@ -308,6 +345,8 @@ export function SeriesWorkspaceView({
                     onSelect={(run) => void selectRun(run)}
                     onResolveConflicts={(run, resolutions) => void resolveConflicts(run, resolutions)}
                     onCancel={(run) => void cancelRun(run)}
+                    onConfirmArt={(run) => void acceptArtRun(run)}
+                    onSaveArt={(run, brief) => void saveArtRun(run, brief)}
                     onAssetSelection={updateChatAsset}
                     onSceneSelection={updateChatScene}
                   />}
@@ -321,6 +360,7 @@ export function SeriesWorkspaceView({
               capabilities={capabilities}
               runs={stageRuns}
               selectedRun={selectedRun?.stage === currentAgentStage ? selectedRun : null}
+              hasVisualStandard={Boolean(project.options.visualStandard)}
               requirement={requirements[currentAgentStage]}
               isWorking={isWorking}
               compactHeading
@@ -329,6 +369,8 @@ export function SeriesWorkspaceView({
               onSelect={(run) => void selectRun(run)}
               onResolveConflicts={(run, resolutions) => void resolveConflicts(run, resolutions)}
               onCancel={(run) => void cancelRun(run)}
+              onConfirmArt={(run) => void acceptArtRun(run)}
+              onSaveArt={(run, brief) => void saveArtRun(run, brief)}
               onAssetSelection={updateChatAsset}
               onSceneSelection={updateChatScene}
             />
@@ -341,13 +383,14 @@ export function SeriesWorkspaceView({
   );
 }
 
-function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRun, requirement, isWorking, compactHeading = false, onRequirementChange, onStart, onSelect, onResolveConflicts, onCancel, onAssetSelection, onSceneSelection }: {
+function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRun, hasVisualStandard, requirement, isWorking, compactHeading = false, onRequirementChange, onStart, onSelect, onResolveConflicts, onCancel, onConfirmArt, onSaveArt, onAssetSelection, onSceneSelection }: {
   stage: SeriesAgentStage;
   projectId: string;
   pipeline: SeriesPipelineState | null;
   capabilities: AgentRuntimeCapabilities | null;
   runs: AgentRunRecord[];
   selectedRun: AgentRunRecord | null;
+  hasVisualStandard: boolean;
   requirement: string;
   isWorking: boolean;
   compactHeading?: boolean;
@@ -356,6 +399,8 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
   onSelect: (run: AgentRunRecord) => void;
   onResolveConflicts: (run: AgentRunRecord, resolutions: ContinuityConflictResolution[]) => void;
   onCancel: (run: AgentRunRecord) => void;
+  onConfirmArt: (run: AgentRunRecord) => void;
+  onSaveArt: (run: AgentRunRecord, artDirectionBrief: string) => void;
   onAssetSelection: (selection: { assetId: string; assetName: string; versionId: string; versionName: string }) => void;
   onSceneSelection: (sceneId: string) => void;
 }) {
@@ -368,7 +413,8 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
   const hasFormalWorkbench = Boolean(stageState?.formal);
   const candidateRevision = !stageState?.formal && selectedRun?.status === "completed" && selectedRun.reviewStatus === "unreviewed" && selectedRun.validation?.status === "passed";
   const revisionMode = Boolean(stageState?.formal || candidateRevision);
-  const canStart = capabilities?.runnable && ["ready", "confirmed", "stale", "failed", "awaiting_review"].includes(stageState?.status ?? "not_ready") && !runs.some((run) => ["queued", "running"].includes(run.status)) && (!revisionMode || Boolean(requirement.trim()));
+  const visualStandardReady = stage !== "series-art" || hasVisualStandard;
+  const canStart = capabilities?.runnable && visualStandardReady && ["ready", "confirmed", "stale", "failed", "awaiting_review"].includes(stageState?.status ?? "not_ready") && !runs.some((run) => ["queued", "running"].includes(run.status)) && (!revisionMode || Boolean(requirement.trim()));
   useEffect(() => {
     setResultView(hasFormalWorkbench ? "workbench" : "review");
     setShowRunControls(!stageState?.formal);
@@ -382,6 +428,7 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
   return (
     <div className={`series-stage-page ${compactHeading ? "compact-heading" : ""}`}>
       {!compactHeading && <StageHeading index={descriptor.index} title={descriptor.label} description={descriptor.description} status={stageState?.status ?? "not_ready"} />}
+      {(stage === "series-art" || stage === "series-assets") && <ArtAssetProgress pipeline={pipeline} activeStage={stage} hasVisualStandard={hasVisualStandard} />}
       {stageState?.formal && !showRunControls ? compactHeading ? null : <section className="series-formal-toolbar"><div><CheckCircle2 size={16} /><span><strong>正在使用正式产物</strong><small>{stageState.artifactPath}</small></span></div><button onClick={() => setShowRunControls(true)}><RefreshCcw size={14} />修订正式结果</button></section> : <section className="series-stage-inputs">
         <div className="series-stage-input-head"><strong>本次输入</strong><span>运行时锁定快照</span></div>
         <div className="series-stage-input-grid">
@@ -394,9 +441,9 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
           </label>
         </div>
         <div className="series-stage-run-row">
-          <button className="primary-button" disabled={!canStart || isWorking} onClick={onStart}>{isWorking ? <LoaderCircle className="spin" size={17} /> : <Play size={17} />}{stageState?.formal ? "生成正式结果修订候选" : candidateRevision ? "修订当前候选" : `启动 ${descriptor.label}`}</button>
+          <button className="primary-button" disabled={!canStart || isWorking} onClick={onStart}>{isWorking ? <LoaderCircle className="spin" size={17} /> : <Play size={17} />}{stageState?.formal ? "生成正式结果修订候选" : candidateRevision ? "修订当前候选" : stage === "series-art" ? "生成项目美术方案" : `启动 ${descriptor.label}`}</button>
           {stageState?.formal && <button onClick={() => setShowRunControls(false)}>收起修订区</button>}
-          <span>{revisionMode && !requirement.trim() ? "先写明需要修改什么；未提及且无硬事实冲突的内容会保持不变" : startHint(stageState?.status ?? "not_ready", capabilities)}</span>
+          <span>{stage === "series-art" && !hasVisualStandard ? "先在项目中心选择项目视觉制式" : revisionMode && !requirement.trim() ? "先写明需要修改什么；未提及且无硬事实冲突的内容会保持不变" : stage === "series-art" && stageState?.formal ? "生成修订候选后，由你确认或编辑保存" : startHint(stageState?.status ?? "not_ready", capabilities)}</span>
         </div>
       </section>}
 
@@ -430,11 +477,13 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
                     ? <SeriesContinuityWorkspace projectId={projectId} refreshToken={`${stageState?.confirmedAt ?? ""}:${selectedRun.runId}:${selectedRun.reviewStatus}`} onSceneChange={onSceneSelection} toolbarActions={formalWorkbenchActions} />
                     : ["series-screenplay", "series-direction", "series-art"].includes(stage) && stageState?.formal && resultView === "workbench"
                       ? <SeriesFormalOverview projectId={projectId} stage={stage as Extract<SeriesAgentStage, "series-screenplay" | "series-direction" | "series-art">} refreshToken={`${stageState?.confirmedAt ?? ""}:${selectedRun.runId}:${selectedRun.reviewStatus}`} actions={compactHeading ? <><button onClick={() => { setResultView("review"); setShowRunHistory(true); }}>运行记录 {runs.length}</button><button onClick={() => setShowRunControls(true)}><RefreshCcw size={13} />修订</button></> : undefined} />
+                  : resultView === "review" && stage === "series-art" && selectedRun.status === "completed" && selectedRun.reviewStatus !== "confirmed" && selectedRun.validation?.status === "passed"
+                    ? <ArtDirectionCandidateReview run={selectedRun} isWorking={isWorking} onAccept={() => onConfirmArt(selectedRun)} onSave={(brief) => onSaveArt(selectedRun, brief)} />
                   : resultView === "review" ? <CandidateReviewSections run={selectedRun} expanded={showFullCandidate} onToggle={() => setShowFullCandidate((value) => !value)} /> : null}
               </div>
             </>
           ) : (
-            <div className="series-review-empty"><Sparkles size={26} /><strong>尚无运行结果</strong><span>启动本阶段后，完成结果会自动进入正式工作台。</span></div>
+            <div className="series-review-empty"><Sparkles size={26} /><strong>尚无运行结果</strong><span>{stage === "series-art" ? "生成完成后，在这里对齐并确认项目美术方案。" : "启动本阶段后，完成结果会自动进入正式工作台。"}</span></div>
           )}
         </section>
       </div>
@@ -530,16 +579,16 @@ function CoordinationTabs({ view, pipeline, onChange, compact = false }: { view:
   const tabs: Array<{ id: CoordinationView; label: string; stage?: SeriesAgentStage; icon: ReactNode }> = [
     { id: "screenplay", label: "剧本分析", stage: "series-screenplay", icon: <BookOpen size={15} /> },
     { id: "direction", label: "导演定调", stage: "series-direction", icon: <Clapperboard size={15} /> },
-    { id: "art", label: "美术定调", stage: "series-art", icon: <Palette size={15} /> },
     { id: "issues", label: "待处理", icon: <TriangleAlert size={15} /> },
   ];
-  return <div className={`series-coordination-tabs ${compact ? "compact" : ""}`}>{!compact && <div><strong>全集统筹</strong><span>故事理解、导演方法与视觉规则</span></div>}<nav>{tabs.map((tab) => { const status = tab.stage ? pipeline?.stages[tab.stage].status ?? "not_ready" : "ready"; return <button key={tab.id} className={view === tab.id ? "active" : ""} onClick={() => onChange(tab.id)}>{tab.icon}<span>{tab.label}</span>{!compact && <em className={status}>{tab.id === "issues" ? "集中查看" : statusLabel(status)}</em>}</button>; })}</nav></div>;
+  return <div className={`series-coordination-tabs ${compact ? "compact" : ""}`}>{!compact && <div><strong>全集统筹</strong><span>故事理解与导演指导</span></div>}<nav>{tabs.map((tab) => { const status = tab.stage ? pipeline?.stages[tab.stage].status ?? "not_ready" : "ready"; return <button key={tab.id} className={view === tab.id ? "active" : ""} onClick={() => onChange(tab.id)}>{tab.icon}<span>{tab.label}</span>{!compact && <em className={status}>{tab.id === "issues" ? "集中查看" : statusLabel(status)}</em>}</button>; })}</nav></div>;
 }
 
-function OverviewStage({ pipeline, analysis, runs, onSelectStage, onEnterEpisode, onManageScript }: {
+function OverviewStage({ pipeline, analysis, runs, hasVisualStandard, onSelectStage, onEnterEpisode, onManageScript }: {
   pipeline: SeriesPipelineState | null;
   analysis: ScriptAnalysis;
   runs: AgentRunRecord[];
+  hasVisualStandard: boolean;
   onSelectStage: (stage: WorkspaceStage) => void;
   onEnterEpisode: (episodeId: string) => void;
   onManageScript: () => void;
@@ -558,7 +607,7 @@ function OverviewStage({ pipeline, analysis, runs, onSelectStage, onEnterEpisode
   return (
     <div className="series-overview-page">
       <header className="series-overview-heading">
-        <div><span>全集生产总览</span><h3>{pipeline?.complete ? "全集产物已准备，可以进入单集生产" : hasScript ? `当前应处理：${nextDescriptor.label}` : "当前应处理：导入剧本"}</h3><p>{attentionStages.length ? `${attentionStages.length} 个阶段需要决定或处理异常` : runningCount ? `${runningCount} 项任务正在后台运行` : `${confirmedCount(pipeline)} / 5 项全集正式产物已完成`}{latestRun && latestRunStage ? ` · 最近：${latestRunStage.label} ${runStatusLabel(latestRun.status)}，${formatTime(latestRun.finishedAt || latestRun.startedAt || latestRun.createdAt)}` : ""}</p></div>
+        <div><span>全集生产总览</span><h3>{pipeline?.complete ? "全集产物已准备，可以进入单集生产" : hasScript ? `当前应处理：${nextDescriptor.label}` : "当前应处理：导入剧本"}</h3><p>{attentionStages.length ? `${attentionStages.length} 个阶段需要决定或处理异常` : runningCount ? `${runningCount} 项任务正在后台运行` : `${confirmedBusinessCount(pipeline, hasVisualStandard)} / 4 个业务阶段已完成`}{latestRun && latestRunStage ? ` · 最近：${latestRunStage.label} ${runStatusLabel(latestRun.status)}，${formatTime(latestRun.finishedAt || latestRun.startedAt || latestRun.createdAt)}` : ""}</p></div>
         <button className="primary-button" onClick={hasScript ? () => onSelectStage(nextStage) : onManageScript}>{pipeline?.complete ? "查看场记顺场表" : hasScript ? `进入${nextDescriptor.label}` : "导入剧本"}<ChevronRight size={16} /></button>
       </header>
 
@@ -572,15 +621,10 @@ function OverviewStage({ pipeline, analysis, runs, onSelectStage, onEnterEpisode
 
       <div className="series-overview-workspace">
         <section className="series-overview-production">
-          <header><div><ListChecks size={17} /><span><strong>全集生产区域</strong><small>进入工作台处理正式结论和生产资产</small></span></div><em className={pipeline?.complete ? "complete" : "pending"}>{pipeline?.complete ? "全集已完成" : `${confirmedCount(pipeline)} / 5 已完成`}</em></header>
+          <header><div><ListChecks size={17} /><span><strong>全集生产区域</strong><small>进入工作台处理正式结论和生产资产</small></span></div><em className={pipeline?.complete ? "complete" : "pending"}>{pipeline?.complete ? "全集已完成" : `${confirmedBusinessCount(pipeline, hasVisualStandard)} / 4 已完成`}</em></header>
           <div className="series-overview-stage-list">
-            <button onClick={() => onSelectStage("coordination")}><span className={`series-stage-index ${coordinationStatus(pipeline)}`}>{stageStatusIcon(coordinationStatus(pipeline), <BookOpen size={18} />)}</span><div><strong>全集统筹</strong><small>剧本分析、导演定调、美术定调与统一待处理</small><code>{coordinationConfirmedCount(pipeline)} / 3 项正式结论已完成</code></div><em className={`series-status-chip ${coordinationStatus(pipeline)}`}>{statusLabel(coordinationStatus(pipeline))}</em><ChevronRight size={15} /></button>
-            {(["series-assets"] as SeriesAgentStage[]).map((stage) => {
-              const descriptor = STAGES.find((item) => item.id === stage)!;
-              const state = pipeline?.stages[stage];
-              const status = state?.status ?? "not_ready";
-              return <button key={stage} onClick={() => onSelectStage(stage)}><span className={`series-stage-index ${status}`}>{stageStatusIcon(status, descriptor.icon)}</span><div><strong>{descriptor.label}</strong><small>{state?.formal ? artifactSummary(stage, source) : stageActionSummary(status)}</small>{state?.formal && state.artifactPath ? <code title={state.artifactPath}>{state.artifactPath}</code> : null}</div><em className={`series-status-chip ${status}`}>{statusLabel(status)}</em><ChevronRight size={15} /></button>;
-            })}
+            <button onClick={() => onSelectStage("coordination")}><span className={`series-stage-index ${coordinationStatus(pipeline)}`}>{stageStatusIcon(coordinationStatus(pipeline), <BookOpen size={18} />)}</span><div><strong>全集统筹</strong><small>剧本分析、导演指导与统一待处理</small><code>{coordinationConfirmedCount(pipeline)} / 2 项正式结论已完成</code></div><em className={`series-status-chip ${coordinationStatus(pipeline)}`}>{statusLabel(coordinationStatus(pipeline))}</em><ChevronRight size={15} /></button>
+            <button onClick={() => onSelectStage(artAssetsEntryStage(pipeline))}><span className={`series-stage-index ${artAssetsStatus(pipeline, hasVisualStandard)}`}>{stageStatusIcon(artAssetsStatus(pipeline, hasVisualStandard), <Palette size={18} />)}</span><div><strong>美术与资产</strong><small>{pipeline?.stages["series-assets"].formal ? artifactSummary("series-assets", source) : pipeline?.stages["series-art"].formal ? "项目美术已确认，下一步进行全集资产设计" : !hasVisualStandard ? "先在项目设置选择视觉制式" : stageActionSummary(pipeline?.stages["series-art"].status ?? "not_ready")}</small><code>{artAssetConfirmedCount(pipeline)} / 2 步已完成</code></div><em className={`series-status-chip ${artAssetsStatus(pipeline, hasVisualStandard)}`}>{statusLabel(artAssetsStatus(pipeline, hasVisualStandard))}</em><ChevronRight size={15} /></button>
             <details className="series-overview-advanced"><summary>高级数据与核验</summary><button onClick={() => onSelectStage("series-continuity")}><span className={`series-stage-index ${pipeline?.stages["series-continuity"].status ?? "not_ready"}`}>{stageStatusIcon(pipeline?.stages["series-continuity"].status ?? "not_ready", <ListChecks size={18} />)}</span><div><strong>场记顺场表</strong><small>供 AI 和程序消费；普通用户只需处理被推送的异常</small></div><em className={`series-status-chip ${pipeline?.stages["series-continuity"].status ?? "not_ready"}`}>{statusLabel(pipeline?.stages["series-continuity"].status ?? "not_ready")}</em><ChevronRight size={15} /></button></details>
           </div>
         </section>
@@ -633,6 +677,28 @@ function CandidateReviewSections({ run, expanded, onToggle }: { run: AgentRunRec
   </div>;
 }
 
+function ArtDirectionCandidateReview({ run, isWorking, onAccept, onSave }: { run: AgentRunRecord; isWorking: boolean; onAccept: () => void; onSave: (brief: string) => void }) {
+  const sourceBrief = String(run.candidateOutput?.art_direction_brief ?? "");
+  const [brief, setBrief] = useState(sourceBrief);
+  useEffect(() => setBrief(sourceBrief), [run.runId, sourceBrief]);
+  const changed = brief.trim() !== sourceBrief.trim();
+  return <section className="art-direction-alignment">
+    <header><div><Palette size={18} /><span><strong>项目美术方案</strong><small>确认后进入全集资产设计</small></span></div></header>
+    <label><span>可直接修改 Agent 的方案</span><textarea value={brief} onChange={(event) => setBrief(event.target.value)} /></label>
+    <footer><span>{changed ? "当前包含人工修改" : "当前为 Agent 完整推荐"}</span><div><button disabled={isWorking} onClick={onAccept}>接受推荐并继续</button><button className="primary-button" disabled={isWorking || !brief.trim()} onClick={() => onSave(brief)}>{isWorking ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />}{changed ? "保存修改并继续" : "保存并继续"}</button></div></footer>
+  </section>;
+}
+
+function ArtAssetProgress({ pipeline, activeStage, hasVisualStandard }: { pipeline: SeriesPipelineState | null; activeStage: SeriesAgentStage; hasVisualStandard: boolean }) {
+  const artStatus = hasVisualStandard ? pipeline?.stages["series-art"].status ?? "not_ready" : "not_ready";
+  const assetStatus = pipeline?.stages["series-assets"].status ?? "not_ready";
+  return <div className="art-asset-progress" aria-label="美术与资产阶段进度">
+    <div className={activeStage === "series-art" ? "active" : artStatus === "confirmed" ? "complete" : ""}><span>{artStatus === "confirmed" ? <Check size={14} /> : "1"}</span><strong>项目美术对齐</strong><small>{statusLabel(artStatus)}</small></div>
+    <ChevronRight size={15} />
+    <div className={activeStage === "series-assets" ? "active" : assetStatus === "confirmed" ? "complete" : ""}><span>{assetStatus === "confirmed" ? <Check size={14} /> : "2"}</span><strong>全集资产设计</strong><small>{statusLabel(assetStatus)}</small></div>
+  </div>;
+}
+
 function stageWorkspaceLabel(stage: SeriesAgentStage) {
   return stage === "series-assets" ? "资产工作台" : stage === "series-continuity" ? "顺场工作台" : "正式结果";
 }
@@ -646,11 +712,11 @@ function nextProductionStage(pipeline: SeriesPipelineState | null): WorkspaceSta
 }
 
 function coordinationConfirmedCount(pipeline: SeriesPipelineState | null) {
-  return (["series-screenplay", "series-direction", "series-art"] as SeriesAgentStage[]).filter((stage) => pipeline?.stages[stage].status === "confirmed").length;
+  return (["series-screenplay", "series-direction"] as SeriesAgentStage[]).filter((stage) => pipeline?.stages[stage].status === "confirmed").length;
 }
 
 function coordinationStatus(pipeline: SeriesPipelineState | null): SeriesStageStatus {
-  const statuses = (["series-screenplay", "series-direction", "series-art"] as SeriesAgentStage[]).map((stage) => pipeline?.stages[stage].status ?? "not_ready");
+  const statuses = (["series-screenplay", "series-direction"] as SeriesAgentStage[]).map((stage) => pipeline?.stages[stage].status ?? "not_ready");
   if (statuses.some((status) => status === "failed")) return "failed";
   if (statuses.some((status) => status === "stale")) return "stale";
   if (statuses.some((status) => status === "running")) return "running";
@@ -661,7 +727,27 @@ function coordinationStatus(pipeline: SeriesPipelineState | null): SeriesStageSt
 }
 
 function coordinationRefreshToken(pipeline: SeriesPipelineState | null) {
-  return (["series-screenplay", "series-direction", "series-art"] as SeriesAgentStage[]).map((stage) => pipeline?.stages[stage].confirmedAt ?? "").join(":");
+  return (["series-screenplay", "series-direction"] as SeriesAgentStage[]).map((stage) => pipeline?.stages[stage].confirmedAt ?? "").join(":");
+}
+
+function artAssetsEntryStage(pipeline: SeriesPipelineState | null): SeriesAgentStage {
+  return pipeline?.stages["series-art"].status === "confirmed" ? "series-assets" : "series-art";
+}
+
+function artAssetConfirmedCount(pipeline: SeriesPipelineState | null) {
+  return (["series-art", "series-assets"] as SeriesAgentStage[]).filter((stage) => pipeline?.stages[stage].status === "confirmed").length;
+}
+
+function artAssetsStatus(pipeline: SeriesPipelineState | null, hasVisualStandard: boolean): SeriesStageStatus {
+  if (!hasVisualStandard && !pipeline?.stages["series-art"].formal) return "not_ready";
+  const statuses = (["series-art", "series-assets"] as SeriesAgentStage[]).map((stage) => pipeline?.stages[stage].status ?? "not_ready");
+  if (statuses.some((status) => status === "failed")) return "failed";
+  if (statuses.some((status) => status === "stale")) return "stale";
+  if (statuses.some((status) => status === "running")) return "running";
+  if (statuses.some((status) => status === "awaiting_review")) return "awaiting_review";
+  if (statuses.every((status) => status === "confirmed")) return "confirmed";
+  if (statuses.some((status) => status === "ready" || status === "confirmed")) return "ready";
+  return "not_ready";
 }
 
 function stageActionSummary(status: SeriesStageStatus) {
@@ -679,15 +765,19 @@ function stageActionSummary(status: SeriesStageStatus) {
 function artifactSummary(stage: SeriesAgentStage, source: SeriesPipelineState["source"] | undefined) {
   return {
     "series-screenplay": `${source?.chapterCount ?? 0} 个章节 · 分集梗概与人物信息`,
-    "series-direction": "导演总指导与视听风格包",
-    "series-art": "美术总指导与资产风格包",
+    "series-direction": "导演总指导与阶段表演指导",
+    "series-art": "已确认的项目美术方案",
     "series-assets": `${source?.assetCount ?? 0} 项正式资产及版本`,
     "series-continuity": `${source?.sceneCount ?? 0} 场资产使用与起始状态`,
   }[stage];
 }
 
-function confirmedCount(pipeline: SeriesPipelineState | null) {
-  return AGENT_STAGES.filter((stage) => pipeline?.stages[stage].status === "confirmed").length;
+function confirmedBusinessCount(pipeline: SeriesPipelineState | null, hasVisualStandard: boolean) {
+  const screenplay = pipeline?.stages["series-screenplay"].status === "confirmed" ? 1 : 0;
+  const direction = pipeline?.stages["series-direction"].status === "confirmed" ? 1 : 0;
+  const artAssets = artAssetsStatus(pipeline, hasVisualStandard) === "confirmed" ? 1 : 0;
+  const continuity = pipeline?.stages["series-continuity"].status === "confirmed" ? 1 : 0;
+  return screenplay + direction + artAssets + continuity;
 }
 
 function stageStatusIcon(status: SeriesStageStatus, fallback: ReactNode) {
@@ -727,7 +817,7 @@ function hasBlockingConflicts(run: AgentRunRecord) {
 function startHint(status: SeriesStageStatus, capabilities: AgentRuntimeCapabilities | null) {
   if (!capabilities?.runnable) return capabilities?.blockedReason || "本机 Codex CLI 尚未就绪";
   if (status === "not_ready") return "请先完成前置阶段";
-  if (status === "stale") return "剧本范围已变化，需要更新正式结果";
+  if (status === "stale") return "上游正式结果已变化，需要更新当前结果";
   if (status === "confirmed") return "可重新运行；校验通过后自动替换正式版本";
   return "启动后可离开本阶段，运行记录会持续保存";
 }

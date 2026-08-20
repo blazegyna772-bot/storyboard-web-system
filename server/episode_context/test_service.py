@@ -27,10 +27,21 @@ class EpisodeContextCompilerTests(unittest.TestCase):
             "sources": {
                 "story_map": {"output": {
                     "series_narrative": "身份错位贯穿全剧",
-                    "director_direction_analysis": "克制近景",
                     "art_direction_analysis": "古装写实",
                     "world_setting_analysis": "架空府邸",
                 }, "meta": {"updatedAt": "1", "confirmedAt": "2"}},
+                "project_direction": {"output": {
+                    "direction_brief": "克制近景",
+                    "performance_guidance": [
+                        {"characters": ["团团"], "episode_ids": ["EP02"], "guidance": "试探中保留退路。"},
+                        {"characters": ["王妃"], "episode_ids": ["EP02"], "guidance": "保持公开威压。"},
+                        {"characters": ["团团"], "episode_ids": ["EP03"], "guidance": "主动承担选择。"},
+                    ],
+                }, "meta": {}, "contentDigest": "direction-1"},
+                "project_art_direction": {"output": {
+                    "schema_version": "series-project-art-direction/v2",
+                    "art_direction_brief": "府邸秩序严整，身份层级通过材质与色彩区分。",
+                }, "meta": {}, "contentDigest": "art-1"},
                 "character_summary": {"output": {"character_constraints": [
                     {"target": "团团", "scope": "EP01-EP03", "note": "保持村居版"},
                     {"target": "王妃", "scope": "EP04", "note": "后章出现"},
@@ -42,14 +53,19 @@ class EpisodeContextCompilerTests(unittest.TestCase):
                     {"target": "空间", "scope": "EP01-EP02", "note": "人物由左向右进入"},
                 ]}, "meta": {"updatedAt": "1", "confirmedAt": "2"}},
             },
-            "assetSnapshot": {"sourceDigest": "asset-1", "compiledAt": "3"},
+            "assetSnapshot": {"sourceDigest": "asset-1", "compiledAt": "3", "assets": {"characters": [{"displayName": "团团"}]}},
+            "projectVisual": {"id": "3d_guoman", "label": "3D 国漫", "adapters": {"storyboard": "3D 国漫故事板"}},
         }
 
         result = build_episode_context_document(payload)
 
         self.assertEqual([row["target"] for row in result["storyContext"]["characterConstraints"]], ["团团"])
         self.assertEqual([row["target"] for row in result["storyContext"]["continuityConstraints"]], ["木簪"])
+        self.assertEqual([row["guidance"] for row in result["storyContext"]["performanceGuidance"]], ["试探中保留退路。"])
         self.assertIn("【导演总指导】克制近景", result["storyContextText"])
+        self.assertIn("【美术总指导】府邸秩序严整", result["storyContextText"])
+        self.assertIn("【项目视觉制式】3D 国漫", result["storyContextText"])
+        self.assertIn("【本集阶段表演指导】", result["storyContextText"])
         self.assertIn("【章节共享信息】", result["storyContextText"])
 
     def test_snapshot_stale_check_covers_script_sources_and_assets(self):
@@ -65,6 +81,12 @@ class EpisodeContextCompilerTests(unittest.TestCase):
             write_json(workflow / "chapter_summary" / "chapter_summary_01.meta.json", chapter_meta)
             refs["chapter_summary"] = {"updatedAt": "chapter-1", "confirmedAt": "chapter-2"}
             write_json(base / "artifacts" / "episode_assets" / "EP01.json", {"sourceDigest": "asset-1"})
+            direction_path = base / "artifacts" / "series" / "project-direction.json"
+            write_json(direction_path, {"schema_version": "series-project-direction/v2", "direction_brief": "克制", "performance_guidance": []})
+            direction_digest = hashlib.sha256(direction_path.read_bytes()).hexdigest()
+            art_path = base / "artifacts" / "series" / "project-art-direction.json"
+            write_json(art_path, {"schema_version": "series-project-art-direction/v2", "art_direction_brief": "克制层级"})
+            art_digest = hashlib.sha256(art_path.read_bytes()).hexdigest()
             script = "正式剧本"
             snapshot = {
                 "episodeId": "EP01",
@@ -73,6 +95,8 @@ class EpisodeContextCompilerTests(unittest.TestCase):
                 "assetSnapshotRef": {"sourceDigest": "asset-1"},
                 "storyContext": {"chapterId": "chapter_01"},
             }
+            snapshot["sourceRefs"]["project_direction"] = {"contentDigest": direction_digest}
+            snapshot["sourceRefs"]["project_art_direction"] = {"contentDigest": art_digest}
 
             self.assertEqual(episode_context_stale_reason(base, snapshot, script), "")
             self.assertIn("剧本", episode_context_stale_reason(base, snapshot, "变更后的剧本"))

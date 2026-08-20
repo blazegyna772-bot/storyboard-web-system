@@ -1,4 +1,4 @@
 interface:
-  display_name: "全集导演定调"
-  short_description: "通读全集剧本并形成可审核、可继承的项目导演总指导与视听风格包"
-  default_prompt: "使用 $project-direction 通读本项目剧本与已确认分析，形成可供单集分镜继承的全集导演定调候选。"
+  display_name: "项目导演定调"
+  short_description: "形成项目导演总指导与人物阶段表演指导"
+  default_prompt: "使用 $project-direction 根据正式剧本分析完成项目导演定调。"

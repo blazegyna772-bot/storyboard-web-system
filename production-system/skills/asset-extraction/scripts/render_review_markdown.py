@@ -48,14 +48,6 @@ def render_version(version: dict[str, Any], heading_level: int = 4) -> list[str]
         f"**完整生产设计：** {version['design_description']}",
         "",
     ]
-    views = version.get("production_views")
-    if views:
-        lines.extend(["**人物生产视图：**", ""])
-        if views.get("selection_closeup"):
-            lines.append(f"- 近景选角：{views['selection_closeup']}")
-        if views.get("full_body_reference"):
-            lines.append(f"- 全身定妆：{views['full_body_reference']}")
-        lines.append("")
     lines.extend(["**依据：**", "", *render_sources(version["sources"]), ""])
     return lines
 
