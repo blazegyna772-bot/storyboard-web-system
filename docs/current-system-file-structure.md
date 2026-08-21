@@ -205,7 +205,7 @@ Workflow 阶段
 - 修改或追加 `input/episodes` 后，旧正式剧本立即失效，不能继续进入全集阶段。
 - Agent 结果先落在 `agent_runs`；只有满足正式化条件才写入 `artifacts/series`。
 - 单集生产只消费编译落盘的 `episode_assets`，不直接消费资产页面的实时投影。
-- `records/`、`true_sources/` 和 `story_workflow/` 目前仍保留给旧基线，不得反向限制新的正式数据模型。
+- `records/`、`true_sources/` 和 `story_workflow/` 目前仍保留给旧基线，不得反向限制新的正式数据模型。新的全集 Agent、Schema、校验和正式化不得把 `story_workflow/` 作为剧本分析或其他全集结论的来源；旧单集页面在迁移完成前可以继续消费其过渡产物。
 - 字字、剪映或其他软件只能通过显式适配器导出，不成为 App 内部真源。
 
 ## 五、日常判断方法

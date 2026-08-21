@@ -336,7 +336,7 @@ def series_agent_generation_schema(stage: str, run_mode: str = "initial") -> dic
     """Return the schema for Agent-authored content before App metadata injection."""
     schema_mode = "incremental" if run_mode == "incremental" else "initial"
     formal = stage_schema(stage, schema_mode)
-    if stage not in {"series-screenplay", "series-direction", "series-assets"}:
+    if stage not in {"series-screenplay", "series-direction", "series-art", "series-assets"}:
         return codex_output_schema(formal)
     generation = json.loads(json.dumps(formal, ensure_ascii=False))
     if stage == "series-assets":
@@ -387,10 +387,48 @@ def screenplay_task_payload(context: dict[str, Any], instruction: str, parameter
     return {
         "mode": mode,
         "current_episode_ids": list(scope.get("taskEpisodeIds") or []),
-        "prior_episode_ids": list(scope.get("priorEpisodeIds") or []) if mode in {"incremental", "revision"} else [],
+        "prior_episode_ids": list(scope.get("priorEpisodeIds") or []) if mode == "incremental" else [],
         "prior_analysis_ref": prior_analysis_ref,
-        "output_language": str(context.get("projectLanguage") or "zh-CN"),
         "project_requirements": instruction,
+    }
+
+
+def direction_task_payload(context: dict[str, Any], instruction: str) -> dict[str, Any]:
+    revision = context.get("revision") if isinstance(context.get("revision"), dict) else {}
+    revision_mode = str(revision.get("mode") or "initial")
+    mode = "revision" if revision_mode in {"formal_revision", "candidate_revision"} else "initial"
+    current_direction_ref = ""
+    if revision_mode == "formal_revision":
+        current_direction_ref = "artifacts/series/project-direction.json"
+    elif revision_mode == "candidate_revision":
+        current_direction_ref = "artifacts/series/revision-base.json"
+    return {
+        "mode": mode,
+        "screenplay_analysis_ref": "artifacts/series/screenplay-analysis.json",
+        "current_direction_ref": current_direction_ref,
+        "user_requirements": instruction,
+    }
+
+
+def art_direction_task_payload(context: dict[str, Any], instruction: str) -> dict[str, Any]:
+    revision = context.get("revision") if isinstance(context.get("revision"), dict) else {}
+    revision_mode = str(revision.get("mode") or "initial")
+    mode = "revision" if revision_mode in {"formal_revision", "candidate_revision"} else "initial"
+    current_art_direction_ref = ""
+    if revision_mode == "formal_revision":
+        current_art_direction_ref = "artifacts/series/project-art-direction.json"
+    elif revision_mode == "candidate_revision":
+        current_art_direction_ref = "artifacts/series/revision-base.json"
+    scope = context.get("scope") if isinstance(context.get("scope"), dict) else {}
+    episode_ids = [str(value).upper() for value in scope.get("taskEpisodeIds") or []]
+    visual_standard = context.get("visualStandard") if isinstance(context.get("visualStandard"), dict) else {}
+    return {
+        "mode": mode,
+        "screenplay_files": [f"artifacts/script_check/episodes/{episode_id}.txt" for episode_id in episode_ids],
+        "screenplay_analysis_ref": "artifacts/series/screenplay-analysis.json",
+        "visual_standard": visual_standard,
+        "current_art_direction_ref": current_art_direction_ref,
+        "user_requirements": instruction,
     }
 
 
@@ -766,8 +804,6 @@ def create_agent_run(
     project = read_json(base / "project.json", {})
     context["projectId"] = project_id
     context["projectTitle"] = str(project.get("name") or project.get("title") or project_id)
-    if stage == "series-screenplay":
-        context["projectLanguage"] = str((project.get("options") or {}).get("contentLanguage") or "zh-CN")
     if stage == "series-art":
         context["visualStandard"] = visual_standard_config(str((project.get("options") or {}).get("visualStandard") or ""))
     locked_workspace = write_locked_workspace(directory, base, context)
@@ -784,6 +820,10 @@ def create_agent_run(
     parameters: dict[str, Any] = {}
     if stage == "series-screenplay":
         context["professionalTask"] = screenplay_task_payload(context, instruction, parameters)
+    elif stage == "series-direction":
+        context["professionalTask"] = direction_task_payload(context, instruction)
+    elif stage == "series-art":
+        context["professionalTask"] = art_direction_task_payload(context, instruction)
     generation_schema = series_agent_generation_schema(stage, revision["mode"]) if stage in SERIES_AGENT_STAGES else codex_output_schema(output_schema)
     write_json(directory / "output-schema.json", generation_schema)
     prompt = (
@@ -1011,9 +1051,9 @@ def save_formal_project_direction(
 ) -> dict[str, Any]:
     base = get_project_base(root_path, project_id)
     normalized = {
-        "schema_version": "series-project-direction/v2",
+        "schema_version": "series-project-direction/v3",
         "direction_brief": str(artifact.get("direction_brief") or "").strip(),
-        "performance_guidance": json.loads(json.dumps(artifact.get("performance_guidance") or [], ensure_ascii=False)),
+        "arc_guidance": json.loads(json.dumps(artifact.get("arc_guidance") or [], ensure_ascii=False)),
     }
     errors = validate_stage_output(normalized, "series-direction", base, "initial")
     if errors:
@@ -1051,7 +1091,7 @@ def save_formal_project_art_direction(
     if not str((project.get("options") or {}).get("visualStandard") or ""):
         raise ValueError("请先在项目设置中选择项目视觉制式。")
     normalized = {
-        "schema_version": "series-project-art-direction/v2",
+        "schema_version": "series-project-art-direction/v3",
         "art_direction_brief": str(artifact.get("art_direction_brief") or "").strip(),
     }
     errors = validate_stage_output(normalized, "series-art", base, "initial")
@@ -1619,12 +1659,19 @@ def build_series_agent_prompt(
     scope = context.get("scope") if isinstance(context.get("scope"), dict) else {}
     revision_mode = str(revision.get("mode") or "initial")
     professional_task = ""
-    if stage == "series-screenplay":
+    if stage in {"series-screenplay", "series-direction", "series-art"}:
+        task_payload = (
+            screenplay_task_payload(context, instruction, parameters)
+            if stage == "series-screenplay"
+            else direction_task_payload(context, instruction)
+            if stage == "series-direction"
+            else art_direction_task_payload(context, instruction)
+        )
         professional_task = f"""
 ## 本次专业任务输入
 
 ```json
-{json.dumps(context.get("professionalTask") or screenplay_task_payload(context, instruction, parameters), ensure_ascii=False, indent=2)}
+{json.dumps(context.get("professionalTask") or task_payload, ensure_ascii=False, indent=2)}
 ```
 
 只消费这些专业任务字段。项目标识、剧名、任务 ID、来源快照和正式化状态由编排器写入，不要在专业输出中生成或复制。
@@ -1683,6 +1730,7 @@ def build_series_agent_prompt(
 {current_input}
 
 本次要求：{instruction.strip() or '依据正式剧本分析完成项目导演定调。'}
+{professional_task}
 
 最终只输出符合 output schema 的 JSON。
 
@@ -1708,14 +1756,15 @@ def build_series_agent_prompt(
             f"先读取 `{current_artifact}` 了解当前方案，再按本次要求形成一份完整的新方案。"
             if current_artifact else ""
         )
-        visual_standard = context.get("visualStandard") if isinstance(context.get("visualStandard"), dict) else {}
-        visual_standard_label = str(visual_standard.get("label") or visual_standard.get("id") or "")
         return f"""你是本项目的{role}。{focus}。
 
-调用 `read_series_artifact` 读取 `screenplay-analysis`，结合项目视觉制式“{visual_standard_label}”形成项目美术方案。
+默认只调用 `read_series_artifact` 读取 `screenplay-analysis`。只有时代、地域、社会身份或反复出现的视觉事实在分析中不够明确，且会改变项目级视觉结论时，才调用 `search_series_text` 定向核对；搜索结果仍不足时，只回读相关少量分集。不得通读全集原文。
 {current_input}
 
-本次要求：{instruction.strip() or '依据正式剧本分析完成项目美术方案。'}
+不得读取 `project-direction`。不要提取具体资产，不写资产字段、资产版本规则、单项资产设计、篇章美术、镜头、表演、连续性或提示词。
+
+本次要求：{instruction.strip() or '依据锁定全集剧本、正式剧本分析和项目视觉制式完成项目美术总指导。'}
+{professional_task}
 
 最终只输出符合 output schema 的 JSON。
 
@@ -1922,7 +1971,7 @@ def validate_series_semantics(value: dict[str, Any], stage: str, workspace: Path
             errors.append(f"{path}.sourceRef 不是正式资产目录路径。")
         if source_type == "series-analysis" and evidence_type not in {"analysis", "paraphrase"}:
             errors.append(f"{path}.evidenceType 对既有分析必须是 analysis 或 paraphrase。")
-        if source_type == "series-analysis" and not re.fullmatch(r"(?:artifacts/story_workflow/(story_map|character_summary|continuity)\.json|asset_usage\.json|asset_states\.json|confirmed-asset-candidate)", str(evidence.get("sourceRef") or "")):
+        if source_type == "series-analysis" and not re.fullmatch(r"(?:artifacts/series/(screenplay-analysis|project-direction|project-art-direction|asset-catalog|continuity-sheet)\.json|asset_usage\.json|asset_states\.json)", str(evidence.get("sourceRef") or "")):
             errors.append(f"{path}.sourceRef 不是允许的全集分析来源。")
 
     if stage == "series-assets":
@@ -2172,9 +2221,9 @@ def lock_series_run_metadata(candidate: dict[str, Any], stage: str, record: dict
         if run_mode == "incremental":
             candidate["artifact_type"] = "incremental_candidate"
     elif stage == "series-direction":
-        candidate["schema_version"] = "series-project-direction/v2"
+        candidate["schema_version"] = "series-project-direction/v3"
     elif stage == "series-art":
-        candidate["schema_version"] = "series-project-art-direction/v2"
+        candidate["schema_version"] = "series-project-art-direction/v3"
     elif stage == "series-assets":
         context = record.get("context") if isinstance(record.get("context"), dict) else {}
         scope = context.get("scope") if isinstance(context.get("scope"), dict) else {}

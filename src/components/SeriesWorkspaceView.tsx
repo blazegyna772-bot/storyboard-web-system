@@ -67,7 +67,7 @@ const STAGES: Array<{
   { id: "overview", index: 0, label: "项目总览", short: "进度与单集入口", description: "全集进度、待办与单集生产准备", icon: <LayoutDashboard size={18} /> },
   { id: "coordination", index: 1, label: "全集统筹", short: "故事与导演", description: "集中审阅剧本分析、导演指导与待处理问题", icon: <BookOpen size={18} /> },
   { id: "series-screenplay", index: 2, label: "全集剧本分析", short: "故事与人物", description: "完整故事、人物小传、分集梗概与剧情篇章", icon: <BookOpen size={18} /> },
-  { id: "series-direction", index: 3, label: "导演定调", short: "导演指导", description: "项目导演总指导与阶段表演指导", icon: <Users size={18} /> },
+  { id: "series-direction", index: 3, label: "导演定调", short: "导演指导", description: "项目导演总指导与篇章导演指导", icon: <Users size={18} /> },
   { id: "series-art", index: 4, label: "美术与资产", short: "项目美术对齐", description: "先确定项目美术方案，再进行全集资产设计", icon: <Palette size={18} /> },
   { id: "series-assets", index: 5, label: "美术与资产", short: "全集资产设计", description: "人物、场景、道具身份、版本与具体设计", icon: <PackageSearch size={18} /> },
   { id: "series-continuity", index: 6, label: "场记顺场表", short: "使用与状态", description: "逐场资产版本、入场状态与持续事件", icon: <ListChecks size={18} /> },
@@ -76,7 +76,7 @@ const STAGES: Array<{
 const STAGE_PREREQUISITES: Record<SeriesAgentStage, string[]> = {
   "series-screenplay": ["分集剧本原文"],
   "series-direction": ["正式全集剧本分析"],
-  "series-art": ["正式全集剧本分析", "项目视觉制式"],
+  "series-art": ["分集剧本原文", "正式全集剧本分析", "项目视觉制式"],
   "series-assets": ["分集剧本原文", "正式全集剧本分析", "已确认项目美术方案", "项目视觉制式"],
   "series-continuity": ["分集剧本原文", "正式全集资产目录"],
 };
@@ -268,7 +268,7 @@ export function SeriesWorkspaceView({
     setError("");
     try {
       await saveSeriesProjectArtDirection(project.projectId, {
-        schema_version: "series-project-art-direction/v2",
+        schema_version: "series-project-art-direction/v3",
         art_direction_brief: artDirectionBrief,
       }, run.runId);
       await refreshWorkspace();
@@ -441,7 +441,7 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
           </label>
         </div>
         <div className="series-stage-run-row">
-          <button className="primary-button" disabled={!canStart || isWorking} onClick={onStart}>{isWorking ? <LoaderCircle className="spin" size={17} /> : <Play size={17} />}{stageState?.formal ? "生成正式结果修订候选" : candidateRevision ? "修订当前候选" : stage === "series-art" ? "生成项目美术方案" : `启动 ${descriptor.label}`}</button>
+          <button className="primary-button" disabled={!canStart || isWorking} onClick={onStart}>{isWorking ? <LoaderCircle className="spin" size={17} /> : <Play size={17} />}{stageState?.formal ? "生成正式结果修订候选" : candidateRevision ? "修订当前候选" : stage === "series-art" ? "生成项目美术总指导" : `启动 ${descriptor.label}`}</button>
           {stageState?.formal && <button onClick={() => setShowRunControls(false)}>收起修订区</button>}
           <span>{stage === "series-art" && !hasVisualStandard ? "先在项目中心选择项目视觉制式" : revisionMode && !requirement.trim() ? "先写明需要修改什么；未提及且无硬事实冲突的内容会保持不变" : stage === "series-art" && stageState?.formal ? "生成修订候选后，由你确认或编辑保存" : startHint(stageState?.status ?? "not_ready", capabilities)}</span>
         </div>
@@ -483,7 +483,7 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
               </div>
             </>
           ) : (
-            <div className="series-review-empty"><Sparkles size={26} /><strong>尚无运行结果</strong><span>{stage === "series-art" ? "生成完成后，在这里对齐并确认项目美术方案。" : "启动本阶段后，完成结果会自动进入正式工作台。"}</span></div>
+            <div className="series-review-empty"><Sparkles size={26} /><strong>尚无运行结果</strong><span>{stage === "series-art" ? "生成完成后，在这里对齐并确认项目美术总指导。" : "启动本阶段后，完成结果会自动进入正式工作台。"}</span></div>
           )}
         </section>
       </div>
@@ -765,8 +765,8 @@ function stageActionSummary(status: SeriesStageStatus) {
 function artifactSummary(stage: SeriesAgentStage, source: SeriesPipelineState["source"] | undefined) {
   return {
     "series-screenplay": `${source?.chapterCount ?? 0} 个章节 · 分集梗概与人物信息`,
-    "series-direction": "导演总指导与阶段表演指导",
-    "series-art": "已确认的项目美术方案",
+    "series-direction": "导演总指导与篇章导演指导",
+    "series-art": "已确认的项目美术总指导",
     "series-assets": `${source?.assetCount ?? 0} 项正式资产及版本`,
     "series-continuity": `${source?.sceneCount ?? 0} 场资产使用与起始状态`,
   }[stage];
@@ -826,7 +826,7 @@ function stageRequirementPlaceholder(stage: SeriesAgentStage) {
   return {
     "series-screenplay": "例如：重点核对人物身份变化；未填写则按剧本自行分析。",
     "series-direction": "例如：表演克制，避免夸张喜剧处理；未填写则由导演自行定调。",
-    "series-art": "例如：现代纽约但保留轻奇幻异族质感；未填写则由美术自行定调。",
+    "series-art": "例如：现代纽约但保留轻奇幻异族质感；参考资料只约束指定对象；未填写则由美术自行定调。",
     "series-assets": "例如：亲属人物注意骨相联系；未填写则按正式美术方案执行。",
     "series-continuity": "例如：重点核对持有物转移；未填写则按剧本顺序完整核验。",
   }[stage];

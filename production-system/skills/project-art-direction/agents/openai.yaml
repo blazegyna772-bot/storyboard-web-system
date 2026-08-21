@@ -1,4 +1,4 @@
 interface:
   display_name: "全集项目美术定调"
-  short_description: "依据正式剧本分析和项目视觉制式形成项目美术方案候选"
-  default_prompt: "Use $project-art-direction with the locked formal screenplay analysis and project visual standard to produce a project art-direction candidate."
+  short_description: "从全集剧本建立后续资产共同遵守的项目视觉体系"
+  default_prompt: "使用 $project-art-direction 读取正式剧本分析和项目视觉制式，必要时定向核对锁定原文，输出带标题与换行的项目美术总指导候选。"

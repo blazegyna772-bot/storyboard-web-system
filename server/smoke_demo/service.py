@@ -227,13 +227,34 @@ def persist_workflow(base: Path) -> None:
 
 
 def persist_project_direction(base: Path) -> None:
+    analysis_target = base / "artifacts" / "series" / "screenplay-analysis.json"
+    write_json(analysis_target, {
+        "schema_version": "series-screenplay-analysis/v2",
+        "series_analysis": {
+            "full_story_synopsis": "团团遭灵儿诱骗进入后山寻找雪莲，遇险之际，灵儿夺走身份玉佩并害死爷爷。",
+            "themes": ["身份争夺", "背叛与成长"],
+            "genre_tags": ["古装奇幻", "身份错位"],
+            "story_world": "奇幻力量真实存在的架空古代山村。",
+            "characters": [
+                {"name": "团团", "profile": "为救爷爷主动寻找雪莲的孩子。"},
+                {"name": "灵儿", "profile": "试图夺取团团身份与命运的竞争者。"},
+            ],
+        },
+        "episode_summaries": [{"episode_id": "EP01", "title": "雪莲与玉佩", "synopsis": "团团遇险，灵儿夺走玉佩并害死爷爷。"}],
+        "story_arcs": [{"arc_id": "ARC01", "title": "诱骗与夺取", "episode_ids": ["EP01"], "synopsis": "灵儿利用团团的救人目标完成诱骗，并趁机夺取身份凭证。"}],
+    })
+    write_json(analysis_target.with_suffix(".meta.json"), {
+        "schemaVersion": "series-artifact-meta/v1",
+        "stage": "series-screenplay",
+        "confirmedAt": utc_now(),
+        "modifiedAt": utc_now(),
+    })
     target = base / "artifacts" / "series" / "project-direction.json"
     write_json(target, {
-        "schema_version": "series-project-direction/v2",
+        "schema_version": "series-project-direction/v3",
         "direction_brief": "以人物当下的行动目标组织镜头，保持空间关系清楚；关系变化通过接近、退让和视线反应被看见，危险出现时节奏迅速收紧。",
-        "performance_guidance": [
-            {"characters": ["团团"], "episode_ids": ["EP01"], "guidance": "保持直接、坚韧的行动感；疼痛和恐惧出现后仍让救爷爷的目标推动身体。"},
-            {"characters": ["灵儿"], "episode_ids": ["EP01"], "guidance": "公开交流维持温和表面，独处或确认计划时才让恶意和占有欲进入表情与动作。"},
+        "arc_guidance": [
+            {"arc_id": "ARC01", "guidance": "团团仍以救爷爷为压倒性目标，疼痛和恐惧只能改变行动代价，不能取代行动方向；灵儿在公开关系中维持温和表面，恶意和占有欲只在信息与关系允许的范围内外露。"},
         ],
     })
     write_json(target.with_suffix(".meta.json"), {
@@ -245,7 +266,7 @@ def persist_project_direction(base: Path) -> None:
     })
     art_target = base / "artifacts" / "series" / "project-art-direction.json"
     write_json(art_target, {
-        "schema_version": "series-project-art-direction/v2",
+        "schema_version": "series-project-art-direction/v3",
         "art_direction_brief": "以山村粗粝生活质感和奇幻生灵的冷冽异质感形成对照；人物身份通过朴素织物、旧木器与少量高纯度关键道具建立层级，雪莲和玉佩作为贯穿视觉母题。",
     })
     write_json(art_target.with_suffix(".meta.json"), {

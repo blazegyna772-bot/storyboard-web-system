@@ -1,16 +1,14 @@
 {
-  "schema_version": "series-project-direction/v2",
+  "schema_version": "series-project-direction/v3",
   "direction_brief": "全剧以人物关系中的主动权变化组织观看距离。冲突建立时先让空间位置和双方目标清楚，再靠近人物捕捉选择发生的一刻；动作段保持方向和结果明确，关系兑现段允许节奏放缓，让人物的等待、回应与主动靠近完整发生。",
-  "performance_guidance": [
+  "arc_guidance": [
     {
-      "characters": ["Luna", "Ares"],
-      "episode_ids": ["EP01", "EP02", "EP03"],
-      "guidance": "关系仍处于控制与逃离阶段。Ares 习惯占据空间和缩短距离，Luna 始终保留观察出口、抵抗和撤离的身体准备。"
+      "arc_id": "ARC01",
+      "guidance": "关系仍处于控制与逃离阶段。Ares 相信自己拥有关系主动权，Luna 的配合仍以寻找脱离机会为前提；亲近不能被处理为信任已经建立，双方的试探与防御需要持续可见。"
     },
     {
-      "characters": ["Luna", "Ares"],
-      "episode_ids": ["EP19", "EP20", "EP21"],
-      "guidance": "关系进入交还选择与主动留下阶段。Ares 的克制通过停止、后退和等待被看见，Luna 开始主动缩短距离并提出共同计划。"
+      "arc_id": "ARC02",
+      "guidance": "关系进入交还选择与主动留下阶段。Ares 已放弃以控制换取安全感，但不能提前表现为确信会被接受；Luna 的留下来自主动选择，关系处理应让双方重新协商信任，而不是沿用前一篇章的追逐与防御。"
     }
   ]
 }

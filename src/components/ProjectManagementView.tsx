@@ -528,7 +528,7 @@ export function ProjectNameDialog({
           <div className="create-series-form">
             <label>项目名称<input value={value} onChange={(event) => onChange(event.target.value)} placeholder={`默认：${defaultName}`} autoFocus /></label>
             <div className="create-series-callout"><strong>AI 导演台本 · 原稿直用</strong><span>导入后默认跳过 LLM 格式校检；完成分集确认即可进入全集分析。格式校检仍可按需单独启动。</span></div>
-            <label>产物语言<select value={contentLanguage} onChange={(event) => setContentLanguage(event.target.value)}><option value="zh-CN">中文</option><option value="en-US">英文</option></select></label>
+            <label>默认台词语言<select value={contentLanguage} onChange={(event) => setContentLanguage(event.target.value)}><option value="zh-CN">中文</option><option value="en-US">英文</option></select></label>
             <label>内容形态<select value={contentType} onChange={(event) => setContentType(event.target.value)}><option value="短剧">短剧</option><option value="剧集">剧集</option><option value="电影">电影</option><option value="短片">短片</option><option value="广告">广告</option></select></label>
             <label>画面比例<select value={aspectRatio} onChange={(event) => setAspectRatio(event.target.value)}><option value="9:16">9:16 竖屏</option><option value="16:9">16:9 横屏</option><option value="1:1">1:1 方形</option></select></label>
             <label>项目视觉制式<select value={visualStandard} onChange={(event) => setVisualStandard(event.target.value as VisualStandard)}><option value="">请选择</option>{VISUAL_STANDARD_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>

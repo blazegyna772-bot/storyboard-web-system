@@ -9,6 +9,7 @@ from server.episode_context.service import (
     build_episode_context_document,
     episode_context_stale_reason,
     render_story_context_text,
+    story_arc_for_episode,
 )
 from server.storage.json_io import write_json
 
@@ -24,22 +25,24 @@ class EpisodeContextCompilerTests(unittest.TestCase):
                 "chapter_note": "身份冲突升级",
                 "visual_note": "冷色府邸",
             },
+            "storyArc": {"arc_id": "ARC01", "title": "身份试探", "episode_ids": ["EP01", "EP02", "EP03"]},
             "sources": {
                 "story_map": {"output": {
                     "series_narrative": "身份错位贯穿全剧",
                     "art_direction_analysis": "古装写实",
                     "world_setting_analysis": "架空府邸",
                 }, "meta": {"updatedAt": "1", "confirmedAt": "2"}},
+                "screenplay_analysis": {"output": {
+                    "story_arcs": [{"arc_id": "ARC01", "title": "身份试探", "episode_ids": ["EP01", "EP02", "EP03"], "synopsis": "身份冲突逐步建立。"}],
+                }, "meta": {}, "contentDigest": "screenplay-1"},
                 "project_direction": {"output": {
                     "direction_brief": "克制近景",
-                    "performance_guidance": [
-                        {"characters": ["团团"], "episode_ids": ["EP02"], "guidance": "试探中保留退路。"},
-                        {"characters": ["王妃"], "episode_ids": ["EP02"], "guidance": "保持公开威压。"},
-                        {"characters": ["团团"], "episode_ids": ["EP03"], "guidance": "主动承担选择。"},
+                    "arc_guidance": [
+                        {"arc_id": "ARC01", "guidance": "团团在试探中保留退路，王妃维持公开威压。"},
                     ],
                 }, "meta": {}, "contentDigest": "direction-1"},
                 "project_art_direction": {"output": {
-                    "schema_version": "series-project-art-direction/v2",
+                    "schema_version": "series-project-art-direction/v3",
                     "art_direction_brief": "府邸秩序严整，身份层级通过材质与色彩区分。",
                 }, "meta": {}, "contentDigest": "art-1"},
                 "character_summary": {"output": {"character_constraints": [
@@ -61,11 +64,11 @@ class EpisodeContextCompilerTests(unittest.TestCase):
 
         self.assertEqual([row["target"] for row in result["storyContext"]["characterConstraints"]], ["团团"])
         self.assertEqual([row["target"] for row in result["storyContext"]["continuityConstraints"]], ["木簪"])
-        self.assertEqual([row["guidance"] for row in result["storyContext"]["performanceGuidance"]], ["试探中保留退路。"])
+        self.assertEqual(result["storyContext"]["arcGuidance"], "团团在试探中保留退路，王妃维持公开威压。")
         self.assertIn("【导演总指导】克制近景", result["storyContextText"])
         self.assertIn("【美术总指导】府邸秩序严整", result["storyContextText"])
         self.assertIn("【项目视觉制式】3D 国漫", result["storyContextText"])
-        self.assertIn("【本集阶段表演指导】", result["storyContextText"])
+        self.assertIn("【本章导演指导：ARC01 · 身份试探】", result["storyContextText"])
         self.assertIn("【章节共享信息】", result["storyContextText"])
 
     def test_snapshot_stale_check_covers_script_sources_and_assets(self):
@@ -82,10 +85,13 @@ class EpisodeContextCompilerTests(unittest.TestCase):
             refs["chapter_summary"] = {"updatedAt": "chapter-1", "confirmedAt": "chapter-2"}
             write_json(base / "artifacts" / "episode_assets" / "EP01.json", {"sourceDigest": "asset-1"})
             direction_path = base / "artifacts" / "series" / "project-direction.json"
-            write_json(direction_path, {"schema_version": "series-project-direction/v2", "direction_brief": "克制", "performance_guidance": []})
+            screenplay_analysis_path = base / "artifacts" / "series" / "screenplay-analysis.json"
+            write_json(screenplay_analysis_path, {"schema_version": "series-screenplay-analysis/v2", "story_arcs": [{"arc_id": "ARC01", "episode_ids": ["EP01"]}]})
+            screenplay_analysis_digest = hashlib.sha256(screenplay_analysis_path.read_bytes()).hexdigest()
+            write_json(direction_path, {"schema_version": "series-project-direction/v3", "direction_brief": "克制", "arc_guidance": [{"arc_id": "ARC01", "guidance": "保持克制。"}]})
             direction_digest = hashlib.sha256(direction_path.read_bytes()).hexdigest()
             art_path = base / "artifacts" / "series" / "project-art-direction.json"
-            write_json(art_path, {"schema_version": "series-project-art-direction/v2", "art_direction_brief": "克制层级"})
+            write_json(art_path, {"schema_version": "series-project-art-direction/v3", "art_direction_brief": "克制层级"})
             art_digest = hashlib.sha256(art_path.read_bytes()).hexdigest()
             script = "正式剧本"
             snapshot = {
@@ -96,6 +102,7 @@ class EpisodeContextCompilerTests(unittest.TestCase):
                 "storyContext": {"chapterId": "chapter_01"},
             }
             snapshot["sourceRefs"]["project_direction"] = {"contentDigest": direction_digest}
+            snapshot["sourceRefs"]["screenplay_analysis"] = {"contentDigest": screenplay_analysis_digest}
             snapshot["sourceRefs"]["project_art_direction"] = {"contentDigest": art_digest}
 
             self.assertEqual(episode_context_stale_reason(base, snapshot, script), "")
@@ -116,6 +123,15 @@ class EpisodeContextCompilerTests(unittest.TestCase):
             "chapterContexts": [],
         })
         self.assertTrue(text.startswith("【角色约束】\n- 团团"))
+
+    def test_story_arc_lookup_rejects_overlapping_arc_coverage(self):
+        analysis = {"story_arcs": [
+            {"arc_id": "ARC01", "episode_ids": ["EP01"]},
+            {"arc_id": "ARC02", "episode_ids": ["EP01"]},
+        ]}
+
+        with self.assertRaisesRegex(ValueError, "同时属于多个"):
+            story_arc_for_episode(analysis, "EP01")
 
 
 if __name__ == "__main__":

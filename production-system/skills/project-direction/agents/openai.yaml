@@ -1,4 +1,4 @@
 interface:
   display_name: "项目导演定调"
-  short_description: "形成项目导演总指导与人物阶段表演指导"
+  short_description: "形成项目导演总指导与按剧情篇章组织的导演指导"
   default_prompt: "使用 $project-direction 根据正式剧本分析完成项目导演定调。"

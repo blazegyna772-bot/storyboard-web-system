@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "series-project-art-direction/v2",
+  "$id": "series-project-art-direction/v3",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "art_direction_brief"],
   "properties": {
-    "schema_version": {"const": "series-project-art-direction/v2"},
+    "schema_version": {"const": "series-project-art-direction/v3"},
     "art_direction_brief": {"type": "string", "minLength": 1}
   }
 }

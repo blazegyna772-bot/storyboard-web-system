@@ -1,21 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "series-project-direction/v2",
+  "$id": "series-project-direction/v3",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "direction_brief", "performance_guidance"],
+  "required": ["schema_version", "direction_brief", "arc_guidance"],
   "properties": {
-    "schema_version": {"const": "series-project-direction/v2"},
+    "schema_version": {"const": "series-project-direction/v3"},
     "direction_brief": {"type": "string", "minLength": 1},
-    "performance_guidance": {
+    "arc_guidance": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["characters", "episode_ids", "guidance"],
+        "required": ["arc_id", "guidance"],
         "properties": {
-          "characters": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
-          "episode_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "pattern": "^EP[0-9]+$"}},
+          "arc_id": {"type": "string", "pattern": "^ARC[0-9]{2,}$"},
           "guidance": {"type": "string", "minLength": 1}
         }
       }

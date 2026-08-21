@@ -6,8 +6,18 @@
   "required": ["mode", "screenplay_analysis_ref", "current_direction_ref", "user_requirements"],
   "properties": {
     "mode": {"enum": ["initial", "revision"]},
-    "screenplay_analysis_ref": {"type": "string", "minLength": 1},
-    "current_direction_ref": {"type": "string"},
+    "screenplay_analysis_ref": {"const": "artifacts/series/screenplay-analysis.json"},
+    "current_direction_ref": {"enum": ["", "artifacts/series/project-direction.json", "artifacts/series/revision-base.json"]},
     "user_requirements": {"type": "string"}
-  }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"const": "initial"}}},
+      "then": {"properties": {"current_direction_ref": {"maxLength": 0}}}
+    },
+    {
+      "if": {"properties": {"mode": {"const": "revision"}}},
+      "then": {"properties": {"current_direction_ref": {"minLength": 1}}}
+    }
+  ]
 }

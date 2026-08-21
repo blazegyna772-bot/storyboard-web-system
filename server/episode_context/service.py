@@ -62,12 +62,16 @@ def context_source_payload(root_path: Path, project_id: str, episode_id: str) ->
         raise ValueError(f"本集不存在或尚未形成正式剧本：{episode_id}")
     workflow_base = base / "artifacts" / "story_workflow"
     sources = {node_id: read_confirmed_source(workflow_base, node_id) for node_id in REQUIRED_SERIES_SOURCES}
+    sources["screenplay_analysis"] = read_formal_series_source(base, "screenplay-analysis")
     sources["project_direction"] = read_formal_series_source(base, "project-direction")
     sources["project_art_direction"] = read_formal_series_source(base, "project-art-direction")
     chapter = chapter_for_episode(sources["story_map"]["output"], episode_id)
     if not chapter:
         raise ValueError(f"全集生产定位没有覆盖 {episode_id} 的生产章节。")
     chapter_id = str(chapter.get("chapter_id") or "chapter_01")
+    story_arc = story_arc_for_episode(sources["screenplay_analysis"]["output"], episode_id)
+    if not story_arc:
+        raise ValueError(f"正式剧本分析的剧情篇章没有覆盖 {episode_id}。")
     sources["chapter_summary"] = read_confirmed_chapter_source(workflow_base, chapter_id)
     asset_slice = read_asset_production_slice(root_path, project_id, episode_id)
     asset_snapshot = asset_slice.get("snapshotProjection")
@@ -82,6 +86,7 @@ def context_source_payload(root_path: Path, project_id: str, episode_id: str) ->
         "projectId": project_id,
         "episode": {"episodeId": episode_id, "title": str(episode.get("title") or ""), "text": str(episode.get("text") or "")},
         "chapter": chapter,
+        "storyArc": story_arc,
         "sources": sources,
         "assetSnapshot": asset_snapshot,
         "projectVisual": visual_standard_config(str(options.get("visualStandard") or "")),
@@ -99,11 +104,8 @@ def build_episode_context_document(source_payload: dict[str, Any]) -> dict[str, 
     chapter_contexts = relevant_contexts(sources["chapter_summary"]["output"].get("production_context"), episode_id)
     direction = sources["project_direction"]["output"]
     art_direction = sources["project_art_direction"]["output"]
-    performance_guidance = relevant_performance_guidance(
-        direction.get("performance_guidance"),
-        episode_id,
-        source_payload["assetSnapshot"],
-    )
+    story_arc = source_payload["storyArc"]
+    arc_guidance = relevant_arc_guidance(direction.get("arc_guidance"), str(story_arc.get("arc_id") or ""))
     source_digest = context_source_digest(source_payload)
     story_context = {
         "seriesNarrative": str(story_map.get("series_narrative") or ""),
@@ -111,8 +113,10 @@ def build_episode_context_document(source_payload: dict[str, Any]) -> dict[str, 
         "chapterId": str(chapter.get("chapter_id") or ""),
         "chapterRange": str(chapter.get("episode_range") or ""),
         "chapterNarrative": str(chapter.get("chapter_note") or ""),
+        "storyArcId": str(story_arc.get("arc_id") or ""),
+        "storyArcTitle": str(story_arc.get("title") or ""),
         "directorGuidance": str(direction.get("direction_brief") or ""),
-        "performanceGuidance": performance_guidance,
+        "arcGuidance": arc_guidance,
         "artGuidance": str(art_direction.get("art_direction_brief") or ""),
         "visualStandard": source_payload.get("projectVisual") or {},
         "worldGuidance": str(story_map.get("world_setting_analysis") or ""),
@@ -198,6 +202,16 @@ def chapter_for_episode(story_map: dict[str, Any], episode_id: str) -> dict[str,
     return {}
 
 
+def story_arc_for_episode(screenplay_analysis: dict[str, Any], episode_id: str) -> dict[str, Any]:
+    matches = [
+        row for row in screenplay_analysis.get("story_arcs") or []
+        if isinstance(row, dict) and episode_id in {str(value).upper() for value in row.get("episode_ids") or []}
+    ]
+    if len(matches) > 1:
+        raise ValueError(f"正式剧本分析中 {episode_id} 同时属于多个剧情篇章。")
+    return matches[0] if matches else {}
+
+
 def relevant_contexts(value: Any, episode_id: str) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     for item in value if isinstance(value, list) else []:
@@ -211,26 +225,15 @@ def relevant_contexts(value: Any, episode_id: str) -> list[dict[str, str]]:
     return rows
 
 
-def relevant_performance_guidance(value: Any, episode_id: str, asset_snapshot: dict[str, Any]) -> list[dict[str, Any]]:
-    characters = (asset_snapshot.get("assets") or {}).get("characters") or []
-    present_names = {
-        str(row.get("displayName") or row.get("name") or "").strip()
-        for row in characters
-        if isinstance(row, dict) and str(row.get("displayName") or row.get("name") or "").strip()
-    }
-    rows: list[dict[str, Any]] = []
-    for item in value if isinstance(value, list) else []:
-        if not isinstance(item, dict) or episode_id not in {str(value).upper() for value in item.get("episode_ids") or []}:
-            continue
-        targets = [str(name).strip() for name in item.get("characters") or [] if str(name).strip()]
-        if not present_names or not present_names.intersection(targets):
-            continue
-        rows.append({
-            "characters": targets,
-            "episodeIds": [str(value).upper() for value in item.get("episode_ids") or []],
-            "guidance": str(item.get("guidance") or ""),
-        })
-    return rows
+def relevant_arc_guidance(value: Any, arc_id: str) -> str:
+    matches = [
+        str(item.get("guidance") or "").strip()
+        for item in value if isinstance(value, list)
+        if isinstance(item, dict) and str(item.get("arc_id") or "").upper() == arc_id.upper()
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"项目导演指导必须为 {arc_id} 提供且只提供一条篇章指导。")
+    return matches[0]
 
 
 def scope_contains_episode(scope: str, episode_id: str) -> bool:
@@ -262,10 +265,9 @@ def render_story_context_text(context: dict[str, Any]) -> str:
     if visual_standard.get("id"):
         storyboard_adapter = str((visual_standard.get("adapters") or {}).get("storyboard") or "")
         lines.append(f"【项目视觉制式】{visual_standard.get('label')}；故事板技术适配：{storyboard_adapter}")
-    performance_rows = context.get("performanceGuidance") or []
-    if performance_rows:
-        lines.append("【本集阶段表演指导】")
-        lines.extend(f"- {'、'.join(row['characters'])}：{row['guidance']}" for row in performance_rows)
+    if context.get("arcGuidance"):
+        arc_label = " · ".join(value for value in (str(context.get("storyArcId") or ""), str(context.get("storyArcTitle") or "")) if value)
+        lines.append(f"【本章导演指导{f'：{arc_label}' if arc_label else ''}】{context['arcGuidance']}")
     for title, key in (("角色约束", "characterConstraints"), ("连续性约束", "continuityConstraints"), ("章节共享信息", "chapterContexts")):
         rows = context[key]
         if rows:
@@ -306,6 +308,12 @@ def episode_context_stale_reason(project_base: Path, snapshot: dict[str, Any], e
         if str(meta.get("updatedAt") or "") != str(expected.get("updatedAt") or "") or str(meta.get("confirmedAt") or "") != str(expected.get("confirmedAt") or ""):
             return f"{source_label(node_id)}已经更新"
     direction_path = project_base / "artifacts" / "series" / "project-direction.json"
+    screenplay_analysis_path = project_base / "artifacts" / "series" / "screenplay-analysis.json"
+    expected_screenplay_analysis = source_refs.get("screenplay_analysis") if isinstance(source_refs.get("screenplay_analysis"), dict) else {}
+    if not screenplay_analysis_path.is_file():
+        return "正式剧本分析已不存在"
+    if hashlib.sha256(screenplay_analysis_path.read_bytes()).hexdigest() != str(expected_screenplay_analysis.get("contentDigest") or ""):
+        return "正式剧本分析已经更新"
     expected_direction = source_refs.get("project_direction") if isinstance(source_refs.get("project_direction"), dict) else {}
     if not direction_path.is_file():
         return "项目导演指导已不存在"
@@ -346,6 +354,7 @@ def source_label(node_id: str) -> str:
         "continuity": "全集视觉连续性约束",
         "chapter_summary": "章节生产上下文",
         "project_direction": "项目导演指导",
+        "screenplay_analysis": "正式剧本分析",
         "project_art_direction": "项目美术方案",
     }.get(node_id, node_id)
 

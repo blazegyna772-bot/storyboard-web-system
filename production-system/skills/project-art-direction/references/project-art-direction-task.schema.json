@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "project-art-direction-task/v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["mode", "screenplay_files", "screenplay_analysis_ref", "visual_standard", "current_art_direction_ref", "user_requirements"],
+  "properties": {
+    "mode": {"enum": ["initial", "revision"]},
+    "screenplay_files": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^artifacts/script_check/episodes/EP[0-9]+\\.txt$"}
+    },
+    "screenplay_analysis_ref": {"const": "artifacts/series/screenplay-analysis.json"},
+    "visual_standard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "adapters"],
+      "properties": {
+        "id": {"enum": ["live_action", "3d_guoman", "2d_animation"]},
+        "label": {"type": "string", "minLength": 1},
+        "adapters": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["character", "scene", "prop", "storyboard"],
+          "properties": {
+            "character": {"type": "string", "minLength": 1},
+            "scene": {"type": "string", "minLength": 1},
+            "prop": {"type": "string", "minLength": 1},
+            "storyboard": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
+    "current_art_direction_ref": {"enum": ["", "artifacts/series/project-art-direction.json", "artifacts/series/revision-base.json"]},
+    "user_requirements": {"type": "string"}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"const": "initial"}}},
+      "then": {"properties": {"current_art_direction_ref": {"maxLength": 0}}}
+    },
+    {
+      "if": {"properties": {"mode": {"const": "revision"}}},
+      "then": {"properties": {"current_art_direction_ref": {"minLength": 1}}}
+    }
+  ]
+}

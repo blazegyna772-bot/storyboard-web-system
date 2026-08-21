@@ -215,26 +215,19 @@ def validate_screenplay_candidate_semantics(value: dict[str, Any], base: Path, r
 def validate_direction_candidate_references(value: dict[str, Any], base: Path) -> list[str]:
     """Validate only references the App can determine exactly."""
     analysis = read_json(artifact_path(base, "screenplay-analysis"), {})
-    series_analysis = analysis.get("series_analysis") if isinstance(analysis, dict) else {}
-    known_characters = {
-        str(row.get("name") or "").strip()
-        for row in (series_analysis or {}).get("characters") or []
-        if isinstance(row, dict) and str(row.get("name") or "").strip()
-    }
-    known_episodes = {
-        str(row.get("episode_id") or "").upper()
-        for row in analysis.get("episode_summaries") or []
-        if isinstance(row, dict) and str(row.get("episode_id") or "").strip()
-    }
-    errors: list[str] = []
-    for index, row in enumerate(value.get("performance_guidance") or []):
-        unknown_characters = [name for name in row.get("characters") or [] if str(name).strip() not in known_characters]
-        unknown_episodes = [episode_id for episode_id in row.get("episode_ids") or [] if str(episode_id).upper() not in known_episodes]
-        if unknown_characters:
-            errors.append(f"performance_guidance[{index}].characters 引用了剧本分析中不存在的人物：{'、'.join(unknown_characters)}。")
-        if unknown_episodes:
-            errors.append(f"performance_guidance[{index}].episode_ids 引用了剧本分析中不存在的分集：{'、'.join(unknown_episodes)}。")
-    return errors
+    expected_arc_ids = [
+        str(row.get("arc_id") or "").upper()
+        for row in analysis.get("story_arcs") or []
+        if isinstance(row, dict) and str(row.get("arc_id") or "").strip()
+    ] if isinstance(analysis, dict) else []
+    actual_arc_ids = [
+        str(row.get("arc_id") or "").upper()
+        for row in value.get("arc_guidance") or []
+        if isinstance(row, dict)
+    ]
+    if actual_arc_ids != expected_arc_ids:
+        return ["arc_guidance 必须按正式剧本分析的剧情篇章顺序不重不漏地覆盖全部 arc_id。"]
+    return []
 
 
 def screenplay_source_refs(value: Any) -> list[str]:
@@ -539,7 +532,7 @@ def resolve_stage_sources(base: Path, stage: str, task_episode_ids: list[str] | 
             project = read_json(base / "project.json", {})
             if not str((project.get("options") or {}).get("visualStandard") or ""):
                 raise ValueError("请先在项目设置中选择项目视觉制式。")
-            candidates = [base / "project.json", artifact_path(base, "screenplay-analysis")]
+            candidates = [base / "project.json", *scripts, artifact_path(base, "screenplay-analysis")]
         else:
             candidates = [artifact_path(base, "screenplay-analysis")]
         current = stage_artifact_path(base, stage)

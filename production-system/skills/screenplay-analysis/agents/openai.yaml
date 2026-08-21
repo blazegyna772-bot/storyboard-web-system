@@ -1,4 +1,4 @@
 interface:
   display_name: "全集剧本分析"
-  short_description: "分析全剧故事、创作定位、人物、融合式分集、章节与增量更新候选"
-  default_prompt: "使用 $screenplay-analysis 分析当前项目锁定的全集或新增剧本，并输出结构化分析候选。"
+  short_description: "分析全剧故事、主题与故事类型、人物、分集梗概、剧情篇章与增量更新候选"
+  default_prompt: "使用 $screenplay-analysis 分析当前项目锁定的全集或新增剧本，并输出待 App 校验和正式写入的结构化分析候选。"

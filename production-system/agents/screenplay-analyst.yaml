@@ -15,20 +15,15 @@ modes:
       - 剧本未完结时如实分析到当前结束位置，不虚构后续高潮或结局
     inputs:
       - 当前任务范围内的正式剧本
-      - 项目正式产物语言
       - 项目本轮要求，可为空
       - 补充剧本时的当前正式剧本分析
+      - 修订时的当前正式剧本分析或待修订候选
     outputs:
       - 当前完整的全剧分析
       - 本次任务范围内的分集梗概
       - 当前完整的剧情篇章
     skills:
       - screenplay-analysis
-
-  episode-production-support:
-    status: preserved-for-later-stage
-    purpose: 从正式剧本分析中提取单集需要的全剧、所属篇章和相邻分集剧情上下文。
-    skills: []
 
 boundaries:
   - 剧本原文高于分析摘要，不把推测写成剧本事实

@@ -4,13 +4,12 @@
   "title": "剧本分析专业任务",
   "type": "object",
   "additionalProperties": false,
-  "required": ["mode", "current_episode_ids", "prior_episode_ids", "prior_analysis_ref", "output_language", "project_requirements"],
+  "required": ["mode", "current_episode_ids", "prior_episode_ids", "prior_analysis_ref", "project_requirements"],
   "properties": {
     "mode": {"enum": ["initial", "incremental", "revision"]},
     "current_episode_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
     "prior_episode_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
     "prior_analysis_ref": {"type": "string"},
-    "output_language": {"enum": ["zh-CN", "en-US"]},
     "project_requirements": {"type": "string"}
   },
   "allOf": [
@@ -26,6 +25,7 @@
       "if": {"properties": {"mode": {"const": "revision"}}},
       "then": {
         "properties": {
+          "prior_episode_ids": {"maxItems": 0},
           "prior_analysis_ref": {"enum": ["artifacts/series/screenplay-analysis.json", "artifacts/series/revision-base.json"]},
           "project_requirements": {"minLength": 1}
         }

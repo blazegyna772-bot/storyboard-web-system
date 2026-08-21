@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpen, Clapperboard, LoaderCircle, Palette, Pencil, Plus, Save, Trash2, UserRound, X } from "lucide-react";
+import { AlertTriangle, BookOpen, Clapperboard, LoaderCircle, Palette, Pencil, Save, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { loadSeriesFormalArtifact, saveSeriesProjectArtDirection, saveSeriesProjectDirection, saveSeriesScreenplayAnalysis, type SeriesAgentStage, type SeriesArtifactName } from "../lib/agentRuntimeApi";
 
@@ -127,18 +127,18 @@ function TextDetail({ title, subtitle, text }: { title?: string; subtitle?: stri
 
 function DirectionOverview({ projectId, artifact, editable = false, actions, onSaved }: { projectId: string; artifact: AnyRecord; editable?: boolean; actions?: ReactNode; onSaved?: (value: AnyRecord) => void }) {
   const normalized = () => ({
-    schema_version: "series-project-direction/v2",
+    schema_version: "series-project-direction/v3",
     direction_brief: String(artifact.direction_brief ?? ""),
-    performance_guidance: clone(artifact.performance_guidance ?? []),
+    arc_guidance: clone(artifact.arc_guidance ?? []),
   });
   const [current, setCurrent] = useState<AnyRecord>(normalized);
   const [draft, setDraft] = useState<AnyRecord>(normalized);
-  const [view, setView] = useState<"brief" | "performance">("brief");
+  const [view, setView] = useState<"brief" | "arcs">("brief");
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    const value = { schema_version: "series-project-direction/v2", direction_brief: String(artifact.direction_brief ?? ""), performance_guidance: clone(artifact.performance_guidance ?? []) };
+    const value = { schema_version: "series-project-direction/v3", direction_brief: String(artifact.direction_brief ?? ""), arc_guidance: clone(artifact.arc_guidance ?? []) };
     setCurrent(value); setDraft(clone(value)); setEditing(false); setError("");
   }, [artifact]);
   function beginEdit() { setDraft(clone(current)); setEditing(true); setError(""); }
@@ -151,11 +151,11 @@ function DirectionOverview({ projectId, artifact, editable = false, actions, onS
     } catch (saveError) { setError(messageOf(saveError, "正式导演指导保存失败")); }
     finally { setSaving(false); }
   }
-  const rows = current.performance_guidance ?? [];
+  const rows = current.arc_guidance ?? [];
   return <div className="formal-overview style-overview">
     <header className="formal-overview-tabs">
       <button className={view === "brief" ? "active" : ""} onClick={() => setView("brief")}><Clapperboard size={14} />导演阐述</button>
-      <button className={view === "performance" ? "active" : ""} onClick={() => setView("performance")}><UserRound size={14} />阶段表演指导 <span>{rows.length}</span></button>
+      <button className={view === "arcs" ? "active" : ""} onClick={() => setView("arcs")}><BookOpen size={14} />篇章导演指导 <span>{rows.length}</span></button>
       <div className="formal-overview-actions">
         {editable && (editing ? <><button title="取消修改" onClick={cancelEdit} disabled={saving}><X size={14} /></button><button className="primary-button" onClick={() => void save()} disabled={saving}>{saving ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />}保存</button></> : <button onClick={beginEdit}><Pencil size={14} />编辑文字</button>)}
         {actions}
@@ -163,39 +163,36 @@ function DirectionOverview({ projectId, artifact, editable = false, actions, onS
     </header>
     <div className="style-overview-body">
       {error && <div className="formal-edit-error"><AlertTriangle size={15} />{error}</div>}
-      {editing ? <DirectionEditor artifact={draft} view={view} onChange={setDraft} /> : view === "brief" ? <ReadableBrief text={current.direction_brief} /> : <PerformanceGuidance rows={rows} />}
+      {editing ? <DirectionEditor artifact={draft} view={view} onChange={setDraft} /> : view === "brief" ? <ReadableBrief text={current.direction_brief} /> : <ArcGuidance rows={rows} />}
     </div>
   </div>;
 }
 
-function DirectionEditor({ artifact, view, onChange }: { artifact: AnyRecord; view: "brief" | "performance"; onChange: (value: AnyRecord) => void }) {
+function DirectionEditor({ artifact, view, onChange }: { artifact: AnyRecord; view: "brief" | "arcs"; onChange: (value: AnyRecord) => void }) {
   function update(mutator: (value: AnyRecord) => void) { const next = clone(artifact); mutator(next); onChange(next); }
   if (view === "brief") return <div className="formal-edit-form"><Field label="项目导演总指导" multiline value={artifact.direction_brief} onChange={(value) => update((next) => { next.direction_brief = value; })} /></div>;
-  const rows = artifact.performance_guidance ?? [];
+  const rows = artifact.arc_guidance ?? [];
   return <div className="formal-edit-form">
-    {rows.map((row: AnyRecord, index: number) => <Section key={index} title={`阶段表演指导 ${index + 1}`}>
-      <div className="formal-two-column"><Field label="人物" value={(row.characters ?? []).join("、")} onChange={(value) => update((next) => { next.performance_guidance[index].characters = splitTags(value); })} /><Field label="适用分集" value={(row.episode_ids ?? []).join("、")} onChange={(value) => update((next) => { next.performance_guidance[index].episode_ids = splitTags(value).map((item) => item.toUpperCase()); })} /></div>
-      <Field label="表演指导" multiline value={row.guidance} onChange={(value) => update((next) => { next.performance_guidance[index].guidance = value; })} />
-      <button title="删除这条指导" onClick={() => update((next) => { next.performance_guidance.splice(index, 1); })}><Trash2 size={14} />删除</button>
+    {rows.map((row: AnyRecord, index: number) => <Section key={row.arc_id || index} title={`${row.arc_id || `ARC${String(index + 1).padStart(2, "0")}`} · 篇章导演指导`}>
+      <Field label="导演指导" multiline value={row.guidance} onChange={(value) => update((next) => { next.arc_guidance[index].guidance = value; })} />
     </Section>)}
-    <button onClick={() => update((next) => { next.performance_guidance.push({ characters: [], episode_ids: [], guidance: "" }); })}><Plus size={14} />增加阶段指导</button>
   </div>;
 }
 
-function PerformanceGuidance({ rows }: { rows: AnyRecord[] }) {
-  if (!rows.length) return <div className="series-catalog-empty"><UserRound size={22} /><strong>当前没有单独的阶段表演指导</strong></div>;
-  return <div className="formal-detail">{rows.map((row, index) => <Section key={index} title={(row.characters ?? []).join("、") || `指导 ${index + 1}`} meta={(row.episode_ids ?? []).join("、")}><p>{row.guidance}</p></Section>)}</div>;
+function ArcGuidance({ rows }: { rows: AnyRecord[] }) {
+  if (!rows.length) return <div className="series-catalog-empty"><BookOpen size={22} /><strong>当前没有篇章导演指导</strong></div>;
+  return <div className="formal-detail">{rows.map((row, index) => <Section key={row.arc_id || index} title={`${row.arc_id || `ARC${String(index + 1).padStart(2, "0")}`} · 篇章导演指导`}><p>{row.guidance}</p></Section>)}</div>;
 }
 
 function ArtDirectionOverview({ projectId, artifact, editable = false, actions, onSaved }: { projectId: string; artifact: AnyRecord; editable?: boolean; actions?: ReactNode; onSaved?: (value: AnyRecord) => void }) {
-  const normalized = () => ({ schema_version: "series-project-art-direction/v2", art_direction_brief: String(artifact.art_direction_brief ?? "") });
+  const normalized = () => ({ schema_version: "series-project-art-direction/v3", art_direction_brief: String(artifact.art_direction_brief ?? "") });
   const [current, setCurrent] = useState<AnyRecord>(normalized);
   const [draft, setDraft] = useState<AnyRecord>(normalized);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    const value = { schema_version: "series-project-art-direction/v2", art_direction_brief: String(artifact.art_direction_brief ?? "") };
+    const value = { schema_version: "series-project-art-direction/v3", art_direction_brief: String(artifact.art_direction_brief ?? "") };
     setCurrent(value); setDraft(clone(value)); setEditing(false); setError("");
   }, [artifact]);
   async function save() {
@@ -208,7 +205,7 @@ function ArtDirectionOverview({ projectId, artifact, editable = false, actions, 
   }
   return <div className="formal-overview style-overview">
     <header className="formal-overview-tabs">
-      <button className="active"><Palette size={14} />项目美术方案</button>
+      <button className="active"><Palette size={14} />项目美术总指导</button>
       <div className="formal-overview-actions">
         {editable && (editing ? <><button title="取消修改" onClick={() => { setDraft(clone(current)); setEditing(false); setError(""); }} disabled={saving}><X size={14} /></button><button className="primary-button" onClick={() => void save()} disabled={saving || !String(draft.art_direction_brief ?? "").trim()}>{saving ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />}保存</button></> : <button onClick={() => { setDraft(clone(current)); setEditing(true); setError(""); }}><Pencil size={14} />编辑文字</button>)}
         {actions}
@@ -216,7 +213,7 @@ function ArtDirectionOverview({ projectId, artifact, editable = false, actions, 
     </header>
     <div className="style-overview-body">
       {error && <div className="formal-edit-error"><AlertTriangle size={15} />{error}</div>}
-      {editing ? <div className="formal-edit-form"><Field label="项目美术方案" multiline value={draft.art_direction_brief} onChange={(value) => setDraft({ ...draft, art_direction_brief: value })} /></div> : <ReadableBrief text={current.art_direction_brief} />}
+      {editing ? <div className="formal-edit-form"><Field label="项目美术总指导" multiline value={draft.art_direction_brief} onChange={(value) => setDraft({ ...draft, art_direction_brief: value })} /></div> : <ReadableBrief text={current.art_direction_brief} />}
     </div>
   </div>;
 }
