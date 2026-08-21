@@ -180,7 +180,7 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("`project-art-direction`", prompt)
         self.assertIn("每一项都属于运行覆盖硬门禁", prompt)
 
-    def test_series_prompt_includes_runtime_agent_yaml_definition(self):
+    def test_series_prompt_uses_thin_agent_route_and_skill_contract(self):
         prompt = build_series_agent_prompt(
             "series-screenplay",
             {"sources": [], "revision": {"mode": "initial"}, "scope": {"taskEpisodeIds": ["EP01"]}},
@@ -191,7 +191,10 @@ class AgentRuntimeTests(unittest.TestCase):
         )
 
         self.assertIn("screenplay-analyst.yaml / series-analysis", prompt)
-        self.assertIn("剧本原文高于分析摘要", prompt)
+        self.assertIn('"skills": [', prompt)
+        self.assertNotIn('"responsibilities":', prompt)
+        self.assertNotIn('"boundaries":', prompt)
+        self.assertIn("不改写、续写或优化剧本", prompt)
         self.assertIn("首次通读每集一次", prompt)
 
     def test_capabilities_report_project_chat_sessions(self):
@@ -1042,7 +1045,7 @@ class AgentRuntimeTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "视觉制式"):
                     create_agent_run(base, "P", "series-art", "", "", "")
 
-    def test_manual_art_save_creates_formal_result_and_visual_standard_change_does_not_stale_it(self):
+    def test_visual_standard_change_suggests_updating_confirmed_art_without_invalidating_it(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
             project_path = base / "project.json"
@@ -1059,6 +1062,8 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertEqual(saved["schema_version"], "series-project-art-direction/v3")
             self.assertEqual(before["stages"]["series-art"]["status"], "confirmed")
             self.assertEqual(after["stages"]["series-art"]["status"], "confirmed")
+            self.assertFalse(before["stages"]["series-art"]["updateSuggested"])
+            self.assertTrue(after["stages"]["series-art"]["updateSuggested"])
 
     def test_updated_screenplay_does_not_make_confirmed_art_block_assets(self):
         with TemporaryDirectory() as temporary:

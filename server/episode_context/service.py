@@ -64,7 +64,6 @@ def context_source_payload(root_path: Path, project_id: str, episode_id: str) ->
     sources = {node_id: read_confirmed_source(workflow_base, node_id) for node_id in REQUIRED_SERIES_SOURCES}
     sources["screenplay_analysis"] = read_formal_series_source(base, "screenplay-analysis")
     sources["project_direction"] = read_formal_series_source(base, "project-direction")
-    sources["project_art_direction"] = read_formal_series_source(base, "project-art-direction")
     chapter = chapter_for_episode(sources["story_map"]["output"], episode_id)
     if not chapter:
         raise ValueError(f"全集生产定位没有覆盖 {episode_id} 的生产章节。")
@@ -103,7 +102,6 @@ def build_episode_context_document(source_payload: dict[str, Any]) -> dict[str, 
     continuity_constraints = relevant_contexts(sources["continuity"]["output"].get("visual_continuity"), episode_id)
     chapter_contexts = relevant_contexts(sources["chapter_summary"]["output"].get("production_context"), episode_id)
     direction = sources["project_direction"]["output"]
-    art_direction = sources["project_art_direction"]["output"]
     story_arc = source_payload["storyArc"]
     arc_guidance = relevant_arc_guidance(direction.get("arc_guidance"), str(story_arc.get("arc_id") or ""))
     source_digest = context_source_digest(source_payload)
@@ -117,7 +115,6 @@ def build_episode_context_document(source_payload: dict[str, Any]) -> dict[str, 
         "storyArcTitle": str(story_arc.get("title") or ""),
         "directorGuidance": str(direction.get("direction_brief") or ""),
         "arcGuidance": arc_guidance,
-        "artGuidance": str(art_direction.get("art_direction_brief") or ""),
         "visualStandard": source_payload.get("projectVisual") or {},
         "worldGuidance": str(story_map.get("world_setting_analysis") or ""),
         "visualGuidance": str(chapter.get("visual_note") or ""),
@@ -255,7 +252,6 @@ def render_story_context_text(context: dict[str, Any]) -> str:
         ("全集叙事", "seriesNarrative"),
         ("本章位置", "chapterNarrative"),
         ("导演总指导", "directorGuidance"),
-        ("美术总指导", "artGuidance"),
         ("世界与空间", "worldGuidance"),
         ("本章视觉", "visualGuidance"),
     ):
@@ -320,12 +316,6 @@ def episode_context_stale_reason(project_base: Path, snapshot: dict[str, Any], e
     current_direction_digest = hashlib.sha256(direction_path.read_bytes()).hexdigest()
     if current_direction_digest != str(expected_direction.get("contentDigest") or ""):
         return "项目导演指导已经更新"
-    art_path = project_base / "artifacts" / "series" / "project-art-direction.json"
-    expected_art = source_refs.get("project_art_direction") if isinstance(source_refs.get("project_art_direction"), dict) else {}
-    if not art_path.is_file():
-        return "项目美术方案已不存在"
-    if hashlib.sha256(art_path.read_bytes()).hexdigest() != str(expected_art.get("contentDigest") or ""):
-        return "项目美术方案已经更新"
     asset_snapshot = read_json(project_base / "artifacts" / "episode_assets" / f"{snapshot.get('episodeId')}.json", {})
     expected_asset = snapshot.get("assetSnapshotRef") if isinstance(snapshot.get("assetSnapshotRef"), dict) else {}
     if not isinstance(asset_snapshot, dict) or str(asset_snapshot.get("sourceDigest") or "") != str(expected_asset.get("sourceDigest") or ""):
@@ -355,7 +345,6 @@ def source_label(node_id: str) -> str:
         "chapter_summary": "章节生产上下文",
         "project_direction": "项目导演指导",
         "screenplay_analysis": "正式剧本分析",
-        "project_art_direction": "项目美术方案",
     }.get(node_id, node_id)
 
 

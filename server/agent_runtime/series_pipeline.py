@@ -35,7 +35,6 @@ SERIES_STAGE_CONFIG: dict[str, dict[str, Any]] = {
         "artifact": "screenplay-analysis.json",
         "required_artifacts": [],
         "gate_artifacts": [],
-        "style_manifest": "",
     },
     "series-direction": {
         "label": "导演定调",
@@ -46,7 +45,6 @@ SERIES_STAGE_CONFIG: dict[str, dict[str, Any]] = {
         "artifact": "project-direction.json",
         "required_artifacts": ["screenplay-analysis"],
         "gate_artifacts": ["screenplay-analysis"],
-        "style_manifest": "",
     },
     "series-art": {
         "label": "美术定调",
@@ -57,7 +55,6 @@ SERIES_STAGE_CONFIG: dict[str, dict[str, Any]] = {
         "artifact": "project-art-direction.json",
         "required_artifacts": ["screenplay-analysis"],
         "gate_artifacts": ["screenplay-analysis"],
-        "style_manifest": "",
     },
     "series-assets": {
         "label": "全集资产",
@@ -68,7 +65,6 @@ SERIES_STAGE_CONFIG: dict[str, dict[str, Any]] = {
         "artifact": "asset-catalog.json",
         "required_artifacts": ["screenplay-analysis", "project-art-direction"],
         "gate_artifacts": ["screenplay-analysis", "project-art-direction"],
-        "style_manifest": "",
         "extra_contracts": ["extraction-rules.md"],
     },
     "series-continuity": {
@@ -80,7 +76,6 @@ SERIES_STAGE_CONFIG: dict[str, dict[str, Any]] = {
         "artifact": "continuity-sheet.json",
         "required_artifacts": ["asset-catalog"],
         "gate_artifacts": ["asset-catalog"],
-        "style_manifest": "",
         "extra_contracts": ["continuity-rules.md", "update-rules.md", "backend-consumption-contract.md"],
     },
 }
@@ -572,15 +567,6 @@ def contract_payload(stage: str) -> str:
     for path in files:
         if path.is_file():
             sections.append(f"## {path.name}\n\n{path.read_text(encoding='utf-8')}")
-    manifest_name = str(config.get("style_manifest") or "")
-    if manifest_name:
-        manifest_path = PRODUCTION_ROOT / "style-library" / manifest_name
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        sections.append(f"## 公共风格库 {manifest_name}\n\n```json\n{json.dumps(manifest, ensure_ascii=False, indent=2)}\n```")
-        for package in manifest.get("packages") or []:
-            package_path = PRODUCTION_ROOT / "style-library" / str(package.get("path") or "")
-            if package_path.is_file():
-                sections.append(f"### {package.get('name')}（{package.get('package_id')}）\n\n{package_path.read_text(encoding='utf-8')}")
     return "\n\n".join(sections)
 
 
@@ -649,14 +635,6 @@ def materialize_series_update(stage: str, current: dict[str, Any] | None, update
             "story_arcs": json.loads(json.dumps(update["story_arcs"], ensure_ascii=False)),
         }
     return result
-
-
-def apply_package_updates(current: list[dict[str, Any]], updates: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    packages = {str(row.get("package_id") or ""): row for row in current}
-    for change in updates:
-        package = json.loads(json.dumps(change["proposed_package"], ensure_ascii=False))
-        packages[str(package["package_id"])] = package
-    return list(packages.values())
 
 
 def materialize_asset_catalog(candidate: dict[str, Any], existing: dict[str, Any] | None, candidate_ref: str, confirmed_at: str) -> dict[str, Any]:
@@ -767,6 +745,8 @@ def build_series_state(base: Path, runs: list[dict[str, Any]]) -> dict[str, Any]
     screenplay_analysis = read_json(artifact_path(base, "screenplay-analysis"), {})
     asset_catalog = read_json(artifact_path(base, "asset-catalog"), {})
     continuity_sheet = read_json(artifact_path(base, "continuity-sheet"), {})
+    project = read_json(base / "project.json", {})
+    current_visual_standard = str((project.get("options") or {}).get("visualStandard") or "")
     chapters = screenplay_analysis.get("story_arcs") if isinstance(screenplay_analysis, dict) else None
     catalog_assets = asset_catalog.get("assets") if isinstance(asset_catalog, dict) else None
     scenes = continuity_sheet.get("scenes") if isinstance(continuity_sheet, dict) else None
@@ -796,7 +776,8 @@ def build_series_state(base: Path, runs: list[dict[str, Any]]) -> dict[str, Any]
                 and dependencies.get(name) != hashlib.sha256(artifact_path(base, name).read_bytes()).hexdigest()
                 for name in stage_config(stage).get("required_artifacts") or []
             )
-            update_suggested = stage in {"series-direction", "series-art"} and dependency_changed
+            visual_standard_changed = stage == "series-art" and meta.get("visualStandard") != current_visual_standard
+            update_suggested = stage in {"series-direction", "series-art"} and (dependency_changed or visual_standard_changed)
             if stage in {"series-direction", "series-art"}:
                 needs_update = False
             else:

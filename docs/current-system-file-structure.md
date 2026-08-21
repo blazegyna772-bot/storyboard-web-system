@@ -71,7 +71,6 @@ storyboard-web-system/
 ├─ production-system/          Agent 专业执行定义
 │  ├─ agents/                  岗位：负责什么、允许做什么
 │  ├─ skills/                  方法、输入输出合同、Schema 和辅助脚本
-│  └─ style-library/           导演和美术可选择的风格资料
 │
 ├─ rulepacks/                  单次 LLM 和旧工作流使用的 Prompt/规则包
 ├─ providerpacks/              LLM、图片供应商的内置适配配置
@@ -115,7 +114,7 @@ Workflow 阶段
 
 边界如下：
 
-- `Agent YAML` 是岗位定义，不保存项目结果。
+- `Agent YAML` 是岗位路由薄壳，只保存身份、模式、用途和 Skill 绑定，不重复专业职责与边界。
 - `Skill` 是专业方法和输出合同，不保存项目结果。
 - `Workflow/编排器` 是程序，决定阶段、输入和写入位置。
 - `MCP` 是当前 Codex CLI 的只读资料接口，不是真源，也不是 Workflow 本身。

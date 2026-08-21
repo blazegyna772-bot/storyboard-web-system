@@ -429,6 +429,7 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
     <div className={`series-stage-page ${compactHeading ? "compact-heading" : ""}`}>
       {!compactHeading && <StageHeading index={descriptor.index} title={descriptor.label} description={descriptor.description} status={stageState?.status ?? "not_ready"} />}
       {(stage === "series-art" || stage === "series-assets") && <ArtAssetProgress pipeline={pipeline} activeStage={stage} hasVisualStandard={hasVisualStandard} />}
+      {stage === "series-art" && stageState?.updateSuggested && <section className="series-workspace-error"><TriangleAlert size={17} />项目视觉制式或正式剧本分析已变化，现有美术方案仍可使用，建议按当前输入修订。</section>}
       {stageState?.formal && !showRunControls ? compactHeading ? null : <section className="series-formal-toolbar"><div><CheckCircle2 size={16} /><span><strong>正在使用正式产物</strong><small>{stageState.artifactPath}</small></span></div><button onClick={() => setShowRunControls(true)}><RefreshCcw size={14} />修订正式结果</button></section> : <section className="series-stage-inputs">
         <div className="series-stage-input-head"><strong>本次输入</strong><span>运行时锁定快照</span></div>
         <div className="series-stage-input-grid">
@@ -624,7 +625,7 @@ function OverviewStage({ pipeline, analysis, runs, hasVisualStandard, onSelectSt
           <header><div><ListChecks size={17} /><span><strong>全集生产区域</strong><small>进入工作台处理正式结论和生产资产</small></span></div><em className={pipeline?.complete ? "complete" : "pending"}>{pipeline?.complete ? "全集已完成" : `${confirmedBusinessCount(pipeline, hasVisualStandard)} / 4 已完成`}</em></header>
           <div className="series-overview-stage-list">
             <button onClick={() => onSelectStage("coordination")}><span className={`series-stage-index ${coordinationStatus(pipeline)}`}>{stageStatusIcon(coordinationStatus(pipeline), <BookOpen size={18} />)}</span><div><strong>全集统筹</strong><small>剧本分析、导演指导与统一待处理</small><code>{coordinationConfirmedCount(pipeline)} / 2 项正式结论已完成</code></div><em className={`series-status-chip ${coordinationStatus(pipeline)}`}>{statusLabel(coordinationStatus(pipeline))}</em><ChevronRight size={15} /></button>
-            <button onClick={() => onSelectStage(artAssetsEntryStage(pipeline))}><span className={`series-stage-index ${artAssetsStatus(pipeline, hasVisualStandard)}`}>{stageStatusIcon(artAssetsStatus(pipeline, hasVisualStandard), <Palette size={18} />)}</span><div><strong>美术与资产</strong><small>{pipeline?.stages["series-assets"].formal ? artifactSummary("series-assets", source) : pipeline?.stages["series-art"].formal ? "项目美术已确认，下一步进行全集资产设计" : !hasVisualStandard ? "先在项目设置选择视觉制式" : stageActionSummary(pipeline?.stages["series-art"].status ?? "not_ready")}</small><code>{artAssetConfirmedCount(pipeline)} / 2 步已完成</code></div><em className={`series-status-chip ${artAssetsStatus(pipeline, hasVisualStandard)}`}>{statusLabel(artAssetsStatus(pipeline, hasVisualStandard))}</em><ChevronRight size={15} /></button>
+            <button onClick={() => onSelectStage(artAssetsEntryStage(pipeline))}><span className={`series-stage-index ${artAssetsStatus(pipeline, hasVisualStandard)}`}>{stageStatusIcon(artAssetsStatus(pipeline, hasVisualStandard), <Palette size={18} />)}</span><div><strong>美术与资产</strong><small>{pipeline?.stages["series-art"].updateSuggested ? "项目输入已变化，建议更新美术总指导" : pipeline?.stages["series-assets"].formal ? artifactSummary("series-assets", source) : pipeline?.stages["series-art"].formal ? "项目美术已确认，下一步进行全集资产设计" : !hasVisualStandard ? "先在项目设置选择视觉制式" : stageActionSummary(pipeline?.stages["series-art"].status ?? "not_ready")}</small><code>{artAssetConfirmedCount(pipeline)} / 2 步已完成</code></div><em className={`series-status-chip ${artAssetsStatus(pipeline, hasVisualStandard)}`}>{statusLabel(artAssetsStatus(pipeline, hasVisualStandard))}</em><ChevronRight size={15} /></button>
             <details className="series-overview-advanced"><summary>高级数据与核验</summary><button onClick={() => onSelectStage("series-continuity")}><span className={`series-stage-index ${pipeline?.stages["series-continuity"].status ?? "not_ready"}`}>{stageStatusIcon(pipeline?.stages["series-continuity"].status ?? "not_ready", <ListChecks size={18} />)}</span><div><strong>场记顺场表</strong><small>供 AI 和程序消费；普通用户只需处理被推送的异常</small></div><em className={`series-status-chip ${pipeline?.stages["series-continuity"].status ?? "not_ready"}`}>{statusLabel(pipeline?.stages["series-continuity"].status ?? "not_ready")}</em><ChevronRight size={15} /></button></details>
           </div>
         </section>
@@ -731,6 +732,7 @@ function coordinationRefreshToken(pipeline: SeriesPipelineState | null) {
 }
 
 function artAssetsEntryStage(pipeline: SeriesPipelineState | null): SeriesAgentStage {
+  if (pipeline?.stages["series-art"].updateSuggested) return "series-art";
   return pipeline?.stages["series-art"].status === "confirmed" ? "series-assets" : "series-art";
 }
 

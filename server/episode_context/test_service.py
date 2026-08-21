@@ -41,10 +41,6 @@ class EpisodeContextCompilerTests(unittest.TestCase):
                         {"arc_id": "ARC01", "guidance": "团团在试探中保留退路，王妃维持公开威压。"},
                     ],
                 }, "meta": {}, "contentDigest": "direction-1"},
-                "project_art_direction": {"output": {
-                    "schema_version": "series-project-art-direction/v3",
-                    "art_direction_brief": "府邸秩序严整，身份层级通过材质与色彩区分。",
-                }, "meta": {}, "contentDigest": "art-1"},
                 "character_summary": {"output": {"character_constraints": [
                     {"target": "团团", "scope": "EP01-EP03", "note": "保持村居版"},
                     {"target": "王妃", "scope": "EP04", "note": "后章出现"},
@@ -66,7 +62,7 @@ class EpisodeContextCompilerTests(unittest.TestCase):
         self.assertEqual([row["target"] for row in result["storyContext"]["continuityConstraints"]], ["木簪"])
         self.assertEqual(result["storyContext"]["arcGuidance"], "团团在试探中保留退路，王妃维持公开威压。")
         self.assertIn("【导演总指导】克制近景", result["storyContextText"])
-        self.assertIn("【美术总指导】府邸秩序严整", result["storyContextText"])
+        self.assertNotIn("美术总指导", result["storyContextText"])
         self.assertIn("【项目视觉制式】3D 国漫", result["storyContextText"])
         self.assertIn("【本章导演指导：ARC01 · 身份试探】", result["storyContextText"])
         self.assertIn("【章节共享信息】", result["storyContextText"])
@@ -90,9 +86,6 @@ class EpisodeContextCompilerTests(unittest.TestCase):
             screenplay_analysis_digest = hashlib.sha256(screenplay_analysis_path.read_bytes()).hexdigest()
             write_json(direction_path, {"schema_version": "series-project-direction/v3", "direction_brief": "克制", "arc_guidance": [{"arc_id": "ARC01", "guidance": "保持克制。"}]})
             direction_digest = hashlib.sha256(direction_path.read_bytes()).hexdigest()
-            art_path = base / "artifacts" / "series" / "project-art-direction.json"
-            write_json(art_path, {"schema_version": "series-project-art-direction/v3", "art_direction_brief": "克制层级"})
-            art_digest = hashlib.sha256(art_path.read_bytes()).hexdigest()
             script = "正式剧本"
             snapshot = {
                 "episodeId": "EP01",
@@ -103,7 +96,6 @@ class EpisodeContextCompilerTests(unittest.TestCase):
             }
             snapshot["sourceRefs"]["project_direction"] = {"contentDigest": direction_digest}
             snapshot["sourceRefs"]["screenplay_analysis"] = {"contentDigest": screenplay_analysis_digest}
-            snapshot["sourceRefs"]["project_art_direction"] = {"contentDigest": art_digest}
 
             self.assertEqual(episode_context_stale_reason(base, snapshot, script), "")
             self.assertIn("剧本", episode_context_stale_reason(base, snapshot, "变更后的剧本"))
@@ -115,7 +107,6 @@ class EpisodeContextCompilerTests(unittest.TestCase):
             "seriesNarrative": "",
             "chapterNarrative": "",
             "directorGuidance": "",
-            "artGuidance": "",
             "worldGuidance": "",
             "visualGuidance": "",
             "characterConstraints": [{"target": "团团", "scope": "EP01", "note": "村居版"}],

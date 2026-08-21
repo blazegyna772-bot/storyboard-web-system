@@ -1,9 +1,0 @@
-{
-  "schema_version": "style-library-manifest/v1",
-  "status": "review-draft",
-  "packages": [
-    {"package_id": "DIR-HIGH-IMPACT-RELATIONSHIP", "name": "高冲击关系短剧视听风格", "path": "direction/high-impact-relationship.md"},
-    {"package_id": "DIR-RESTRAINED-INTIMACY", "name": "克制关系压迫视听风格", "path": "direction/restrained-intimacy.md"},
-    {"package_id": "DIR-GRAPHIC-TABLEAU", "name": "图形化舞台视听风格", "path": "direction/graphic-tableau.md"}
-  ]
-}

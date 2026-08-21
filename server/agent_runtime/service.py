@@ -1124,6 +1124,7 @@ def save_formal_project_art_direction(
         "sourceArtifactDigests": {
             "screenplay-analysis": hashlib.sha256(screenplay_path.read_bytes()).hexdigest(),
         } if screenplay_path.is_file() else {},
+        "visualStandard": str((project.get("options") or {}).get("visualStandard") or ""),
     })
     if directory is not None and record is not None:
         write_json(directory / "candidate-output.json", normalized)
@@ -1639,11 +1640,7 @@ def build_series_agent_prompt(
         "role": definition.get("role"),
         "mode": agent["modeName"],
         "purpose": mode.get("purpose"),
-        "responsibilities": mode.get("responsibilities") or [],
-        "inputs": mode.get("inputs") or [],
-        "outputs": mode.get("outputs") or [],
-        "boundaries": definition.get("boundaries") or mode.get("boundaries") or [],
-        "shared_rules": definition.get("shared_rules") or [],
+        "skills": mode.get("skills") or [],
     }, ensure_ascii=False, indent=2)
     source_lines = "\n".join(f"- {row['path']}（sha256:{row['sha256']}）" for row in context["sources"])
     required_artifacts = [str(name) for name in config.get("required_artifacts") or []]
@@ -1734,7 +1731,7 @@ def build_series_agent_prompt(
 
 最终只输出符合 output schema 的 JSON。
 
-## 岗位定义
+## 岗位路由
 
 ```json
 {agent_payload}
@@ -1768,7 +1765,7 @@ def build_series_agent_prompt(
 
 最终只输出符合 output schema 的 JSON。
 
-## 岗位定义
+## 岗位路由
 
 ```json
 {agent_payload}
@@ -1802,7 +1799,7 @@ def build_series_agent_prompt(
 
 ## 本阶段正式 Skill 与字段契约
 
-### 运行时岗位定义（{agent['path'].name} / {agent['modeName']}）
+### 运行时岗位路由（{agent['path'].name} / {agent['modeName']}）
 
 ```json
 {agent_payload}
