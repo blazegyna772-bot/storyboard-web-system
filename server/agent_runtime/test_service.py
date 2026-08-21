@@ -988,7 +988,7 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertIn("artifacts/series/screenplay-analysis.json", paths)
             self.assertIn("artifacts/script_check/episodes/EP01.txt", paths)
             self.assertNotIn("artifacts/series/project-direction.json", paths)
-            self.assertIn("不得读取 `project-direction`", detail["prompt"])
+            self.assertIn("不得调用 `read_series_artifact` 读取 `project-direction`", detail["prompt"])
             self.assertIn("默认只调用 `read_series_artifact`", detail["prompt"])
             self.assertIn("search_series_text", detail["prompt"])
             self.assertIn("不得通读全集原文", detail["prompt"])

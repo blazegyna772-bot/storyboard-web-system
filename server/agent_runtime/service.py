@@ -1758,7 +1758,7 @@ def build_series_agent_prompt(
 默认只调用 `read_series_artifact` 读取 `screenplay-analysis`。只有时代、地域、社会身份或反复出现的视觉事实在分析中不够明确，且会改变项目级视觉结论时，才调用 `search_series_text` 定向核对；搜索结果仍不足时，只回读相关少量分集。不得通读全集原文。
 {current_input}
 
-不得读取 `project-direction`。不要提取具体资产，不写资产字段、资产版本规则、单项资产设计、篇章美术、镜头、表演、连续性或提示词。
+不得调用 `read_series_artifact` 读取 `project-direction`；其余专业边界按下方 Skill 契约执行。
 
 本次要求：{instruction.strip() or '依据锁定全集剧本、正式剧本分析和项目视觉制式完成项目美术总指导。'}
 {professional_task}
