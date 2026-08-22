@@ -41,7 +41,7 @@ from server.agent_runtime.service import (
     validate_agent_output,
     validate_run_parameters,
 )
-from server.agent_runtime.series_pipeline import compile_continuity_view, contract_payload, materialize_asset_catalog, materialize_series_update, normalized_scene_manifest, resolve_run_scope, resolve_stage_sources, source_manifest_digest, stage_schema, validate_stage_output
+from server.agent_runtime.series_pipeline import compile_continuity_view, contract_payload, materialize_asset_catalog, materialize_series_update, normalized_scene_manifest, resolve_run_scope, resolve_stage_sources, source_manifest_digest, stage_schema, validate_asset_candidate_warnings, validate_stage_output
 from server.storage.json_io import read_json, write_json
 
 
@@ -1416,6 +1416,36 @@ class AgentRuntimeTests(unittest.TestCase):
             candidate["conflicts"][0]["source_locations"][0].update({"episode_id": "EP01", "scene_id": "EP01-SC99"})
             errors = validate_stage_output(candidate, "series-assets", base, task_episode_ids=["EP01"])
             self.assertTrue(any("不存在的规范场次" in error for error in errors))
+
+    def test_asset_warning_flags_independent_prop_as_character_held_item_without_blocking(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P"})
+            write_json(base / "artifacts" / "series" / "asset-catalog.json", {
+                "assets": {"characters": [], "scenes": [], "props": [{
+                    "asset_id": "PROP-0001", "name": "玉佩", "aliases": ["玉坠"],
+                }]},
+            })
+            candidate = {
+                "changes": {
+                    "characters": [{
+                        "action": "create_asset",
+                        "asset": {
+                            "asset_id": "CHAR-0001",
+                            "versions": [{
+                                "version_id": "CHAR-0001-V01",
+                                "brief_description": "胸前悬挂玉佩的幼童",
+                                "design_description": "服装简朴，胸前以细绳悬挂玉佩。",
+                            }],
+                        },
+                    }],
+                    "scenes": [],
+                    "props": [],
+                },
+            }
+            warnings = validate_asset_candidate_warnings(candidate, base)
+            self.assertGreaterEqual(len(warnings), 1)
+            self.assertIn("玉佩", warnings[0])
 
     def test_continuity_missing_asset_conflict_cannot_group_independent_identities(self):
         schema = stage_schema("series-continuity")

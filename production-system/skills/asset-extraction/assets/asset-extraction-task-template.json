@@ -5,8 +5,8 @@
   "mode": "initial",
   "execution_authorized": true,
   "prior_context": {
-    "episode_ids": [],
-    "asset_catalog_ref": ""
+    "prior_coverage": [],
+    "prior_catalog_ref": ""
   },
   "current_source": {
     "episode_ids": ["EP01"],

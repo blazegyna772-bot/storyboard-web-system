@@ -13,10 +13,10 @@
     "execution_authorized": {"const": true},
     "prior_context": {
       "type": "object", "additionalProperties": false,
-      "required": ["episode_ids", "asset_catalog_ref"],
+      "required": ["prior_coverage", "prior_catalog_ref"],
       "properties": {
-        "episode_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
-        "asset_catalog_ref": {"type": "string"}
+        "prior_coverage": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "prior_catalog_ref": {"type": "string"}
       }
     },
     "current_source": {
@@ -61,7 +61,7 @@
     "output_candidate_ref": {"type": "string", "minLength": 1}
   },
   "allOf": [
-    {"if": {"properties": {"mode": {"const": "initial"}}}, "then": {"properties": {"prior_context": {"properties": {"episode_ids": {"maxItems": 0}, "asset_catalog_ref": {"maxLength": 0}}}}}},
-    {"if": {"properties": {"mode": {"const": "incremental"}}}, "then": {"properties": {"prior_context": {"properties": {"episode_ids": {"minItems": 1}, "asset_catalog_ref": {"minLength": 1}}}}}}
+    {"if": {"properties": {"mode": {"const": "initial"}}}, "then": {"properties": {"prior_context": {"properties": {"prior_coverage": {"maxItems": 0}, "prior_catalog_ref": {"maxLength": 0}}}}}},
+    {"if": {"properties": {"mode": {"const": "incremental"}}}, "then": {"properties": {"prior_context": {"properties": {"prior_coverage": {"minItems": 1}, "prior_catalog_ref": {"minLength": 1}}}}}}
   ]
 }

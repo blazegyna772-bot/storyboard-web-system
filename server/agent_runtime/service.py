@@ -37,6 +37,7 @@ from server.agent_runtime.series_pipeline import (
     stage_artifact_path,
     stage_schema,
     validate_stage_output,
+    validate_asset_candidate_warnings,
 )
 from server.projects.visual_standard import visual_standard_config
 from server.storage.json_io import read_json, write_json
@@ -906,6 +907,8 @@ async def execute_agent_run(root_path: Path, project_id: str, stage: str, run_id
             task_episode_ids=list(((record.get("context") or {}).get("scope") or {}).get("taskEpisodeIds") or []),
         )
         validation["errors"].extend(validate_run_parameters(candidate_output, record))
+        if stage == "series-assets":
+            validation["warnings"] = validate_asset_candidate_warnings(candidate_output, base)
         validation["status"] = "failed" if validation["errors"] else "passed"
         write_json(directory / "validation.json", validation)
         if validation["status"] == "passed" and stage in SERIES_AGENT_STAGES:
@@ -1605,6 +1608,17 @@ def build_series_agent_prompt(
 12. `version_id` 表示本场生命周期结束时使用的版本；不要输出场内事件流水、起始锚点或 `after_script_order`。状态只写本场结束后仍成立的可见事实。
 13. 不明确的空间关系不得补写；已有事实之间不自洽时写非阻断 `continuity_break` 提醒，不阻断正式化。
 """
+    asset_extraction_rule = ""
+    if stage == "series-assets":
+        asset_extraction_rule = """
+## 资产提取高优先级核验
+
+在同一 Run 内维护不可见的内部事实台账，记录候选身份、别名、版本证据、跨类别排除项和待核问题。它只存在于当前上下文，不落盘、不写入 JSON、不进入 `changes` 或 `conflicts`。
+
+独立道具必须保持独立资产。身份信物、身世线索、未来归属、争夺目标、他人保管或临时流转，都不能推导出人物当前稳定佩戴或持有。人物 `brief_description` / `design_description` 原则上不得出现独立道具名；一旦出现，必须回到剧本核对是否真的属于长期稳定配饰，没有该证据就删除整段道具关联，不要用“另行装配”之类说明把道具名继续留在人物字段。持有、佩戴、胸前、悬挂、手持、背着、携带等当场关系由场记记录。资产阶段不输出逐集/逐场使用关系、持有人、位置或场内状态。
+
+总核验必须逐项检查：独立道具是否混入人物或场景描述，短暂状态是否被建版，以及信物关联是否被误写成当前装配。发现无法确定的身份或版本边界才写阻断冲突；越界描述应直接纠正，仍有残余疑点可留非阻断提醒。
+"""
     screenplay_execution_rules = stage == "series-screenplay"
     targeted_asset_revision = stage == "series-assets" and revision_mode in {"candidate_revision", "formal_revision"}
     episode_read_rule = (
@@ -1723,6 +1737,7 @@ def build_series_agent_prompt(
 9. 最终只输出符合 output schema 的 JSON，不附加 Markdown 或解释。
 10. 本次补充要求：{instruction.strip() or '没有额外要求，按正式契约完整执行并优先报告会影响后续生产的冲突。'}
 {scene_manifest_rule}
+{asset_extraction_rule}
 {professional_task}
 {revision_block}
 
@@ -1781,6 +1796,8 @@ def current_run_validation(directory: Path, record: dict[str, Any]) -> dict[str,
         task_episode_ids=list(((record.get("context") or {}).get("scope") or {}).get("taskEpisodeIds") or []),
     )
     validation["errors"].extend(validate_run_parameters(candidate_output, record))
+    if stage == "series-assets" and base is not None:
+        validation["warnings"] = validate_asset_candidate_warnings(candidate_output, base)
     validation["status"] = "failed" if validation["errors"] else "passed"
     return validation
 

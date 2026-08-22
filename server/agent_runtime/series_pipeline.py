@@ -337,6 +337,64 @@ def validate_asset_candidate_semantics(value: dict[str, Any], base: Path) -> lis
     return errors
 
 
+def validate_asset_candidate_warnings(value: dict[str, Any], base: Path) -> list[str]:
+    """Report likely cross-category contamination without blocking formalization.
+
+    This is deliberately a warning: a script can explicitly establish a stable accessory,
+    but the App should make the model's assumption visible for review instead of rewriting it.
+    """
+    catalog = read_json(artifact_path(base, "asset-catalog"), {})
+    prop_terms: dict[str, str] = {}
+    for asset in ((catalog.get("assets") or {}).get("props") or []) if isinstance(catalog, dict) else []:
+        if not isinstance(asset, dict):
+            continue
+        label = str(asset.get("name") or asset.get("asset_id") or "").strip()
+        for term in [label, *(str(item).strip() for item in asset.get("aliases") or [])]:
+            if len(term) >= 2:
+                prop_terms[term] = label
+    for change in ((value.get("changes") or {}).get("props") or []):
+        if str(change.get("action") or "") != "create_asset":
+            continue
+        asset = change.get("asset") or {}
+        label = str(asset.get("name") or asset.get("asset_id") or "").strip()
+        for term in [label, *(str(item).strip() for item in asset.get("aliases") or [])]:
+            if len(term) >= 2:
+                prop_terms[term] = label
+    if not prop_terms:
+        return []
+
+    warnings: list[str] = []
+    character_subjects: list[tuple[str, list[dict[str, Any]]]] = []
+    for asset in ((catalog.get("assets") or {}).get("characters") or []) if isinstance(catalog, dict) else []:
+        if isinstance(asset, dict) and asset.get("asset_id"):
+            character_subjects.append((str(asset["asset_id"]), [row for row in asset.get("versions") or [] if isinstance(row, dict)]))
+    for index, change in enumerate(((value.get("changes") or {}).get("characters") or [])):
+        target = str((change.get("asset") or {}).get("asset_id") or change.get("target_asset_id") or f"characters[{index}]")
+        subjects: list[dict[str, Any]] = []
+        if change.get("action") == "create_asset":
+            subjects = [row for row in ((change.get("asset") or {}).get("versions") or []) if isinstance(row, dict)]
+            character_subjects = [(asset_id, versions) for asset_id, versions in character_subjects if asset_id != target]
+        elif isinstance(change.get("version"), dict):
+            subjects = [change["version"]]
+            character_subjects = [(asset_id, versions) for asset_id, versions in character_subjects if asset_id != target]
+        character_subjects.append((target, subjects))
+    for target, subjects in character_subjects:
+        for subject in subjects:
+            descriptions = {
+                "brief_description": str(subject.get("brief_description") or ""),
+                "design_description": str(subject.get("design_description") or ""),
+            }
+            for field, description in descriptions.items():
+                if not description:
+                    continue
+                for term, label in prop_terms.items():
+                    if term and term in description:
+                        warnings.append(
+                            f"{target}.{field} 出现独立道具“{label}”；人物稳定描述不得携带独立道具名，请依据剧本核对是否应删除，持有/佩戴关系由场记记录。"
+                        )
+    return list(dict.fromkeys(warnings))
+
+
 def validate_asset_source_references(value: dict[str, Any], base: Path) -> list[str]:
     """Validate only source locations that can be resolved exactly by the App."""
     errors: list[str] = []
