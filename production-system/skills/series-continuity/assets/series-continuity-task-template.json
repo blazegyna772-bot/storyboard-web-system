@@ -14,9 +14,9 @@
   "user_requirements": "",
   "revision": {"revision_scene_ids": [], "reason": "", "evidence_refs": []},
   "phase_plan": {
-    "strategy": "single_run_scan_then_verification",
-    "phase_order": ["sequential-scan", "verification"],
-    "checkpoint_by_episode": true,
+    "strategy": "single_run_scene_ordered",
+    "phase_order": ["sequential-scene-scan", "cross-scene-verification"],
+    "checkpoint_by_scene": true,
     "shared_work_dir": "runs/series-continuity/work"
   },
   "output_candidate_ref": "runs/series-continuity/candidate.json"

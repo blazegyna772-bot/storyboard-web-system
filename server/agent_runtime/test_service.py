@@ -629,8 +629,8 @@ class AgentRuntimeTests(unittest.TestCase):
 
         self.assertIn("# 提取与版本规则", asset_contract)
         self.assertNotIn("# 提取与版本规则", art_contract)
-        self.assertIn("# 连续性与事件规则", continuity_contract)
-        self.assertIn("# 继承与显式修订规则", continuity_contract)
+        self.assertIn("# 场末连续性规则", continuity_contract)
+        self.assertIn("# 继承与修订规则", continuity_contract)
         self.assertIn("# 后端消费契约", continuity_contract)
 
     def test_codex_schema_drops_provider_only_constraint_without_weakening_formal_schema(self):
@@ -800,7 +800,7 @@ class AgentRuntimeTests(unittest.TestCase):
             {
                 "changes": {
                     "append_scenes": [{
-                        "props": [{"state_anchor": {"state_delta": {"holder_asset_id": None}, "evidence": []}}],
+                    "props": [{"state_at_end": {"holder_asset_id": None}}],
                     }],
                 },
             },
@@ -809,7 +809,7 @@ class AgentRuntimeTests(unittest.TestCase):
             {},
         )
 
-        self.assertIsNone(normalized["changes"]["append_scenes"][0]["props"][0]["state_anchor"]["state_delta"]["holder_asset_id"])
+        self.assertIsNone(normalized["changes"]["append_scenes"][0]["props"][0]["state_at_end"]["holder_asset_id"])
 
     def test_candidate_normalization_injects_direction_schema_version(self):
         normalized = normalize_candidate_output(
@@ -1242,20 +1242,19 @@ class AgentRuntimeTests(unittest.TestCase):
                     "characters": [{
                         "asset_id": "CHAR-0001",
                         "version_id": "CHAR-0001-V01",
-                        "state_anchor": {"state_delta": {"intrinsic_state": "右肩包扎"}},
-                        "events": [{"event_type": "state_change", "state_delta": {"location": "窗边"}}],
+                        "state_at_end": {"intrinsic_state": "右肩包扎"},
                     }],
                 },
                 {
                     "scene_id": "EP01-SC02",
                     "scene_order": 2,
-                    "characters": [{"asset_id": "CHAR-0001", "version_id": "CHAR-0001-V01", "events": []}],
+                    "characters": [{"asset_id": "CHAR-0001", "version_id": "CHAR-0001-V01"}],
                 },
             ]})
             with patch("server.agent_runtime.service.get_project_base", return_value=base):
                 artifact = get_formal_series_artifact(base, "P", "continuity-sheet")
                 self.assertEqual(artifact["scenes"][0]["scene_id"], "EP01-SC01")
-                self.assertEqual(artifact["scenes"][1]["characters"][0]["start_state"], {"intrinsic_state": "右肩包扎", "location": "窗边"})
+                self.assertEqual(artifact["scenes"][1]["characters"][0]["start_state"], {"intrinsic_state": "右肩包扎"})
                 with self.assertRaises(ValueError):
                     get_formal_series_artifact(base, "P", "../../project")
             self.assertNotIn("start_state", formal_path.read_text(encoding="utf-8"))
@@ -1458,6 +1457,14 @@ class AgentRuntimeTests(unittest.TestCase):
         template = json.loads((skill_root / "assets" / "asset-extraction-task-template.json").read_text(encoding="utf-8"))
 
         self.assertNotIn("style_library_manifest_ref", schema["properties"])
+        self.assertEqual(
+            set(schema["properties"]["prior_context"]["properties"]),
+            {"prior_coverage", "prior_catalog_ref"},
+        )
+        self.assertEqual(
+            set(template["prior_context"]),
+            {"prior_coverage", "prior_catalog_ref"},
+        )
         self.assertEqual(list(Draft202012Validator(schema).iter_errors(template)), [])
 
     def test_formal_asset_revision_can_replace_existing_asset_with_same_ids(self):
@@ -1571,14 +1578,13 @@ class AgentRuntimeTests(unittest.TestCase):
     def test_state_resolution_writes_one_sparse_fact_and_replay_propagates_it(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
-            def usage(state=None, events=None):
+            def usage(state=None):
                 value = {
                 "asset_id": "CHAR-0004",
                 "version_id": "CHAR-0004-V01",
-                "events": events or [],
                 }
                 if state:
-                    value["state_anchor"] = {"state_delta": {"intrinsic_state": state, "location": "屋内"}, "evidence": []}
+                    value["state_at_end"] = {"intrinsic_state": state, "location": "屋内"}
                 return value
             candidate = {
                 "conflicts": [{
@@ -1590,9 +1596,9 @@ class AgentRuntimeTests(unittest.TestCase):
                     "recommendation": "确认状态",
                 }],
                 "changes": {"append_scenes": [
-                    {"scene_id": "EP01-SC01", "scene_order": 1, "episode_id": "EP01", "characters": [usage("重伤", [{"event_id": "EP01-SC01-E001", "event_type": "state_change", "state_delta": {"intrinsic_state": "死亡"}, "reason": "原文"}])], "props": []},
+                    {"scene_id": "EP01-SC01", "scene_order": 1, "episode_id": "EP01", "characters": [usage("重伤")], "props": []},
                     {"scene_id": "EP02-SC01", "scene_order": 2, "episode_id": "EP02", "characters": [usage()], "props": []},
-                    {"scene_id": "EP03-SC01", "scene_order": 3, "episode_id": "EP03", "characters": [usage(events=[{"event_id": "EP03-SC01-E001", "event_type": "state_change", "state_delta": {"intrinsic_state": "短暂苏醒"}, "reason": "原文"}])], "props": []},
+                    {"scene_id": "EP03-SC01", "scene_order": 3, "episode_id": "EP03", "characters": [usage("短暂苏醒")], "props": []},
                 ], "replace_scenes": []},
             }
             resolution = {
@@ -1600,19 +1606,18 @@ class AgentRuntimeTests(unittest.TestCase):
                 "decision": "按重伤昏迷处理",
                 "effectiveSceneId": "EP01-SC01",
                 "resultingState": "重伤昏迷，被误认为死亡",
-                "applyAt": "scene_end",
             }
 
             resolved = apply_continuity_resolutions(candidate, [resolution], base)
             scenes = resolved["changes"]["append_scenes"]
             compiled = compile_continuity_view({"scenes": scenes})["scenes"]
 
-            self.assertEqual(scenes[0]["characters"][0]["events"][0]["state_delta"]["intrinsic_state"], "重伤昏迷，被误认为死亡")
+            self.assertEqual(scenes[0]["characters"][0]["state_at_end"]["intrinsic_state"], "重伤昏迷，被误认为死亡")
             self.assertNotIn("start_state", scenes[1]["characters"][0])
             self.assertNotIn("state_anchor", scenes[1]["characters"][0])
             self.assertEqual(compiled[1]["characters"][0]["start_state"]["intrinsic_state"], "重伤昏迷，被误认为死亡")
             self.assertEqual(compiled[2]["characters"][0]["start_state"]["intrinsic_state"], "重伤昏迷，被误认为死亡")
-            self.assertEqual(scenes[2]["characters"][0]["events"][0]["state_delta"]["intrinsic_state"], "短暂苏醒")
+            self.assertEqual(scenes[2]["characters"][0]["state_at_end"]["intrinsic_state"], "短暂苏醒")
 
     def test_candidate_revision_is_merged_into_unconfirmed_initial_continuity_base(self):
         base_scene = {"scene_id": "EP01-SC01", "scene_order": 1, "episode_id": "EP01", "characters": [], "props": []}

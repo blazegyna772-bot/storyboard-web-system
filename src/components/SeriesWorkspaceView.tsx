@@ -70,7 +70,7 @@ const STAGES: Array<{
   { id: "series-direction", index: 3, label: "导演定调", short: "导演指导", description: "项目导演总指导与篇章导演指导", icon: <Users size={18} /> },
   { id: "series-art", index: 4, label: "美术与资产", short: "项目美术对齐", description: "先确定项目美术方案，再进行全集资产设计", icon: <Palette size={18} /> },
   { id: "series-assets", index: 5, label: "美术与资产", short: "全集资产设计", description: "人物、场景、道具身份、版本与具体设计", icon: <PackageSearch size={18} /> },
-  { id: "series-continuity", index: 6, label: "场记顺场表", short: "使用与状态", description: "逐场资产版本、入场状态与持续事件", icon: <ListChecks size={18} /> },
+  { id: "series-continuity", index: 6, label: "全集场记", short: "使用与状态", description: "逐场资产版本、场末状态与明确空间关系", icon: <ListChecks size={18} /> },
 ];
 
 const STAGE_PREREQUISITES: Record<SeriesAgentStage, string[]> = {
@@ -521,7 +521,6 @@ function ContinuityConflictPanel({ run, isWorking, onResolve }: {
         selectedTargetRef: "",
         effectiveSceneId: "",
         resultingState: "",
-        applyAt: "scene_start",
       }];
     })));
   }, [run.runId, saved.length]);
@@ -536,17 +535,16 @@ function ContinuityConflictPanel({ run, isWorking, onResolve }: {
   const missingStateData = managed.filter((conflict) => conflict.conflict_type === "continuity_break" && (
     !drafts[conflict.conflict_id]?.effectiveSceneId
     || !drafts[conflict.conflict_id]?.resultingState?.trim()
-    || !drafts[conflict.conflict_id]?.applyAt
   ));
   const ready = managed.length > 0 && !unresolved.length && !missingSelections.length && !missingStateData.length;
 
   return (
     <section className={`continuity-conflict-panel ${managed.some((row) => row.blocking) ? "blocking" : "resolved"}`}>
       <header>
-        <div><TriangleAlert size={18} /><span><strong>{managed.some((row) => row.blocking) ? `${managed.filter((row) => row.blocking).length} 个问题需要决定` : `${saved.length} 项决定已应用`}</strong><small>{managed.some((row) => row.blocking) ? "提交后只校验当前结果，不会重跑 Agent" : "正式顺场表已自动更新"}</small></span></div>
+        <div><TriangleAlert size={18} /><span><strong>{managed.some((row) => row.blocking) ? `${managed.filter((row) => row.blocking).length} 个问题需要决定` : `${saved.length} 项决定已应用`}</strong><small>{managed.some((row) => row.blocking) ? "提交后只校验当前结果，不会重跑 Agent" : "正式场记表已自动更新"}</small></span></div>
       </header>
       {conflicts.map((conflict) => {
-        const draft = drafts[conflict.conflict_id] ?? { conflictId: conflict.conflict_id, decision: "", selectedTargetRef: "", effectiveSceneId: "", resultingState: "", applyAt: "scene_start" as const };
+        const draft = drafts[conflict.conflict_id] ?? { conflictId: conflict.conflict_id, decision: "", selectedTargetRef: "", effectiveSceneId: "", resultingState: "" };
         const option = options.get(conflict.conflict_id);
         const isManaged = managed.some((row) => row.conflict_id === conflict.conflict_id);
         return (
@@ -560,9 +558,8 @@ function ContinuityConflictPanel({ run, isWorking, onResolve }: {
                 )}
                 {conflict.conflict_type === "continuity_break" && (
                   <>
-                    <label><span>状态生效场次</span><select value={draft.effectiveSceneId} onChange={(event) => update(conflict.conflict_id, { effectiveSceneId: event.target.value })}><option value="">请选择</option>{option?.scenes.map((sceneId) => <option value={sceneId} key={sceneId}>{sceneId}</option>)}</select></label>
-                    <label><span>生效时点</span><select value={draft.applyAt ?? "scene_start"} onChange={(event) => update(conflict.conflict_id, { applyAt: event.target.value as "scene_start" | "scene_end" })}><option value="scene_start">本场入场起</option><option value="scene_end">本场事件后</option></select></label>
-                    <label className="wide"><span>生效后的制作状态</span><input value={draft.resultingState ?? ""} onChange={(event) => update(conflict.conflict_id, { resultingState: event.target.value })} placeholder="例如：无可见伤痕" /></label>
+                    <label><span>场末状态所属场次</span><select value={draft.effectiveSceneId} onChange={(event) => update(conflict.conflict_id, { effectiveSceneId: event.target.value })}><option value="">请选择</option>{option?.scenes.map((sceneId) => <option value={sceneId} key={sceneId}>{sceneId}</option>)}</select></label>
+                    <label className="wide"><span>该场场末成立的状态</span><input value={draft.resultingState ?? ""} onChange={(event) => update(conflict.conflict_id, { resultingState: event.target.value })} placeholder="例如：右肩持续包扎，未见恢复" /></label>
                   </>
                 )}
                 <label className="wide"><span>决定说明 <small>仅用于本次变更记录</small></span><textarea value={draft.decision} onChange={(event) => update(conflict.conflict_id, { decision: event.target.value })} placeholder="说明为什么这样处理" /></label>
@@ -573,7 +570,7 @@ function ContinuityConflictPanel({ run, isWorking, onResolve }: {
           </article>
         );
       })}
-      {managed.length > 0 && run.reviewStatus !== "confirmed" && <footer><span>{unresolved.length || missingSelections.length || missingStateData.length ? "请补全会写入顺场表的处理结果" : "全部问题已有明确决定"}</span><button className="primary-button" disabled={!ready || isWorking} onClick={() => onResolve(managed.map((conflict) => drafts[conflict.conflict_id]))}>{isWorking ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />}{isWorking ? "正在应用并复核" : "应用决定"}</button></footer>}
+      {managed.length > 0 && run.reviewStatus !== "confirmed" && <footer><span>{unresolved.length || missingSelections.length || missingStateData.length ? "请补全会写入场记表的处理结果" : "全部问题已有明确决定"}</span><button className="primary-button" disabled={!ready || isWorking} onClick={() => onResolve(managed.map((conflict) => drafts[conflict.conflict_id]))}>{isWorking ? <LoaderCircle className="spin" size={16} /> : <Check size={16} />}{isWorking ? "正在应用并复核" : "应用决定"}</button></footer>}
     </section>
   );
 }
@@ -615,7 +612,7 @@ function OverviewStage({ pipeline, analysis, runs, hasVisualStandard, onSelectSt
     <div className="series-overview-page">
       <header className="series-overview-heading">
         <div><span>全集生产总览</span><h3>{pipeline?.complete ? "全集产物已准备，可以进入单集生产" : hasScript ? `当前应处理：${nextDescriptor.label}` : "当前应处理：导入剧本"}</h3><p>{attentionStages.length ? `${attentionStages.length} 个阶段需要决定或处理异常` : runningCount ? `${runningCount} 项任务正在后台运行` : `${confirmedBusinessCount(pipeline, hasVisualStandard)} / 4 个业务阶段已完成`}{latestRun && latestRunStage ? ` · 最近：${latestRunStage.label} ${runStatusLabel(latestRun.status)}，${formatTime(latestRun.finishedAt || latestRun.startedAt || latestRun.createdAt)}` : ""}</p></div>
-        <button className="primary-button" onClick={hasScript ? () => onSelectStage(nextStage) : onManageScript}>{pipeline?.complete ? "查看场记顺场表" : hasScript ? `进入${nextDescriptor.label}` : "导入剧本"}<ChevronRight size={16} /></button>
+        <button className="primary-button" onClick={hasScript ? () => onSelectStage(nextStage) : onManageScript}>{pipeline?.complete ? "查看全集场记" : hasScript ? `进入${nextDescriptor.label}` : "导入剧本"}<ChevronRight size={16} /></button>
       </header>
 
       <section className="series-overview-metrics" aria-label="全集范围统计">
@@ -632,7 +629,7 @@ function OverviewStage({ pipeline, analysis, runs, hasVisualStandard, onSelectSt
           <div className="series-overview-stage-list">
             <button onClick={() => onSelectStage("coordination")}><span className={`series-stage-index ${coordinationStatus(pipeline)}`}>{stageStatusIcon(coordinationStatus(pipeline), <BookOpen size={18} />)}</span><div><strong>全集统筹</strong><small>剧本分析、导演指导与统一待处理</small><code>{coordinationConfirmedCount(pipeline)} / 2 项正式结论已完成</code></div><em className={`series-status-chip ${coordinationStatus(pipeline)}`}>{statusLabel(coordinationStatus(pipeline))}</em><ChevronRight size={15} /></button>
             <button onClick={() => onSelectStage(artAssetsEntryStage(pipeline))}><span className={`series-stage-index ${artAssetsStatus(pipeline, hasVisualStandard)}`}>{stageStatusIcon(artAssetsStatus(pipeline, hasVisualStandard), <Palette size={18} />)}</span><div><strong>美术与资产</strong><small>{pipeline?.stages["series-art"].updateSuggested ? "项目输入已变化，建议更新美术总指导" : pipeline?.stages["series-assets"].formal ? artifactSummary("series-assets", source) : pipeline?.stages["series-art"].formal ? "项目美术已确认，下一步进行全集资产设计" : !hasVisualStandard ? "先在项目设置选择视觉制式" : stageActionSummary(pipeline?.stages["series-art"].status ?? "not_ready")}</small><code>{artAssetConfirmedCount(pipeline)} / 2 步已完成</code></div><em className={`series-status-chip ${artAssetsStatus(pipeline, hasVisualStandard)}`}>{statusLabel(artAssetsStatus(pipeline, hasVisualStandard))}</em><ChevronRight size={15} /></button>
-            <details className="series-overview-advanced"><summary>高级数据与核验</summary><button onClick={() => onSelectStage("series-continuity")}><span className={`series-stage-index ${pipeline?.stages["series-continuity"].status ?? "not_ready"}`}>{stageStatusIcon(pipeline?.stages["series-continuity"].status ?? "not_ready", <ListChecks size={18} />)}</span><div><strong>场记顺场表</strong><small>供 AI 和程序消费；普通用户只需处理被推送的异常</small></div><em className={`series-status-chip ${pipeline?.stages["series-continuity"].status ?? "not_ready"}`}>{statusLabel(pipeline?.stages["series-continuity"].status ?? "not_ready")}</em><ChevronRight size={15} /></button></details>
+            <details className="series-overview-advanced"><summary>高级数据与核验</summary><button onClick={() => onSelectStage("series-continuity")}><span className={`series-stage-index ${pipeline?.stages["series-continuity"].status ?? "not_ready"}`}>{stageStatusIcon(pipeline?.stages["series-continuity"].status ?? "not_ready", <ListChecks size={18} />)}</span><div><strong>全集场记</strong><small>供 AI 和程序消费；普通用户只需处理被推送的异常</small></div><em className={`series-status-chip ${pipeline?.stages["series-continuity"].status ?? "not_ready"}`}>{statusLabel(pipeline?.stages["series-continuity"].status ?? "not_ready")}</em><ChevronRight size={15} /></button></details>
           </div>
         </section>
 
@@ -707,7 +704,7 @@ function ArtAssetProgress({ pipeline, activeStage, hasVisualStandard, onSelect }
 }
 
 function stageWorkspaceLabel(stage: SeriesAgentStage) {
-  return stage === "series-assets" ? "资产工作台" : stage === "series-continuity" ? "顺场工作台" : "正式结果";
+  return stage === "series-assets" ? "资产工作台" : stage === "series-continuity" ? "场记工作台" : "正式结果";
 }
 
 function isAgentStage(value: string): value is SeriesAgentStage {

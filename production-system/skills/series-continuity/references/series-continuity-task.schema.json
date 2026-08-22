@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://qiying.local/schemas/series-continuity-task.schema.json",
-  "title": "全集顺场任务",
+  "title": "全集场记任务",
   "type": "object",
   "additionalProperties": false,
   "required": ["task_id", "project_id", "mode", "project_root", "prior_context", "current_scope", "asset_catalog_ref", "user_requirements", "revision", "phase_plan", "output_candidate_ref"],
@@ -46,17 +46,17 @@
     "phase_plan": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["strategy", "phase_order", "checkpoint_by_episode", "shared_work_dir"],
+      "required": ["strategy", "phase_order", "checkpoint_by_scene", "shared_work_dir"],
       "properties": {
-        "strategy": {"const": "single_run_scan_then_verification"},
+        "strategy": {"const": "single_run_scene_ordered"},
         "phase_order": {
           "type": "array",
-          "prefixItems": [{"const": "sequential-scan"}, {"const": "verification"}],
+          "prefixItems": [{"const": "sequential-scene-scan"}, {"const": "cross-scene-verification"}],
           "items": false,
           "minItems": 2,
           "maxItems": 2
         },
-        "checkpoint_by_episode": {"const": true},
+        "checkpoint_by_scene": {"const": true},
         "shared_work_dir": {"type": "string", "minLength": 1}
       }
     },

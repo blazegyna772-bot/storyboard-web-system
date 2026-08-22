@@ -36,7 +36,6 @@ class ConflictResolutionBody(BaseModel):
     selectedTargetRef: str = ""
     effectiveSceneId: str = ""
     resultingState: str = ""
-    applyAt: str = "scene_start"
 
 
 class ResolveConflictsBody(BaseModel):

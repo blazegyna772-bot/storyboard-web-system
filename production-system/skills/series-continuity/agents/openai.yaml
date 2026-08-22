@@ -1,4 +1,4 @@
 interface:
-  display_name: "全集场记与顺场表"
-  short_description: "按场绑定正式资产版本、稀疏状态锚点和连续性事件"
-  default_prompt: "请使用 $series-continuity 从锁定剧本与正式资产目录生成可校验的稀疏全集顺场候选。"
+  display_name: "全集场记"
+  short_description: "按场绑定正式资产版本、场末状态和明确空间关系"
+  default_prompt: "请使用 $series-continuity 从锁定剧本与正式资产目录生成可校验的稀疏全集场记候选。"

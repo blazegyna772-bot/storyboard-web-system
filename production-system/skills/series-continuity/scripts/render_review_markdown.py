@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 
-MODE_LABELS = {"initial": "首次全集顺场", "incremental": "新增剧本追加", "revision": "显式场记修订"}
+MODE_LABELS = {"initial": "首次全集场记", "incremental": "新增剧本追加", "revision": "显式场记修订"}
 CONFLICT_LABELS = {
     "missing_asset": "资产缺失",
     "missing_version": "版本缺失",
@@ -64,11 +64,8 @@ def evidence_text(items: list[dict[str, Any]]) -> str:
     return "；".join(rendered)
 
 
-def anchor_state(usage: dict[str, Any]) -> dict[str, Any]:
-    anchor = usage.get("state_anchor")
-    if not isinstance(anchor, dict):
-        return {}
-    state = anchor.get("state_delta")
+def end_state(usage: dict[str, Any]) -> dict[str, Any]:
+    state = usage.get("state_at_end")
     return state if isinstance(state, dict) else {}
 
 
@@ -77,7 +74,7 @@ def scene_lines(scene: dict[str, Any], assets: dict[str, str], versions: dict[st
     props = scene["props"]
     held_by: dict[str, list[str]] = {}
     for prop in props:
-        holder = anchor_state(prop).get("holder_asset_id")
+        holder = end_state(prop).get("holder_asset_id")
         if holder:
             held_by.setdefault(holder, []).append(named(prop["asset_id"], assets))
 
@@ -88,16 +85,16 @@ def scene_lines(scene: dict[str, Any], assets: dict[str, str], versions: dict[st
         f"- **全局顺序：** {scene['scene_order']}",
         f"- **剧本来源：** {scene['source_ref']}，共 {scene['script_unit_count']} 个顺序单元",
         f"- **主场景：** {named(setting['asset_id'], assets)} / {named(setting['version_id'], versions)}",
-        f"- **本场状态锚点：** {cell(anchor_state(setting).get('intrinsic_state'))}",
+        f"- **时间关系：** {scene.get('time_relation', 'unknown')}",
         "",
-        "### 人物入场",
+        "### 人物场末状态",
         "",
-        "| 人物 | 入场版本 | 可见持续状态 | 入场位置 | 入场持有物 |",
+        "| 人物 | 场末版本 | 可见持续状态 | 场末位置 | 场末持有物 |",
         "| --- | --- | --- | --- | --- |",
     ]
     if scene["characters"]:
         for usage in scene["characters"]:
-            state = anchor_state(usage)
+            state = end_state(usage)
             held = "、".join(held_by.get(usage["asset_id"], [])) or "无"
             lines.append(
                 f"| {cell(named(usage['asset_id'], assets))} | {cell(named(usage['version_id'], versions))} | "
@@ -106,10 +103,10 @@ def scene_lines(scene: dict[str, Any], assets: dict[str, str], versions: dict[st
     else:
         lines.append("| 本场无人物资产 | - | - | - | - |")
 
-    lines.extend(["", "### 道具入场", "", "| 道具 | 入场版本 | 临时状态 | 持有人 | 位置 |", "| --- | --- | --- | --- | --- |"])
+    lines.extend(["", "### 道具场末状态", "", "| 道具 | 场末版本 | 场末状态 | 持有人 | 位置 |", "| --- | --- | --- | --- | --- |"])
     if props:
         for usage in props:
-            state = anchor_state(usage)
+            state = end_state(usage)
             lines.append(
                 f"| {cell(named(usage['asset_id'], assets))} | {cell(named(usage['version_id'], versions))} | "
                 f"{cell(state.get('intrinsic_state'))} | {cell(named(state.get('holder_asset_id'), assets))} | {cell(state.get('location'))} |"
@@ -117,41 +114,27 @@ def scene_lines(scene: dict[str, Any], assets: dict[str, str], versions: dict[st
     else:
         lines.append("| 本场无道具资产 | - | - | - | - |")
 
-    events: list[tuple[int, str, str, dict[str, Any]]] = []
-    for kind, usages in (("场景", [setting]), ("人物", scene["characters"]), ("道具", props)):
-        for usage in usages:
-            for event in usage["events"]:
-                events.append((event["after_script_order"], kind, usage["asset_id"], event))
-    events.sort(key=lambda row: (row[0], row[3]["event_id"]))
-    lines.extend(["", "### 场内连续性事件", "", "| 顺序后 | 资产 | 类型 | 生效结果 | 原因 |", "| --- | --- | --- | --- | --- |"])
-    if events:
-        for order, kind, asset_id, event in events:
-            if event["event_type"] == "version_change":
-                event_type = "版本切换"
-                result = named(event["version_id"], versions)
-            else:
-                event_type = "临时状态变化"
-                result = "；".join(f"{key}={cell(value)}" for key, value in event["state_delta"].items())
-            lines.append(
-                f"| {order} | {cell(kind + '·' + named(asset_id, assets))} | {event_type} | {cell(result)} | {cell(event['reason'])} |"
-            )
+    lines.extend(["", "### 明确空间关系", "", "| 主体 | 关系 | 对象/位置 | 描述 |", "| --- | --- | --- | --- |"])
+    relations = scene.get("spatial_relations") or []
+    if relations:
+        for relation in relations:
+            reference = named(relation.get("reference_asset_id"), assets) if relation.get("reference_asset_id") else relation.get("relation", "无")
+            lines.append(f"| {cell(named(relation.get('subject_asset_id'), assets))} | {cell(relation.get('relation'))} | {cell(reference)} | {cell(relation.get('description'))} |")
     else:
-        lines.append("| - | 本场无持续事件 | - | - | - |")
+        lines.append("| - | 本场没有明确空间关系 | - | - |")
 
     lines.extend(["", "### 依据摘录", ""])
-    setting_evidence = (setting.get("state_anchor") or {}).get("evidence") or []
+    setting_evidence = setting.get("evidence") or []
     if setting_evidence:
-        lines.append(f"- 主场景锚点：{evidence_text(setting_evidence)}")
+        lines.append(f"- 主场景场末事实：{evidence_text(setting_evidence)}")
     for usage in scene["characters"]:
-        evidence = (usage.get("state_anchor") or {}).get("evidence") or []
+        evidence = usage.get("evidence") or []
         if evidence:
-            lines.append(f"- {named(usage['asset_id'], assets)} 锚点：{evidence_text(evidence)}")
+            lines.append(f"- {named(usage['asset_id'], assets)} 场末事实：{evidence_text(evidence)}")
     for usage in props:
-        evidence = (usage.get("state_anchor") or {}).get("evidence") or []
+        evidence = usage.get("evidence") or []
         if evidence:
-            lines.append(f"- {named(usage['asset_id'], assets)} 锚点：{evidence_text(evidence)}")
-    for _, _, asset_id, event in events:
-        lines.append(f"- {event['event_id']} · {named(asset_id, assets)}：{evidence_text(event['evidence'])}")
+            lines.append(f"- {named(usage['asset_id'], assets)} 场末事实：{evidence_text(evidence)}")
     lines.append("")
     return lines
 
@@ -160,9 +143,9 @@ def render(candidate: dict[str, Any], catalog: dict[str, Any] | None) -> list[st
     assets, versions = asset_names(catalog)
     source = candidate["source_context"]
     lines = [
-        "# 全集场记与顺场表：中文审核页",
+        "# 全集场记：中文审核页",
         "",
-        "> 本页只在阻断冲突或排障时生成，展示本场版本、稀疏状态锚点和场内持续变化。",
+        "> 本页只在阻断冲突或排障时生成，展示本场资产、场末版本、场末事实和明确空间关系。",
         "",
         "## 本次范围",
         "",
@@ -214,9 +197,9 @@ def render(candidate: dict[str, Any], catalog: dict[str, Any] | None) -> list[st
             "| --- | --- |",
             "| 资产身份 | `asset_id` |",
             "| 本场版本 | `version_id` |",
-            "| 稀疏状态锚点 | `state_anchor.state_delta` |",
-            "| 场内顺序 | `after_script_order` |",
-            "| 版本或状态事件 | `events` |",
+            "| 场末状态 | `state_at_end` |",
+            "| 时间关系 | `time_relation` |",
+            "| 空间关系 | `spatial_relations` |",
             "| 道具持有人 | `holder_asset_id` |",
             "| 原文或继承依据 | `evidence` |",
             "",

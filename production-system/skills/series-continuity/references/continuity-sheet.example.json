@@ -1,42 +1,17 @@
 {
-  "schema_version": "0.1",
+  "schema_version": "0.2",
   "project_id": "demo-series",
-  "scenes": [
-    {
-      "scene_id": "EP01-SC01",
-      "episode_id": "EP01",
-      "scene_order": 1,
-      "scene_title": "1-1 【内 主卧 日】",
-      "script_unit_count": 8,
-      "scene_setting": {"asset_id": "SCENE-0001", "version_id": "SCENE-0001-V01", "events": []},
-      "characters": [
-        {
-          "asset_id": "CHAR-0001",
-          "version_id": "CHAR-0001-V01",
-          "state_anchor": {"state_delta": {"intrinsic_state": "右肩包扎", "location": "窗边"}},
-          "events": []
-        }
-      ],
-      "props": [
-        {
-          "asset_id": "PROP-0001",
-          "version_id": "PROP-0001-V01",
-          "state_anchor": {"state_delta": {"holder_asset_id": "CHAR-0001", "location": "领口内"}},
-          "events": [
-            {"event_id": "EP01-SC01-E001", "after_script_order": 7, "event_type": "state_change", "state_delta": {"holder_asset_id": null, "location": "床侧地毯"}}
-          ]
-        }
-      ]
-    },
-    {
-      "scene_id": "EP01-SC02",
-      "episode_id": "EP01",
-      "scene_order": 2,
-      "scene_title": "1-2 【内 主卧 夜】",
-      "script_unit_count": 4,
-      "scene_setting": {"asset_id": "SCENE-0001", "version_id": "SCENE-0001-V01", "events": []},
-      "characters": [{"asset_id": "CHAR-0001", "version_id": "CHAR-0001-V01", "events": []}],
-      "props": [{"asset_id": "PROP-0001", "version_id": "PROP-0001-V01", "events": []}]
-    }
-  ]
+  "scenes": [{
+    "scene_id": "EP01-SC01",
+    "episode_id": "EP01",
+    "scene_order": 1,
+    "scene_title": "1-1 【内 主卧 日】",
+    "source_ref": "artifacts/script_check/episodes/EP01.txt",
+    "script_unit_count": 8,
+    "time_relation": "continuous",
+    "scene_setting": {"asset_id": "SCENE-0001", "version_id": "SCENE-0001-V01"},
+    "characters": [{"asset_id": "CHAR-0001", "version_id": "CHAR-0001-V01", "state_at_end": {"intrinsic_state": "右肩包扎", "location": "窗边"}}],
+    "props": [{"asset_id": "PROP-0001", "version_id": "PROP-0001-V01", "state_at_end": {"holder_asset_id": "CHAR-0001", "location": "领口内"}}],
+    "spatial_relations": [{"subject_asset_id": "PROP-0001", "reference_asset_id": "CHAR-0001", "relation": "贴近", "description": "吊坠位于人物领口内并贴着身体"}]
+  }]
 }

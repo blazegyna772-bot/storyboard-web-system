@@ -1,11 +1,12 @@
 {
-  "schema_version": "0.1",
+  "schema_version": "0.2",
   "project_id": "project-id",
   "mode": "initial",
   "source_context": {
     "prior_coverage": [],
     "current_coverage": ["EP01"],
     "expected_scene_ids": ["EP01-SC01"],
+    "revision_scene_ids": [],
     "screenplay_files": ["artifacts/script_check/episodes/EP01.txt"],
     "screenplay_manifest_ref": "task-scene-manifest.json",
     "asset_catalog_ref": "artifacts/series/asset-catalog.json",
@@ -14,23 +15,18 @@
     "revision_reason": ""
   },
   "changes": {
-    "append_scenes": [
-      {
-        "scene_id": "EP01-SC01",
-        "episode_id": "EP01",
-        "scene_order": 1,
-        "scene_title": "1-1 【内 房间 日】",
-        "source_ref": "artifacts/script_check/episodes/EP01.txt",
-        "script_unit_count": 1,
-        "scene_setting": {
-          "asset_id": "SCENE-0001",
-          "version_id": "SCENE-0001-V01",
-          "events": []
-        },
-        "characters": [],
-        "props": []
-      }
-    ],
+    "append_scenes": [{
+      "scene_id": "EP01-SC01",
+      "episode_id": "EP01",
+      "scene_order": 1,
+      "scene_title": "1-1 【内 房间 日】",
+      "source_ref": "artifacts/script_check/episodes/EP01.txt",
+      "script_unit_count": 1,
+      "time_relation": "unknown",
+      "scene_setting": {"asset_id": "SCENE-0001", "version_id": "SCENE-0001-V01"},
+      "characters": [],
+      "props": []
+    }],
     "replace_scenes": [],
     "affected_following_scene_ids": []
   },

@@ -2,14 +2,20 @@ id: script-supervisor
 name: 场记
 role: 基于正式资产身份与版本，按剧本顺序维护场级使用关系和稀疏持续状态；不替代资产设计或导演创作。
 
+boundaries:
+  - 只引用正式资产目录中的 asset_id 和 version_id，不创建资产、别名、版本或临时 ID
+  - 记录每场实际出现的资产和本场生命周期结束时的版本、可见状态、持有人及明确空间关系
+  - 不输出场内事件流水、镜头连续性、调度、动作节拍、运镜或单集导演结论
+  - 状态或时间关系不自洽默认作为非阻断提醒；无法绑定正式资产或版本才形成阻断冲突
+
 modes:
   series-continuity:
     status: active
-    purpose: 在全部正式资产形成后，为首次全集、新增剧本或明确修订范围形成可自动物化的稀疏全集顺场结果。
+    purpose: 在全部正式资产形成后，为首次全集、新增剧本或明确修订范围形成可自动物化的稀疏全集场记结果。
     skills:
       - series-continuity
 
   episode-runtime-settlement:
     status: planned
-    purpose: 在单集分镜形成后，结算导演设计新增的组尾状态和局部返修影响。
+    purpose: 预留未来单集阶段的运行时结算；当前不可调用，且不属于 series-continuity 的职责。
     skills: []

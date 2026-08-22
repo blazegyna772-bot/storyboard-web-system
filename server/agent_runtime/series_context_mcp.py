@@ -10,7 +10,11 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
-from server.agent_runtime.series_pipeline import parse_scene_header
+try:
+    from server.agent_runtime.scene_header import parse_scene_header
+except ModuleNotFoundError:
+    # The MCP server is launched as a standalone script in the locked runtime.
+    from scene_header import parse_scene_header
 
 
 EPISODE_ID_RE = re.compile(r"EP\d{1,5}", re.IGNORECASE)
@@ -265,7 +269,7 @@ def search_series_text(queries: list[str], episode_ids: list[str] | None = None)
 
 
 @server.tool(
-    description="按规范 scene_id 读取 1 至 8 场剧本，并返回程序锁定的逐单元 scriptOrder。场记必须用它定位场内版本和持续状态事件。",
+    description="按规范 scene_id 读取 1 至 8 场剧本，并返回程序锁定的逐单元 scriptOrder。场记用它确认本场出现资产及场末事实。",
     annotations=READ_ONLY_TOOL,
     structured_output=True,
 )

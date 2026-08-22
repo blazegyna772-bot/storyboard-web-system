@@ -1,76 +1,49 @@
 {
-  "schema_version": "0.1",
+  "schema_version": "0.2",
   "project_id": "demo-series",
   "mode": "initial",
   "source_context": {
     "prior_coverage": [],
     "current_coverage": ["EP01"],
-    "expected_scene_ids": ["EP01-SC01", "EP01-SC02"],
+    "expected_scene_ids": ["EP01-SC01"],
+    "revision_scene_ids": [],
     "screenplay_files": ["artifacts/script_check/episodes/EP01.txt"],
     "screenplay_manifest_ref": "task-scene-manifest.json",
     "asset_catalog_ref": "artifacts/series/asset-catalog.json",
     "prior_sheet_ref": "",
-    "user_requirements": "重点核对伤势和道具转移",
+    "user_requirements": "",
     "revision_reason": ""
   },
   "changes": {
-    "append_scenes": [
-      {
-        "scene_id": "EP01-SC01",
-        "episode_id": "EP01",
-        "scene_order": 1,
-        "scene_title": "1-1 【内 主卧 日】",
-        "source_ref": "artifacts/script_check/episodes/EP01.txt",
-        "script_unit_count": 8,
-        "scene_setting": {
-          "asset_id": "SCENE-0001",
-          "version_id": "SCENE-0001-V01",
-          "events": []
-        },
-        "characters": [
-          {
-            "asset_id": "CHAR-0001",
-            "version_id": "CHAR-0001-V01",
-            "state_anchor": {
-              "state_delta": {"intrinsic_state": "右肩包扎", "location": "窗边"},
-              "evidence": [{"source_type": "screenplay", "source_ref": "artifacts/script_check/episodes/EP01.txt", "episode_id": "EP01", "scene_id": "EP01-SC01", "script_order": 2, "source_quote": "她按着包扎好的右肩站在窗边。", "note": "首次明确伤势与位置。"}]
-            },
-            "events": []
-          }
-        ],
-        "props": [
-          {
-            "asset_id": "PROP-0001",
-            "version_id": "PROP-0001-V01",
-            "state_anchor": {
-              "state_delta": {"holder_asset_id": "CHAR-0001", "location": "领口内"},
-              "evidence": [{"source_type": "screenplay", "source_ref": "artifacts/script_check/episodes/EP01.txt", "episode_id": "EP01", "scene_id": "EP01-SC01", "script_order": 3, "source_quote": "领口下的吊坠贴着她的皮肤。", "note": "首次明确持有人和位置。"}]
-            },
-            "events": [
-              {
-                "event_id": "EP01-SC01-E001",
-                "after_script_order": 7,
-                "event_type": "state_change",
-                "state_delta": {"holder_asset_id": null, "location": "床侧地毯"},
-                "reason": "吊坠从人物身上滑落，后续需继承新位置。",
-                "evidence": [{"source_type": "screenplay", "source_ref": "artifacts/script_check/episodes/EP01.txt", "episode_id": "EP01", "scene_id": "EP01-SC01", "script_order": 7, "source_quote": "吊坠滑落在床侧地毯上。", "note": "道具转移。"}]
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "scene_id": "EP01-SC02",
-        "episode_id": "EP01",
-        "scene_order": 2,
-        "scene_title": "1-2 【内 主卧 夜】",
-        "source_ref": "artifacts/script_check/episodes/EP01.txt",
-        "script_unit_count": 4,
-        "scene_setting": {"asset_id": "SCENE-0001", "version_id": "SCENE-0001-V01", "events": []},
-        "characters": [{"asset_id": "CHAR-0001", "version_id": "CHAR-0001-V01", "events": []}],
-        "props": [{"asset_id": "PROP-0001", "version_id": "PROP-0001-V01", "events": []}]
-      }
-    ],
+    "append_scenes": [{
+      "scene_id": "EP01-SC01",
+      "episode_id": "EP01",
+      "scene_order": 1,
+      "scene_title": "1-1 【内 主卧 日】",
+      "source_ref": "artifacts/script_check/episodes/EP01.txt",
+      "script_unit_count": 8,
+      "time_relation": "continuous",
+      "scene_setting": {"asset_id": "SCENE-0001", "version_id": "SCENE-0001-V01"},
+      "characters": [{
+        "asset_id": "CHAR-0001",
+        "version_id": "CHAR-0001-V01",
+        "state_at_end": {"intrinsic_state": "右肩包扎", "location": "窗边"},
+        "evidence": [{"source_type": "screenplay", "source_ref": "artifacts/script_check/episodes/EP01.txt", "episode_id": "EP01", "scene_id": "EP01-SC01", "source_quote": "她按着包扎好的右肩站在窗边。", "note": "场末仍成立。"}]
+      }],
+      "props": [{
+        "asset_id": "PROP-0001",
+        "version_id": "PROP-0001-V01",
+        "state_at_end": {"holder_asset_id": "CHAR-0001", "location": "领口内"},
+        "evidence": [{"source_type": "screenplay", "source_ref": "artifacts/script_check/episodes/EP01.txt", "episode_id": "EP01", "scene_id": "EP01-SC01", "source_quote": "领口下的吊坠贴着她的皮肤。", "note": "场末持有关系明确。"}]
+      }],
+      "spatial_relations": [{
+        "subject_asset_id": "PROP-0001",
+        "reference_asset_id": "CHAR-0001",
+        "relation": "贴近",
+        "description": "吊坠位于人物领口内并贴着身体",
+        "evidence": [{"source_type": "screenplay", "source_ref": "artifacts/script_check/episodes/EP01.txt", "episode_id": "EP01", "scene_id": "EP01-SC01", "source_quote": "领口下的吊坠贴着她的皮肤。", "note": "明确空间关系。"}]
+      }]
+    }],
     "replace_scenes": [],
     "affected_following_scene_ids": []
   },

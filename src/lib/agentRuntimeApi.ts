@@ -162,7 +162,6 @@ export interface ContinuityConflictResolution {
   selectedTargetRef: string;
   effectiveSceneId: string;
   resultingState?: string;
-  applyAt?: "scene_start" | "scene_end";
   sceneIds?: string[];
   targetRefs?: string[];
   resolvedAt?: string;

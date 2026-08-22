@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 from jsonschema import Draft202012Validator
 
+from server.agent_runtime.scene_header import parse_scene_header
 from server.storage.json_io import read_json, write_json
 
 
@@ -68,7 +69,7 @@ SERIES_STAGE_CONFIG: dict[str, dict[str, Any]] = {
         "extra_contracts": ["extraction-rules.md"],
     },
     "series-continuity": {
-        "label": "场记顺场表",
+        "label": "全集场记",
         "agent": "script-supervisor.yaml",
         "agent_mode": "series-continuity",
         "skill": "series-continuity",
@@ -406,7 +407,7 @@ def validate_continuity_candidate_semantics(value: dict[str, Any], base: Path) -
     expected_ids = [row["scene_id"] for row in expected_rows]
     declared_ids = [str(item) for item in (value.get("source_context") or {}).get("expected_scene_ids") or []]
     if declared_ids != expected_ids:
-        errors.append("顺场候选的 expected_scene_ids 与程序从锁定剧本生成的规范场次清单不一致。")
+        errors.append("场记候选的 expected_scene_ids 与程序从锁定剧本生成的规范场次清单不一致。")
     scenes = [*(value.get("changes") or {}).get("append_scenes", []), *(value.get("changes") or {}).get("replace_scenes", [])]
     by_id = {str(row.get("scene_id") or ""): row for row in scenes}
     for expected in expected_rows:
@@ -416,6 +417,20 @@ def validate_continuity_candidate_semantics(value: dict[str, Any], base: Path) -
         for key in ("episode_id", "scene_order", "source_ref", "script_unit_count"):
             if actual.get(key) != expected[key]:
                 errors.append(f"{expected['scene_id']} 的 {key} 未原样使用程序锁定的规范场次数据。")
+    if str(value.get("mode") or "") == "revision":
+        revision_ids = [str(item).upper() for item in (value.get("source_context") or {}).get("revision_scene_ids") or []]
+        actual_ids = [str(row.get("scene_id") or "").upper() for row in (value.get("changes") or {}).get("replace_scenes") or []]
+        if actual_ids != revision_ids:
+            errors.append("revision 候选必须按 App 锁定顺序完整替换 revision_scene_ids。")
+        prior_rows = normalized_scene_manifest(base)
+        prior_by_id = {row["scene_id"]: row for row in prior_rows}
+        changed_orders = [prior_by_id[item]["scene_order"] for item in revision_ids if item in prior_by_id]
+        affected = [str(item).upper() for item in (value.get("changes") or {}).get("affected_following_scene_ids") or []]
+        if changed_orders:
+            boundary = max(changed_orders)
+            invalid = [item for item in affected if item not in prior_by_id or prior_by_id[item]["scene_order"] <= boundary]
+            if invalid:
+                errors.append("affected_following_scene_ids 只能列出修订范围之后的场次。")
     module_path = PRODUCTION_ROOT / "skills" / "series-continuity" / "scripts" / "validate_contract.py"
     module = _load_module(module_path, "series_continuity_validator")
     catalog = read_json(artifact_path(base, "asset-catalog"), None)
@@ -423,7 +438,7 @@ def validate_continuity_candidate_semantics(value: dict[str, Any], base: Path) -
     try:
         module.semantic_validate("candidate", value, catalog, prior_sheet)
     except (KeyError, TypeError, ValueError) as exc:
-        errors.append(f"顺场表业务校验失败：{exc}")
+        errors.append(f"场记表业务校验失败：{exc}")
     return errors
 
 
@@ -453,20 +468,6 @@ def normalize_story_arcs(story_arcs: list[dict[str, Any]], episode_ids: list[str
     return normalized
 
 
-SCENE_HEADER_RE = re.compile(
-    r"^\s*(?P<episode>\d+)\s*[-－—–]\s*(?P<scene>\d+)"
-    r"(?=$|\s|[【\[]).*$"
-)
-
-
-def parse_scene_header(line: str) -> tuple[int, int, str] | None:
-    """Parse a scene number while leaving the screenplay's header wording intact."""
-    match = SCENE_HEADER_RE.fullmatch(line)
-    if not match:
-        return None
-    return int(match.group("episode")), int(match.group("scene")), line.strip()
-
-
 def normalized_scene_manifest(base: Path, episode_ids: list[str] | None = None) -> list[dict[str, Any]]:
     selected = set(str(value).upper() for value in (episode_ids or []))
     rows: list[dict[str, Any]] = []
@@ -474,19 +475,16 @@ def normalized_scene_manifest(base: Path, episode_ids: list[str] | None = None) 
     for path in episode_paths(base):
         episode_id = path.stem.upper()
         text = path.read_text(encoding="utf-8", errors="replace")
-        episode_number = int(re.sub(r"\D", "", episode_id))
         lines = text.splitlines()
         matches: list[tuple[int, int, int, str]] = []
         for line_number, line in enumerate(lines):
             parsed = parse_scene_header(line)
             if parsed:
-                header_episode, scene_number, title = parsed
-                matches.append((line_number, header_episode, scene_number, title))
+                _header_episode, scene_number, title = parsed
+                matches.append((line_number, _header_episode, scene_number, title))
         if not matches:
             raise ValueError(f"{episode_id} 没有可识别的场次编号（需要行首集号-场号）。")
         local_numbers = [scene_number for _, _, scene_number, _ in matches]
-        if any(header_episode != episode_number for _, header_episode, _, _ in matches):
-            raise ValueError(f"{episode_id} 的场次标题集号与文件集号不一致。")
         if local_numbers != list(range(1, len(local_numbers) + 1)):
             raise ValueError(f"{episode_id} 的场号必须从 1 开始连续且不重复。")
         for index, (line_number, header_episode, scene_number, title) in enumerate(matches):
@@ -699,41 +697,34 @@ def materialize_asset_catalog(candidate: dict[str, Any], existing: dict[str, Any
 
 
 def continuity_default_state(asset_id: str) -> dict[str, Any]:
-    if asset_id.startswith("CHAR-"):
-        return {"intrinsic_state": "", "location": ""}
     if asset_id.startswith("PROP-"):
-        return {"intrinsic_state": "", "holder_asset_id": None, "location": ""}
-    return {"intrinsic_state": ""}
+        return {"holder_asset_id": None}
+    return {}
 
 
 def compile_continuity_view(sheet: dict[str, Any]) -> dict[str, Any]:
-    """Replay sparse formal facts into a complete read-only scene view."""
+    """Carry scene-end facts forward and expose complete start/end views."""
     states: dict[str, dict[str, Any]] = {}
+    versions: dict[str, str] = {}
 
     compiled_scenes: list[dict[str, Any]] = []
     for scene in sorted(sheet.get("scenes") or [], key=lambda row: int(row.get("scene_order") or 0)):
-        # Capture start state before events mutate the carried state.
         def compile_scene_usage(usage: dict[str, Any]) -> dict[str, Any]:
             asset_id = str(usage.get("asset_id") or "")
             start_state = json.loads(json.dumps(states.get(asset_id, continuity_default_state(asset_id)), ensure_ascii=False))
-            legacy_state = usage.get("start_state")
-            if isinstance(legacy_state, dict):
-                start_state.update(json.loads(json.dumps(legacy_state, ensure_ascii=False)))
-            anchor = usage.get("state_anchor")
-            delta = anchor.get("state_delta") if isinstance(anchor, dict) else None
-            if isinstance(delta, dict):
-                start_state.update(json.loads(json.dumps(delta, ensure_ascii=False)))
-            events = json.loads(json.dumps(usage.get("events") or [], ensure_ascii=False))
+            start_version = versions.get(asset_id, "")
             end_state = json.loads(json.dumps(start_state, ensure_ascii=False))
-            for event in events:
-                if event.get("event_type") == "state_change" and isinstance(event.get("state_delta"), dict):
-                    end_state.update(event["state_delta"])
+            if isinstance(usage.get("state_at_end"), dict):
+                end_state.update(json.loads(json.dumps(usage["state_at_end"], ensure_ascii=False)))
+            end_version = str(usage.get("version_id") or "")
+            versions[asset_id] = end_version
             states[asset_id] = end_state
             return {
                 "asset_id": asset_id,
-                "start_version_id": str(usage.get("version_id") or usage.get("start_version_id") or ""),
+                "start_version_id": start_version or end_version,
+                "end_version_id": end_version,
                 "start_state": start_state,
-                "events": events,
+                "state_at_end": end_state,
             }
 
         compiled_scenes.append({
@@ -741,13 +732,16 @@ def compile_continuity_view(sheet: dict[str, Any]) -> dict[str, Any]:
             "episode_id": scene.get("episode_id"),
             "scene_order": scene.get("scene_order"),
             "scene_title": scene.get("scene_title"),
+            "source_ref": scene.get("source_ref"),
             "script_unit_count": scene.get("script_unit_count"),
+            "time_relation": scene.get("time_relation", "unknown"),
             "scene_setting": compile_scene_usage(scene.get("scene_setting") or {}),
             "characters": [compile_scene_usage(row) for row in scene.get("characters") or []],
             "props": [compile_scene_usage(row) for row in scene.get("props") or []],
+            "spatial_relations": scene.get("spatial_relations") or [],
         })
     return {
-        "schema_version": sheet.get("schema_version", "0.1"),
+        "schema_version": sheet.get("schema_version", "0.2"),
         "project_id": sheet.get("project_id", ""),
         "scenes": compiled_scenes,
     }
