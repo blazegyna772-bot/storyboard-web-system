@@ -35,11 +35,11 @@ from server.agent_runtime.service import (
     review_agent_run,
     sanitize_sensitive_message,
     save_formal_project_art_direction,
+    save_formal_project_direction,
     save_formal_screenplay_analysis,
     series_agent_generation_schema,
     validate_agent_output,
     validate_run_parameters,
-    validate_series_semantics,
 )
 from server.agent_runtime.series_pipeline import compile_continuity_view, contract_payload, materialize_asset_catalog, materialize_series_update, normalized_scene_manifest, resolve_run_scope, resolve_stage_sources, source_manifest_digest, stage_schema, validate_stage_output
 from server.storage.json_io import read_json, write_json
@@ -130,42 +130,6 @@ def write_checked_episode(base: Path, episode_id: str, *scenes: tuple[str, str])
 
 
 class AgentRuntimeTests(unittest.TestCase):
-    def test_series_analysis_evidence_rejects_legacy_story_workflow_sources(self):
-        with TemporaryDirectory() as temporary:
-            workspace = Path(temporary)
-            value = {
-                "evidence": [{
-                    "sourceType": "series-analysis",
-                    "sourceRef": "artifacts/story_workflow/story_map.json",
-                    "episodeId": "",
-                    "sceneId": "",
-                    "evidenceType": "analysis",
-                    "text": "旧工作流摘要",
-                }]
-            }
-
-            errors = validate_series_semantics(value, "series-assets", workspace, {"complete": True})
-
-            self.assertTrue(any("不是允许的全集分析来源" in error for error in errors))
-
-    def test_series_analysis_evidence_accepts_formal_screenplay_analysis(self):
-        with TemporaryDirectory() as temporary:
-            workspace = Path(temporary)
-            value = {
-                "evidence": [{
-                    "sourceType": "series-analysis",
-                    "sourceRef": "artifacts/series/screenplay-analysis.json",
-                    "episodeId": "",
-                    "sceneId": "",
-                    "evidenceType": "analysis",
-                    "text": "正式剧本分析摘要",
-                }]
-            }
-
-            errors = validate_series_semantics(value, "series-assets", workspace, {"complete": True})
-
-            self.assertFalse(any("不是允许的全集分析来源" in error for error in errors))
-
     def test_series_prompt_names_every_required_formal_artifact(self):
         prompt = build_series_agent_prompt(
             "series-assets",
@@ -266,6 +230,78 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertEqual(artifact["episode_summaries"][0]["synopsis"], "修正后的第一集梗概。")
             self.assertEqual(session_record["messages"][-1]["appliedUpdates"], ["EP01 的梗概"])
             self.assertEqual(session_record["status"], "idle")
+
+    def test_direction_chat_can_apply_a_targeted_update(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目"})
+            write_checked_episode(base, "EP01")
+            analysis = minimal_screenplay_output()
+            analysis["story_arcs"] = [{"arc_id": "ARC01", "title": "开端", "episode_ids": ["EP01"], "synopsis": "开端。"}]
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", analysis)
+            write_json(base / "artifacts" / "series" / "project-direction.json", {
+                "schema_version": "series-project-direction/v3",
+                "direction_brief": "原导演总指导。",
+                "arc_guidance": [{"arc_id": "ARC01", "guidance": "原篇章指导。"}],
+            })
+            isolated_home = base / "isolated-home"
+            isolated_home.mkdir()
+
+            async def spawn_process(*args, **kwargs):
+                output_path = Path(args[args.index("--output-last-message") + 1])
+                write_json(output_path, {
+                    "reply": "已修正第一篇章的导演指导。",
+                    "updates": [{"scope": "story_arc", "key": "ARC01", "field": "guidance", "value": "修正后的篇章指导。"}],
+                })
+                return SuccessfulAgentProcess([])
+
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                session = create_agent_chat_session(base, "P", "series-direction", "修正导演指导")
+                append_agent_chat_message(base, "P", session["sessionId"], "把 ARC01 的指导改准确", {})
+                with patch("server.agent_runtime.service.isolated_codex_environment", return_value=(isolated_home, {}, {})), patch(
+                    "server.agent_runtime.service.codex_feature_names", new=no_codex_features
+                ), patch("server.agent_runtime.service.asyncio.create_subprocess_exec", new=spawn_process):
+                    asyncio.run(execute_agent_chat_turn(base, "P", session["sessionId"], "codex"))
+
+            artifact = read_json(base / "artifacts" / "series" / "project-direction.json", {})
+            self.assertEqual(artifact["arc_guidance"][0]["guidance"], "修正后的篇章指导。")
+            self.assertEqual(read_json(base / "artifacts" / "series" / "project-direction.meta.json", {})["modifiedBy"], "agent-chat")
+
+    def test_art_direction_chat_can_replace_the_formal_brief(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {"visualStandard": "3d_guoman"}})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", minimal_screenplay_output())
+            write_json(base / "artifacts" / "series" / "project-art-direction.json", {
+                "schema_version": "series-project-art-direction/v3",
+                "art_direction_brief": "原美术总指导。",
+            })
+            write_json(base / "artifacts" / "series" / "project-direction.json", {"direction_brief": "不可读取。"})
+            isolated_home = base / "isolated-home"
+            isolated_home.mkdir()
+
+            async def spawn_process(*args, **kwargs):
+                workspace = Path(kwargs["cwd"])
+                self.assertFalse((workspace / "series_context" / "artifacts" / "series" / "project-direction.json").exists())
+                output_path = Path(args[args.index("--output-last-message") + 1])
+                write_json(output_path, {
+                    "reply": "已更新正式项目美术总指导。",
+                    "updates": [{"scope": "series", "key": "", "field": "art_direction_brief", "value": "【时代与地域】遵循明确时代和地域依据。\n【视觉秩序】统一轮廓、材质与色彩层级。"}],
+                })
+                return SuccessfulAgentProcess([])
+
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                session = create_agent_chat_session(base, "P", "series-art", "修正美术指导")
+                append_agent_chat_message(base, "P", session["sessionId"], "把正式美术总指导改成这两项", {})
+                with patch("server.agent_runtime.service.isolated_codex_environment", return_value=(isolated_home, {}, {})), patch(
+                    "server.agent_runtime.service.codex_feature_names", new=no_codex_features
+                ), patch("server.agent_runtime.service.asyncio.create_subprocess_exec", new=spawn_process):
+                    asyncio.run(execute_agent_chat_turn(base, "P", session["sessionId"], "codex"))
+
+            artifact = read_json(base / "artifacts" / "series" / "project-art-direction.json", {})
+            self.assertIn("【时代与地域】", artifact["art_direction_brief"])
+            self.assertEqual(read_json(base / "artifacts" / "series" / "project-art-direction.meta.json", {})["modifiedBy"], "agent-chat")
 
     def test_manual_screenplay_edit_keeps_formal_result_valid(self):
         with TemporaryDirectory() as temporary:
@@ -626,6 +662,10 @@ class AgentRuntimeTests(unittest.TestCase):
         runtime = series_agent_generation_schema("series-assets", "initial")
         serialized = json.dumps(runtime, ensure_ascii=False)
 
+        self.assertEqual(set(formal["properties"]), {"schema_version", "project_id", "mode", "source_context", "changes", "conflicts"})
+        self.assertNotIn("assetDrafts", formal["properties"])
+        self.assertNotIn("usageDrafts", formal["properties"])
+        self.assertNotIn("stateDrafts", formal["properties"])
         self.assertEqual(set(runtime["properties"]), {"changes", "conflicts"})
         self.assertIn("reference_images", json.dumps(formal, ensure_ascii=False))
         self.assertNotIn("reference_images", serialized)
@@ -1034,6 +1074,17 @@ class AgentRuntimeTests(unittest.TestCase):
                 state = get_series_pipeline_state(base, "P")
             self.assertEqual(state["stages"]["series-art"]["status"], "awaiting_review")
 
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                confirmed = review_agent_run(base, "P", "series-art", run["runId"], True)
+                state = get_series_pipeline_state(base, "P")
+
+            self.assertEqual(confirmed["reviewStatus"], "confirmed")
+            self.assertTrue((base / "artifacts" / "series" / "project-art-direction.json").is_file())
+            self.assertEqual(state["stages"]["series-art"]["status"], "confirmed")
+            self.assertFalse(state["stages"]["series-art"]["updateSuggested"])
+            metadata = read_json(base / "artifacts" / "series" / "project-art-direction.meta.json", {})
+            self.assertEqual(metadata["visualStandard"], "3d_guoman")
+
     def test_art_run_requires_visual_standard(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -1129,16 +1180,20 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertEqual(rows[0]["scene_id"], "EP02-SC01")
             self.assertEqual(rows[0]["scene_order"], 3)
 
-    def test_scene_manifest_rejects_unparsed_or_non_contiguous_scene_headers(self):
+    def test_scene_manifest_accepts_common_scene_header_variants(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
             script = base / "artifacts" / "script_check" / "episodes" / "EP01.txt"
             script.parent.mkdir(parents=True)
-            script.write_text("第1集\n1-1 内 房间 日\n△动作", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "疑似场次标题"):
-                normalized_scene_manifest(base)
+            script.write_text(
+                "第1集\n1-1 内 房间 日\n△动作\n1-2  后山树林  日  外\n△动作\n1-3【外 茅草屋 夜】\n△动作",
+                encoding="utf-8",
+            )
+            rows = normalized_scene_manifest(base)
+            self.assertEqual([row["scene_id"] for row in rows], ["EP01-SC01", "EP01-SC02", "EP01-SC03"])
+            self.assertEqual(rows[1]["scene_title"], "1-2  后山树林  日  外")
 
-            script.write_text("第1集\n1-1 【内 房间 日】\n△动作\n1-3 【内 院落 日】\n△动作", encoding="utf-8")
+            script.write_text("第1集\n1-1 内 房间 日\n△动作\n1-3 【内 院落 日】\n△动作", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "从 1 开始连续"):
                 normalized_scene_manifest(base)
 
@@ -1613,33 +1668,6 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertEqual(kind, "error")
         self.assertEqual(message, "模型 Provider 认证失败，请检查本机 Codex 配置中的 Base URL 与 Key。")
         self.assertNotIn("SECRET", sanitize_sensitive_message("failed sk-1234567890SECRET"))
-
-
-def evidence(text: str = "爷爷撞到床角倒地"):
-    return {"sourceType": "screenplay", "sourceRef": "EP01", "episodeId": "EP01", "sceneId": "1-1", "evidenceType": "exact", "text": text}
-
-
-def valid_asset_agent_output():
-    return {
-        "summary": "资产候选",
-        "assetDrafts": [{
-            "operation": "create", "kind": "characters", "assetId": "CHAR-GRANDPA", "versionId": "CHAR-GRANDPA-v01",
-            "mergeTargetAssetId": "", "mergeTargetVersionId": "", "name": "爷爷", "versionName": "病重版", "aliases": ["老头"],
-            "briefDescription": "病重老人", "changes": [{"field": "brief_description", "value": "病重老人"}],
-            "evidence": [evidence()], "confidence": "high",
-        }],
-        "usageDrafts": [{
-            "operation": "create", "assignmentId": "", "episodeId": "EP01", "sceneId": "1-1", "kind": "characters",
-            "assetId": "CHAR-GRANDPA", "versionId": "CHAR-GRANDPA-v01", "source": "agent-candidate", "note": "本场出现",
-            "evidence": [evidence()], "confidence": "high",
-        }],
-        "stateDrafts": [{
-            "operation": "create", "eventId": "", "episodeId": "EP01", "sceneId": "1-1", "sequence": 10, "kind": "characters",
-            "assetId": "CHAR-GRANDPA", "versionId": "CHAR-GRANDPA-v01", "intrinsicState": "倒地", "relationState": "床角附近",
-            "source": "agent-candidate", "note": "不能确认死亡", "sourceQuote": "爷爷撞到床角倒地", "evidence": [evidence()], "confidence": "high",
-        }],
-        "conflicts": [],
-    }
 
 
 def mcp_event(tool: str, arguments: dict):

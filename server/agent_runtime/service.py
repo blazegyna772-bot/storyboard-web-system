@@ -101,6 +101,55 @@ SCREENPLAY_CHAT_OUTPUT_SCHEMA = {
         },
     },
 }
+PROJECT_DIRECTION_CHAT_OUTPUT_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["reply", "updates"],
+    "properties": {
+        "reply": {"type": "string", "minLength": 1},
+        "updates": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["scope", "key", "field", "value"],
+                "properties": {
+                    "scope": {"enum": ["series", "story_arc"]},
+                    "key": {"type": "string"},
+                    "field": {"enum": ["direction_brief", "guidance"]},
+                    "value": {"type": "string"},
+                },
+            },
+        },
+    },
+}
+PROJECT_ART_DIRECTION_CHAT_OUTPUT_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["reply", "updates"],
+    "properties": {
+        "reply": {"type": "string", "minLength": 1},
+        "updates": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["scope", "key", "field", "value"],
+                "properties": {
+                    "scope": {"enum": ["series"]},
+                    "key": {"type": "string"},
+                    "field": {"enum": ["art_direction_brief"]},
+                    "value": {"type": "string"},
+                },
+            },
+        },
+    },
+}
+CHAT_OUTPUT_SCHEMAS = {
+    "series-screenplay": SCREENPLAY_CHAT_OUTPUT_SCHEMA,
+    "series-direction": PROJECT_DIRECTION_CHAT_OUTPUT_SCHEMA,
+    "series-art": PROJECT_ART_DIRECTION_CHAT_OUTPUT_SCHEMA,
+}
 PASSTHROUGH_ENVIRONMENT_KEYS = (
     "COMSPEC",
     "NUMBER_OF_PROCESSORS",
@@ -120,178 +169,6 @@ OUTPUT_SCHEMA = {
         "summary": {"type": "string"},
         "suggestions": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["target", "proposal", "evidence"], "properties": {"target": {"type": "string"}, "proposal": {"type": "string"}, "evidence": {"type": "string"}}}},
         "risks": {"type": "array", "items": {"type": "string"}},
-    },
-}
-EVIDENCE_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["sourceType", "sourceRef", "episodeId", "sceneId", "evidenceType", "text"],
-    "properties": {
-        "sourceType": {"type": "string", "enum": ["screenplay", "asset-catalog", "series-analysis"]},
-        "sourceRef": {"type": "string", "minLength": 1},
-        "episodeId": {"type": "string"},
-        "sceneId": {"type": "string"},
-        "evidenceType": {"type": "string", "enum": ["exact", "paraphrase", "analysis", "catalog"]},
-        "text": {"type": "string", "minLength": 1},
-    },
-}
-CONFLICT_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["conflictType", "scope", "description", "evidence"],
-    "properties": {
-        "conflictType": {"type": "string", "enum": ["fact", "identity", "version", "continuity", "coverage", "design"]},
-        "scope": {"type": "string", "minLength": 1},
-        "description": {"type": "string", "minLength": 1},
-        "evidence": {"type": "array", "items": EVIDENCE_SCHEMA},
-    },
-}
-SERIES_ASSET_OUTPUT_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["summary", "assetDrafts", "usageDrafts", "stateDrafts", "conflicts"],
-    "properties": {
-        "summary": {"type": "string", "minLength": 1},
-        "assetDrafts": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["operation", "kind", "assetId", "versionId", "mergeTargetAssetId", "mergeTargetVersionId", "name", "versionName", "aliases", "briefDescription", "changes", "evidence", "confidence"],
-                "properties": {
-                    "operation": {"type": "string", "enum": ["create", "update", "merge", "keep"]},
-                    "kind": {"type": "string", "enum": ["characters", "scenes", "props"]},
-                    "assetId": {"type": "string"},
-                    "versionId": {"type": "string"},
-                    "mergeTargetAssetId": {"type": "string"},
-                    "mergeTargetVersionId": {"type": "string"},
-                    "name": {"type": "string"},
-                    "versionName": {"type": "string"},
-                    "aliases": {"type": "array", "items": {"type": "string"}},
-                    "briefDescription": {"type": "string"},
-                    "changes": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "required": ["field", "value"],
-                            "properties": {
-                                "field": {"type": "string", "enum": ["base_name", "name", "version_name", "aliases", "brief_description", "description", "version_note", "first_seen", "evidence", "image_prompt", "continuity", "status", "appearance", "outfit", "trigger"]},
-                                "value": {"type": "string"},
-                            },
-                        },
-                    },
-                    "evidence": {"type": "array", "items": EVIDENCE_SCHEMA},
-                    "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
-                },
-            },
-        },
-        "usageDrafts": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["operation", "assignmentId", "episodeId", "sceneId", "kind", "assetId", "versionId", "source", "note", "evidence", "confidence"],
-                "properties": {
-                    "operation": {"type": "string", "enum": ["create", "update", "delete", "keep"]},
-                    "assignmentId": {"type": "string"},
-                    "episodeId": {"type": "string"},
-                    "sceneId": {"type": "string"},
-                    "kind": {"type": "string", "enum": ["characters", "scenes", "props"]},
-                    "assetId": {"type": "string"},
-                    "versionId": {"type": "string"},
-                    "source": {"type": "string", "minLength": 1},
-                    "note": {"type": "string"},
-                    "evidence": {"type": "array", "items": EVIDENCE_SCHEMA},
-                    "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
-                },
-            },
-        },
-        "stateDrafts": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["operation", "eventId", "episodeId", "sceneId", "sequence", "kind", "assetId", "versionId", "intrinsicState", "relationState", "source", "note", "sourceQuote", "evidence", "confidence"],
-                "properties": {
-                    "operation": {"type": "string", "enum": ["create", "update", "delete", "keep"]},
-                    "eventId": {"type": "string"},
-                    "episodeId": {"type": "string"},
-                    "sceneId": {"type": "string"},
-                    "sequence": {"type": "integer"},
-                    "kind": {"type": "string", "enum": ["characters", "scenes", "props"]},
-                    "assetId": {"type": "string"},
-                    "versionId": {"type": "string"},
-                    "intrinsicState": {"type": "string"},
-                    "relationState": {"type": "string"},
-                    "source": {"type": "string", "minLength": 1},
-                    "note": {"type": "string"},
-                    "sourceQuote": {"type": "string"},
-                    "evidence": {"type": "array", "items": EVIDENCE_SCHEMA},
-                    "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
-                },
-            },
-        },
-        "conflicts": {"type": "array", "items": CONFLICT_SCHEMA},
-    },
-}
-SERIES_ANALYSIS_OUTPUT_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["domain", "summary", "principles", "chapterGuidance", "exceptions", "conflicts"],
-    "properties": {
-        "domain": {"type": "string", "enum": ["direction", "art"]},
-        "summary": {"type": "string", "minLength": 1},
-        "principles": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["target", "scope", "guidanceType", "priority", "guidance", "evidence"],
-                "properties": {
-                    "target": {"type": "string"},
-                    "scope": {"type": "string", "minLength": 1},
-                    "guidanceType": {"type": "string", "enum": ["narrative", "performance", "rhythm", "camera", "space", "visual-style", "color", "lighting", "material", "asset-design", "continuity"]},
-                    "priority": {"type": "string", "enum": ["required", "preferred", "optional"]},
-                    "guidance": {"type": "string"},
-                    "evidence": {"type": "array", "items": EVIDENCE_SCHEMA},
-                },
-            },
-        },
-        "chapterGuidance": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["chapterId", "episodeRange", "sceneIds", "target", "guidanceType", "priority", "guidance", "evidence"],
-                "properties": {
-                    "chapterId": {"type": "string", "minLength": 1},
-                    "episodeRange": {"type": "string"},
-                    "sceneIds": {"type": "array", "items": {"type": "string"}},
-                    "target": {"type": "string", "minLength": 1},
-                    "guidanceType": {"type": "string", "enum": ["narrative", "performance", "rhythm", "camera", "space", "visual-style", "color", "lighting", "material", "asset-design", "continuity"]},
-                    "priority": {"type": "string", "enum": ["required", "preferred", "optional"]},
-                    "guidance": {"type": "string"},
-                    "evidence": {"type": "array", "items": EVIDENCE_SCHEMA},
-                },
-            },
-        },
-        "exceptions": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "additionalProperties": False,
-                "required": ["scope", "target", "reason", "replacementGuidance", "evidence"],
-                "properties": {
-                    "scope": {"type": "string", "minLength": 1},
-                    "target": {"type": "string", "minLength": 1},
-                    "reason": {"type": "string", "minLength": 1},
-                    "replacementGuidance": {"type": "string", "minLength": 1},
-                    "evidence": {"type": "array", "items": EVIDENCE_SCHEMA},
-                },
-            },
-        },
-        "conflicts": {"type": "array", "items": CONFLICT_SCHEMA},
     },
 }
 OUTPUT_SCHEMAS = {
@@ -553,7 +430,8 @@ async def execute_agent_chat_turn(root_path: Path, project_id: str, session_id: 
     turn_id = f"turn-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:6]}"
     turn_dir = session_path.parent / "turns" / turn_id
     turn_dir.mkdir(parents=True, exist_ok=False)
-    sources = chat_context_sources(base)
+    stage = str(record.get("stage") or "series-screenplay")
+    sources = chat_context_sources(base, stage)
     context = write_locked_context(turn_dir, base, sources, "", "")
     workspace = write_locked_workspace(turn_dir, base, context)
     isolated_home: Path | None = None
@@ -561,12 +439,12 @@ async def execute_agent_chat_turn(root_path: Path, project_id: str, session_id: 
     record.update({"status": "running", "updatedAt": utc_now(), "error": ""})
     write_json(session_path, record)
     try:
-        stage = str(record.get("stage") or "series-screenplay")
         isolated_home, environment, _ = isolated_codex_environment(executable, stage=stage, context_root=workspace)
-        output_path = turn_dir / ("chat-output.json" if stage == "series-screenplay" else "last-message.txt")
+        structured_schema = CHAT_OUTPUT_SCHEMAS.get(stage)
+        output_path = turn_dir / ("chat-output.json" if structured_schema else "last-message.txt")
         command = [executable, "--ask-for-approval", "never", "exec", "--json", "--ephemeral", "--sandbox", "read-only", "--color", "never", "--cd", str(workspace)]
-        if stage == "series-screenplay":
-            write_json(turn_dir / "output-schema.json", SCREENPLAY_CHAT_OUTPUT_SCHEMA)
+        if structured_schema:
+            write_json(turn_dir / "output-schema.json", structured_schema)
             command.extend(["--output-schema", str(turn_dir / "output-schema.json")])
         command.extend(["--output-last-message", str(output_path)])
         supported_features = await codex_feature_names(executable, environment)
@@ -600,14 +478,19 @@ async def execute_agent_chat_turn(root_path: Path, project_id: str, session_id: 
         if return_code:
             raise RuntimeError(last_error or f"Codex CLI 退出，状态码 {return_code}")
         applied_updates: list[str] = []
-        if stage == "series-screenplay":
+        if structured_schema:
             payload = read_json(output_path, None)
             if not isinstance(payload, dict):
-                raise RuntimeError("剧本分析 Agent 没有返回有效的会话结果。")
+                raise RuntimeError("Agent 没有返回有效的会话结果。")
             answer = str(payload.get("reply") or "").strip()
             updates = payload.get("updates") if isinstance(payload.get("updates"), list) else []
             if updates:
-                applied_updates = apply_screenplay_chat_updates(root_path, project_id, updates)
+                if stage == "series-screenplay":
+                    applied_updates = apply_screenplay_chat_updates(root_path, project_id, updates)
+                elif stage == "series-direction":
+                    applied_updates = apply_project_direction_chat_updates(root_path, project_id, updates)
+                elif stage == "series-art":
+                    applied_updates = apply_project_art_direction_chat_updates(root_path, project_id, updates)
         else:
             answer = output_path.read_text(encoding="utf-8", errors="replace").strip()
         if not answer:
@@ -641,15 +524,23 @@ def chat_session_path(base: Path, session_id: str) -> Path:
     return base / "artifacts" / "agent_chat" / session_id / "session.json"
 
 
-def chat_context_sources(base: Path) -> list[Path]:
+def chat_context_sources(base: Path, stage: str = "") -> list[Path]:
     sources: list[Path] = []
     project = base / "project.json"
     if project.is_file():
         sources.append(project)
     sources.extend(episode_paths(base))
     series = base / "artifacts" / "series"
+    allowed_artifacts = {
+        "series-screenplay": {"screenplay-analysis"},
+        "series-direction": {"screenplay-analysis", "project-direction"},
+        "series-art": {"screenplay-analysis", "project-art-direction"},
+        "series-assets": {"screenplay-analysis", "project-art-direction", "asset-catalog"},
+        "series-continuity": {"asset-catalog", "continuity-sheet"},
+    }.get(stage, set(ARTIFACT_FILES))
     if series.is_dir():
-        sources.extend(sorted(path for path in series.glob("*.json") if path.name in set(ARTIFACT_FILES.values())))
+        allowed_names = {ARTIFACT_FILES[name] for name in allowed_artifacts}
+        sources.extend(sorted(path for path in series.glob("*.json") if path.name in allowed_names))
     if not sources:
         raise ValueError("当前项目没有可供 Agent 读取的剧本或正式全集产物。")
     return sources
@@ -662,9 +553,10 @@ def build_agent_chat_prompt(record: dict[str, Any]) -> str:
         for row in messages[-16:]
     )
     context = record.get("context") or {}
-    screenplay_rules = ""
-    if str(record.get("stage") or "") == "series-screenplay":
-        screenplay_rules = """
+    stage = str(record.get("stage") or "")
+    stage_rules = ""
+    if stage == "series-screenplay":
+        stage_rules = """
 
 剧本分析会话规则：
 - 先读取当前正式 `screenplay-analysis`；它和本次对话共同构成当前上下文，剧本原文只在具体核对需要时读取。
@@ -677,6 +569,29 @@ def build_agent_chat_prompt(record: dict[str, Any]) -> str:
 - 不修改剧本原文、人物姓名、集号、篇章范围或篇章编号，不顺带重写用户没有要求的字段。
 - 最终按输出 Schema 返回 `reply` 和 `updates`；不要声称应用了未包含在 updates 中的修改。
 """
+    elif stage == "series-direction":
+        stage_rules = """
+
+导演指导会话规则：
+- 先读取当前正式 `project-direction` 和正式 `screenplay-analysis`；剧本原文只在具体核对需要时读取。
+- 普通询问、讨论和解释时，`updates` 必须为空。
+- 只有用户明确要求修改、替换、删除或补充正式导演指导时，才返回最少量的 `updates`。
+- `series` 只可修改完整 `direction_brief`，key 为空。
+- `story_arc` 只可修改对应篇章的完整 `guidance`，key 使用正式 ARC 编号。
+- 不修改 arc_id、篇章范围、篇章顺序或结构，不顺带重写用户没有要求的字段。
+- 不读取或引用项目美术指导；最终按输出 Schema 返回 `reply` 和 `updates`。
+"""
+    elif stage == "series-art":
+        stage_rules = """
+
+项目美术总指导会话规则：
+- 先读取当前正式 `project-art-direction` 和正式 `screenplay-analysis`；剧本原文只在具体核对需要时定向读取。
+- 普通询问、讨论和解释时，`updates` 必须为空。
+- 只有用户明确要求修改、替换、删除或补充正式项目美术总指导时，才返回最少量的 `updates`。
+- 只可用 `series.art_direction_brief` 提交修改，key 为空，value 必须是修改后的完整美术总指导。
+- 不读取或引用项目导演指导，不产出资产清单、资产版本或具体资产描述。
+- 最终按输出 Schema 返回 `reply` 和 `updates`；不要声称应用了未包含在 updates 中的修改。
+"""
     return f"""你是独立动画生产 App 的全集生产讨论助手。请使用中文直接回答用户当前问题。
 
 当前页面上下文：
@@ -687,12 +602,12 @@ def build_agent_chat_prompt(record: dict[str, Any]) -> str:
 - 当前场次：{context.get('sceneId') or '未选择'}
 
 工作规则：
-1. 默认是讨论与建议模式；剧本分析阶段只有用户明确要求修改时，才按下方规则提交字段更新。其他阶段不得修改正式产物。
+1. 默认是讨论与建议模式；只有剧本分析、导演指导或项目美术总指导阶段，且用户明确要求修改时，才按下方规则提交受限字段更新。其他阶段不得修改正式产物。
 2. 只可使用 series_context 提供的项目剧本和已确认全集产物；不得调用本机 Skill、其他 MCP、插件、浏览器、网络或项目外资料。
 3. 先根据问题按需读取 manifest、相关正式产物或剧本片段。不要为了简单页面操作问题通读全集。
 4. 明确区分已确认事实、根据剧本作出的判断和建议。资料不足时直接说明。
 5. 回答适合生产人员阅读，避免技术字段堆砌；默认简洁，需要时再展开。
-{screenplay_rules}
+{stage_rules}
 
 本会话记录：
 {history}
@@ -740,6 +655,50 @@ def apply_screenplay_chat_updates(root_path: Path, project_id: str, updates: lis
         raise ValueError(f"不支持的剧本分析会话修改：{scope}.{field}。")
     save_formal_screenplay_analysis(root_path, project_id, result, "agent-chat")
     return applied
+
+
+def apply_project_direction_chat_updates(root_path: Path, project_id: str, updates: list[dict[str, Any]]) -> list[str]:
+    base = get_project_base(root_path, project_id)
+    artifact = read_json(stage_artifact_path(base, "series-direction"), None)
+    if not isinstance(artifact, dict):
+        raise ValueError("正式导演指导尚未生成，不能通过会话修改。")
+    result = json.loads(json.dumps(artifact, ensure_ascii=False))
+    applied: list[str] = []
+    for update in updates:
+        scope = str(update.get("scope") or "")
+        key = str(update.get("key") or "")
+        field = str(update.get("field") or "")
+        value = update.get("value")
+        if scope == "series" and not key and field == "direction_brief" and isinstance(value, str):
+            result["direction_brief"] = value
+            applied.append("项目导演总指导")
+            continue
+        if scope == "story_arc" and field == "guidance" and isinstance(value, str):
+            row = next((item for item in result.get("arc_guidance") or [] if str(item.get("arc_id") or "").upper() == key.upper()), None)
+            if row is None:
+                raise ValueError(f"正式导演指导中不存在剧情篇章：{key}。")
+            row["guidance"] = value
+            applied.append(f"{key.upper()} 的篇章导演指导")
+            continue
+        raise ValueError(f"不支持的导演指导会话修改：{scope}.{field}。")
+    save_formal_project_direction(root_path, project_id, result, "agent-chat")
+    return applied
+
+
+def apply_project_art_direction_chat_updates(root_path: Path, project_id: str, updates: list[dict[str, Any]]) -> list[str]:
+    base = get_project_base(root_path, project_id)
+    artifact = read_json(stage_artifact_path(base, "series-art"), None)
+    if not isinstance(artifact, dict):
+        raise ValueError("正式项目美术总指导尚未生成，不能通过会话修改。")
+    if len(updates) != 1:
+        raise ValueError("项目美术总指导会话每次只能提交一份完整替换。")
+    update = updates[0]
+    if str(update.get("scope") or "") != "series" or str(update.get("key") or "") or str(update.get("field") or "") != "art_direction_brief" or not isinstance(update.get("value"), str):
+        raise ValueError("不支持的项目美术总指导会话修改。")
+    result = json.loads(json.dumps(artifact, ensure_ascii=False))
+    result["art_direction_brief"] = update["value"]
+    save_formal_project_art_direction(root_path, project_id, result, modified_by="agent-chat")
+    return ["项目美术总指导"]
 
 
 def create_agent_run(
@@ -1916,158 +1875,6 @@ def validate_json_value(value: Any, schema: dict[str, Any], path: str = "$") -> 
     return errors
 
 
-def validate_series_semantics(value: dict[str, Any], stage: str, workspace: Path | None, coverage: dict[str, Any]) -> list[str]:
-    errors: list[str] = []
-    if not coverage.get("complete"):
-        errors.extend(str(error) for error in coverage.get("errors") or ["运行时无法证明已完整读取锁定上下文。"])
-    if workspace is None or not workspace.is_dir():
-        return [*errors, "缺少用于业务语义校验的锁定工作区。"]
-
-    scripts: dict[str, str] = {}
-    scenes: dict[str, set[str]] = {}
-    episode_dir = workspace / "artifacts" / "script_check" / "episodes"
-    for path in episode_dir.glob("EP*.txt"):
-        episode_id = path.stem.upper()
-        text = path.read_text(encoding="utf-8", errors="replace")
-        scripts[episode_id] = text
-        scenes[episode_id] = set(re.findall(r"(?m)^\s*(\d+(?:[-.]\d+)+)\b", text))
-
-    catalog: set[tuple[str, str, str]] = set()
-    for kind in ("characters", "scenes", "props"):
-        rows = read_json(workspace / "true_sources" / f"{kind}.json", [])
-        for row in rows if isinstance(rows, list) else []:
-            if not isinstance(row, dict):
-                continue
-            asset_id = str(row.get("asset_id") or row.get("id") or "")
-            version_id = str(row.get("version_id") or row.get("id") or "")
-            if asset_id and version_id:
-                catalog.add((kind, asset_id, version_id))
-
-    for path, evidence in iter_evidence(value):
-        source_type = str(evidence.get("sourceType") or "")
-        episode_id = str(evidence.get("episodeId") or "").upper()
-        scene_id = str(evidence.get("sceneId") or "")
-        evidence_type = str(evidence.get("evidenceType") or "")
-        text = str(evidence.get("text") or "")
-        if source_type == "screenplay":
-            if episode_id not in scripts:
-                errors.append(f"{path}.episodeId 引用了不存在的分集 {episode_id or '空值'}。")
-                continue
-            if scene_id and scenes.get(episode_id) and scene_id not in scenes[episode_id]:
-                errors.append(f"{path}.sceneId 引用了不存在的场次 {episode_id}/{scene_id}。")
-            if evidence_type == "exact" and text not in scripts[episode_id]:
-                errors.append(f"{path}.text 不是 {episode_id} 剧本中的精确原文。")
-            expected_refs = {episode_id, f"artifacts/script_check/episodes/{episode_id}.txt"}
-            if str(evidence.get("sourceRef") or "") not in expected_refs:
-                errors.append(f"{path}.sourceRef 与 screenplay 来源不一致。")
-        elif episode_id or scene_id:
-            errors.append(f"{path} 非剧本证据不得伪装成集或场定位。")
-        if source_type == "asset-catalog" and evidence_type != "catalog":
-            errors.append(f"{path}.evidenceType 对资产目录证据必须是 catalog。")
-        if source_type == "asset-catalog" and not re.fullmatch(r"true_sources/(characters|scenes|props)\.json", str(evidence.get("sourceRef") or "")):
-            errors.append(f"{path}.sourceRef 不是正式资产目录路径。")
-        if source_type == "series-analysis" and evidence_type not in {"analysis", "paraphrase"}:
-            errors.append(f"{path}.evidenceType 对既有分析必须是 analysis 或 paraphrase。")
-        if source_type == "series-analysis" and not re.fullmatch(r"(?:artifacts/series/(screenplay-analysis|project-direction|project-art-direction|asset-catalog|continuity-sheet)\.json|asset_usage\.json|asset_states\.json)", str(evidence.get("sourceRef") or "")):
-            errors.append(f"{path}.sourceRef 不是允许的全集分析来源。")
-
-    if stage == "series-assets":
-        proposed_assets = {
-            (str(row.get("kind")), str(row.get("assetId")), str(row.get("versionId")))
-            for row in value.get("assetDrafts") or []
-            if row.get("operation") == "create"
-        }
-        assignment_document = read_json(workspace / "asset_usage.json", {})
-        existing_assignments = {
-            str(row.get("assignmentId") or "")
-            for row in (assignment_document.get("assignments") or []) if isinstance(row, dict)
-        } if isinstance(assignment_document, dict) else set()
-        state_document = read_json(workspace / "asset_states.json", {})
-        existing_events = {
-            str(row.get("eventId") or "")
-            for row in (state_document.get("events") or []) if isinstance(row, dict)
-        } if isinstance(state_document, dict) else set()
-        usage_keys: set[tuple[str, str, str, str, str]] = set()
-        for index, row in enumerate(value.get("assetDrafts") or []):
-            key = (str(row.get("kind")), str(row.get("assetId")), str(row.get("versionId")))
-            operation = row.get("operation")
-            if operation == "create" and key in catalog:
-                errors.append(f"$.assetDrafts[{index}] 的 create 与已有资产版本重复。")
-            if operation in {"update", "keep", "merge"} and key not in catalog:
-                errors.append(f"$.assetDrafts[{index}] 的 {operation} 引用了不存在的资产版本。")
-            if operation == "merge":
-                target = (str(row.get("kind")), str(row.get("mergeTargetAssetId")), str(row.get("mergeTargetVersionId")))
-                if target not in catalog or target == key:
-                    errors.append(f"$.assetDrafts[{index}] 缺少有效且不同的合并目标。")
-            elif row.get("mergeTargetAssetId") or row.get("mergeTargetVersionId"):
-                errors.append(f"$.assetDrafts[{index}] 不是 merge 操作，不得填写合并目标。")
-            if operation == "keep" and row.get("changes"):
-                errors.append(f"$.assetDrafts[{index}] 的 keep 操作不得包含字段变更。")
-            if operation in {"create", "update"} and not row.get("changes"):
-                errors.append(f"$.assetDrafts[{index}] 的 {operation} 操作必须说明字段变更。")
-        for index, row in enumerate(value.get("usageDrafts") or []):
-            key = (str(row.get("episodeId")), str(row.get("sceneId")), str(row.get("kind")), str(row.get("assetId")), str(row.get("versionId")))
-            if key in usage_keys:
-                errors.append(f"$.usageDrafts[{index}] 与其他使用关系重复。")
-            usage_keys.add(key)
-            validate_relation_location(errors, f"$.usageDrafts[{index}]", row, scripts, scenes)
-            asset_key = (str(row.get("kind")), str(row.get("assetId")), str(row.get("versionId")))
-            if asset_key not in catalog | proposed_assets:
-                errors.append(f"$.usageDrafts[{index}] 引用了不存在且未在本包新增的资产版本。")
-            if row.get("operation") != "create" and not row.get("assignmentId"):
-                errors.append(f"$.usageDrafts[{index}] 非 create 操作必须提供 assignmentId。")
-            if row.get("operation") in {"update", "delete", "keep"} and row.get("assignmentId") not in existing_assignments:
-                errors.append(f"$.usageDrafts[{index}] 引用了不存在的 assignmentId。")
-        for index, row in enumerate(value.get("stateDrafts") or []):
-            validate_relation_location(errors, f"$.stateDrafts[{index}]", row, scripts, scenes)
-            asset_key = (str(row.get("kind")), str(row.get("assetId")), str(row.get("versionId")))
-            if asset_key not in catalog | proposed_assets:
-                errors.append(f"$.stateDrafts[{index}] 引用了不存在且未在本包新增的资产版本。")
-            if not str(row.get("intrinsicState") or "").strip() and not str(row.get("relationState") or "").strip():
-                errors.append(f"$.stateDrafts[{index}] 至少填写一种状态变化。")
-            if int(row.get("sequence") or 0) < 0:
-                errors.append(f"$.stateDrafts[{index}].sequence 不能小于 0。")
-            if row.get("operation") != "create" and not row.get("eventId"):
-                errors.append(f"$.stateDrafts[{index}] 非 create 操作必须提供 eventId。")
-            if row.get("operation") in {"update", "delete", "keep"} and row.get("eventId") not in existing_events:
-                errors.append(f"$.stateDrafts[{index}] 引用了不存在的 eventId。")
-            source_quote = str(row.get("sourceQuote") or "")
-            episode_id = str(row.get("episodeId") or "").upper()
-            if source_quote and episode_id in scripts and source_quote not in scripts[episode_id]:
-                errors.append(f"$.stateDrafts[{index}].sourceQuote 不是剧本中的精确原文。")
-    return errors
-
-
-def validate_relation_location(
-    errors: list[str],
-    path: str,
-    row: dict[str, Any],
-    scripts: dict[str, str],
-    scenes: dict[str, set[str]],
-) -> None:
-    episode_id = str(row.get("episodeId") or "").upper()
-    scene_id = str(row.get("sceneId") or "")
-    if episode_id not in scripts:
-        errors.append(f"{path}.episodeId 引用了不存在的分集。")
-    elif scene_id and scenes.get(episode_id) and scene_id not in scenes[episode_id]:
-        errors.append(f"{path}.sceneId 引用了不存在的场次 {episode_id}/{scene_id}。")
-
-
-def iter_evidence(value: Any, path: str = "$"):
-    if isinstance(value, dict):
-        for key, child in value.items():
-            child_path = f"{path}.{key}"
-            if key == "evidence" and isinstance(child, list):
-                for index, row in enumerate(child):
-                    if isinstance(row, dict):
-                        yield f"{child_path}[{index}]", row
-            else:
-                yield from iter_evidence(child, child_path)
-    elif isinstance(value, list):
-        for index, child in enumerate(value):
-            yield from iter_evidence(child, f"{path}[{index}]")
-
-
 def derive_runtime_coverage(events_path: Path, context: dict[str, Any]) -> dict[str, Any]:
     expected_ids = sorted(
         Path(str(row.get("path") or "")).stem.upper()
@@ -2303,27 +2110,6 @@ def schema_discriminator_matches(schema: dict[str, Any], value: Any) -> bool:
             if "enum" in child and value[key] not in child["enum"]:
                 return False
     return True
-
-
-def candidate_target_mappings(candidate: dict[str, Any], stage: str) -> list[dict[str, Any]]:
-    if stage == "series-assets":
-        mappings: list[dict[str, Any]] = []
-        for kind in ("characters", "scenes", "props"):
-            count = sum(1 for row in candidate.get("assetDrafts") or [] if row.get("kind") == kind)
-            if count:
-                mappings.append({"target": f"true_sources/{kind}.json", "mode": "field-patch", "candidateCount": count})
-        mappings.extend([
-            {"target": "asset_usage.json/assignments", "mode": "relation-diff", "candidateCount": len(candidate.get("usageDrafts") or [])},
-            {"target": "asset_states.json/events", "mode": "event-diff", "candidateCount": len(candidate.get("stateDrafts") or [])},
-        ])
-        return mappings
-    if stage == "series-direction":
-        return [{"target": "artifacts/series/project-direction.json", "mode": "replace", "candidateCount": 1}]
-    story_field = "art_direction_analysis"
-    return [
-        {"target": f"story_map.json/{story_field}", "mode": "reviewed-text-compile", "candidateCount": len(candidate.get("principles") or [])},
-        {"target": "chapter_summary/chapter_summary_*.json/production_context", "mode": "scoped-context-compile", "candidateCount": len(candidate.get("chapterGuidance") or [])},
-    ]
 
 
 async def codex_feature_names(executable: str, environment: dict[str, str] | None = None) -> set[str]:

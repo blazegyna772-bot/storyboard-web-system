@@ -1,4 +1,4 @@
-import { AlertTriangle, BookOpen, Clapperboard, LoaderCircle, Palette, Pencil, Save, UserRound, X } from "lucide-react";
+import { AlertTriangle, BookOpen, Clapperboard, LoaderCircle, MessageSquareText, Palette, Pencil, Save, UserRound, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { loadSeriesFormalArtifact, saveSeriesProjectArtDirection, saveSeriesProjectDirection, saveSeriesScreenplayAnalysis, type SeriesAgentStage, type SeriesArtifactName } from "../lib/agentRuntimeApi";
 
@@ -11,7 +11,7 @@ const ARTIFACT_BY_STAGE: Record<Extract<SeriesAgentStage, "series-screenplay" | 
   "series-art": "project-art-direction",
 };
 
-export function SeriesFormalOverview({ projectId, stage, refreshToken = "", actions }: { projectId: string; stage: Extract<SeriesAgentStage, "series-screenplay" | "series-direction" | "series-art">; refreshToken?: string; actions?: ReactNode }) {
+export function SeriesFormalOverview({ projectId, stage, refreshToken = "", actions, onOpenDiscussion }: { projectId: string; stage: Extract<SeriesAgentStage, "series-screenplay" | "series-direction" | "series-art">; refreshToken?: string; actions?: ReactNode; onOpenDiscussion?: () => void }) {
   const [artifact, setArtifact] = useState<AnyRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -25,8 +25,8 @@ export function SeriesFormalOverview({ projectId, stage, refreshToken = "", acti
   if (busy && !artifact) return <LoadingState />;
   if (!artifact) return <EmptyState error={error} />;
   if (stage === "series-screenplay") return <ScreenplayOverview projectId={projectId} artifact={artifact} editable actions={actions} onSaved={setArtifact} />;
-  if (stage === "series-direction") return <DirectionOverview projectId={projectId} artifact={artifact} editable actions={actions} onSaved={setArtifact} />;
-  return <ArtDirectionOverview projectId={projectId} artifact={artifact} editable actions={actions} onSaved={setArtifact} />;
+  if (stage === "series-direction") return <DirectionOverview projectId={projectId} artifact={artifact} editable actions={actions} onOpenDiscussion={onOpenDiscussion} onSaved={setArtifact} />;
+  return <ArtDirectionOverview projectId={projectId} artifact={artifact} editable actions={actions} onOpenDiscussion={onOpenDiscussion} onSaved={setArtifact} />;
 }
 
 export function SeriesCoordinationOverview({ projectId, view, refreshToken = "" }: { projectId: string; view: CoordinationView; refreshToken?: string }) {
@@ -125,7 +125,7 @@ function StoryDetail({ analysis, arc }: { analysis: AnyRecord; arc: AnyRecord })
 function CharacterDetail({ value }: { value: AnyRecord }) { return value ? <div className="formal-detail"><Section title={value.name}><p>{value.profile}</p></Section></div> : null; }
 function TextDetail({ title, subtitle, text }: { title?: string; subtitle?: string; text?: string }) { return <div className="formal-detail"><Section title={[title, subtitle].filter(Boolean).join(" · ")}><p>{text}</p></Section></div>; }
 
-function DirectionOverview({ projectId, artifact, editable = false, actions, onSaved }: { projectId: string; artifact: AnyRecord; editable?: boolean; actions?: ReactNode; onSaved?: (value: AnyRecord) => void }) {
+function DirectionOverview({ projectId, artifact, editable = false, actions, onOpenDiscussion, onSaved }: { projectId: string; artifact: AnyRecord; editable?: boolean; actions?: ReactNode; onOpenDiscussion?: () => void; onSaved?: (value: AnyRecord) => void }) {
   const normalized = () => ({
     schema_version: "series-project-direction/v3",
     direction_brief: String(artifact.direction_brief ?? ""),
@@ -158,6 +158,7 @@ function DirectionOverview({ projectId, artifact, editable = false, actions, onS
       <button className={view === "arcs" ? "active" : ""} onClick={() => setView("arcs")}><BookOpen size={14} />篇章导演指导 <span>{rows.length}</span></button>
       <div className="formal-overview-actions">
         {editable && (editing ? <><button title="取消修改" onClick={cancelEdit} disabled={saving}><X size={14} /></button><button className="primary-button" onClick={() => void save()} disabled={saving}>{saving ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />}保存</button></> : <button onClick={beginEdit}><Pencil size={14} />编辑文字</button>)}
+        {onOpenDiscussion && <button onClick={onOpenDiscussion}><MessageSquareText size={14} />对话修改</button>}
         {actions}
       </div>
     </header>
@@ -184,7 +185,7 @@ function ArcGuidance({ rows }: { rows: AnyRecord[] }) {
   return <div className="formal-detail">{rows.map((row, index) => <Section key={row.arc_id || index} title={`${row.arc_id || `ARC${String(index + 1).padStart(2, "0")}`} · 篇章导演指导`}><p>{row.guidance}</p></Section>)}</div>;
 }
 
-function ArtDirectionOverview({ projectId, artifact, editable = false, actions, onSaved }: { projectId: string; artifact: AnyRecord; editable?: boolean; actions?: ReactNode; onSaved?: (value: AnyRecord) => void }) {
+function ArtDirectionOverview({ projectId, artifact, editable = false, actions, onOpenDiscussion, onSaved }: { projectId: string; artifact: AnyRecord; editable?: boolean; actions?: ReactNode; onOpenDiscussion?: () => void; onSaved?: (value: AnyRecord) => void }) {
   const normalized = () => ({ schema_version: "series-project-art-direction/v3", art_direction_brief: String(artifact.art_direction_brief ?? "") });
   const [current, setCurrent] = useState<AnyRecord>(normalized);
   const [draft, setDraft] = useState<AnyRecord>(normalized);
@@ -208,6 +209,7 @@ function ArtDirectionOverview({ projectId, artifact, editable = false, actions, 
       <button className="active"><Palette size={14} />项目美术总指导</button>
       <div className="formal-overview-actions">
         {editable && (editing ? <><button title="取消修改" onClick={() => { setDraft(clone(current)); setEditing(false); setError(""); }} disabled={saving}><X size={14} /></button><button className="primary-button" onClick={() => void save()} disabled={saving || !String(draft.art_direction_brief ?? "").trim()}>{saving ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />}保存</button></> : <button onClick={() => { setDraft(clone(current)); setEditing(true); setError(""); }}><Pencil size={14} />编辑文字</button>)}
+        {onOpenDiscussion && <button onClick={onOpenDiscussion}><MessageSquareText size={14} />对话修改</button>}
         {actions}
       </div>
     </header>

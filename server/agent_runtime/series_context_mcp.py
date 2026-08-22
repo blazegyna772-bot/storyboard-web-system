@@ -10,6 +10,8 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
+from server.agent_runtime.series_pipeline import parse_scene_header
+
 
 EPISODE_ID_RE = re.compile(r"EP\d{1,5}", re.IGNORECASE)
 EPISODE_ROOT = Path("artifacts/script_check/episodes")
@@ -103,22 +105,25 @@ def normalized_scene_manifest(root: Path) -> list[dict[str, Any]]:
         ]
     rows: list[dict[str, Any]] = []
     scene_order = 0
-    header_re = re.compile(r"^\s*(\d+)-(\d+)\s+【(内|外)\s+(.+)\s+(日|夜)】\s*$")
     episode_dir = safe_path(root, EPISODE_ROOT)
     for path in sorted(episode_dir.glob("EP*.txt"), key=lambda item: item.name):
         episode_id = path.stem.upper()
         text = path.read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines()
-        matches = [(line_number, match) for line_number, line in enumerate(lines) if (match := header_re.fullmatch(line))]
+        matches = [
+            (line_number, parsed)
+            for line_number, line in enumerate(lines)
+            if (parsed := parse_scene_header(line))
+        ]
         for index, (line_number, match) in enumerate(matches):
             scene_order += 1
             end_line = matches[index + 1][0] if index + 1 < len(matches) else len(lines)
             units = [line.strip() for line in lines[line_number + 1:end_line] if line.strip()]
             rows.append({
-                "sceneId": f"{episode_id}-SC{int(match.group(2)):02d}",
+                "sceneId": f"{episode_id}-SC{match[1]:02d}",
                 "episodeId": episode_id,
                 "sceneOrder": scene_order,
-                "sceneTitle": f"{match.group(1)}-{match.group(2)} 【{match.group(3)} {match.group(4).strip()} {match.group(5)}】",
+                "sceneTitle": match[2],
                 "sourceRef": f"artifacts/script_check/episodes/{path.name}",
                 "scriptUnitCount": max(1, len(units)),
             })
@@ -191,9 +196,8 @@ def scene_units(root: Path, arguments: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(requested, list) or not 1 <= len(requested) <= 8:
         raise ValueError("scene_ids must contain 1 to 8 items")
     manifest = {str(row.get("sceneId") or ""): row for row in normalized_scene_manifest(root)}
-    header_re = re.compile(r"^\s*(\d+)-(\d+)\s+【(内|外)\s+(.+)\s+(日|夜)】\s*$")
     results: list[dict[str, Any]] = []
-    cache: dict[str, tuple[list[str], list[tuple[int, re.Match[str]]]]] = {}
+    cache: dict[str, tuple[list[str], list[tuple[int, tuple[int, int, str]]]]] = {}
     for raw_id in requested:
         scene_id = str(raw_id or "").upper()
         row = manifest.get(scene_id)
@@ -204,10 +208,17 @@ def scene_units(root: Path, arguments: dict[str, Any]) -> dict[str, Any]:
             path = safe_path(root, EPISODE_ROOT / f"{episode_id}.txt")
             text = path.read_text(encoding="utf-8", errors="replace")
             lines = text.splitlines()
-            cache[episode_id] = (lines, [(line_number, match) for line_number, line in enumerate(lines) if (match := header_re.fullmatch(line))])
+            cache[episode_id] = (
+                lines,
+                [
+                    (line_number, parsed)
+                    for line_number, line in enumerate(lines)
+                    if (parsed := parse_scene_header(line))
+                ],
+            )
         lines, matches = cache[episode_id]
         local_number = int(scene_id.rsplit("SC", 1)[1])
-        match_index = next((index for index, (_, match) in enumerate(matches) if int(match.group(2)) == local_number), None)
+        match_index = next((index for index, (_, match) in enumerate(matches) if match[1] == local_number), None)
         if match_index is None:
             raise ValueError(f"Locked scene cannot be located in screenplay: {scene_id}")
         line_number, _ = matches[match_index]

@@ -10283,9 +10283,9 @@ blockquote {
 .series-production-page .formal-issue > small,
 .series-production-page .style-package pre { font-size: 10px; }
 .art-asset-progress { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--border-soft); background: var(--surface); }
-.art-asset-progress > div { min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; column-gap: 8px; flex: 1; }
-.art-asset-progress > div > span { grid-row: span 2; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--border-soft); color: var(--text-muted); font-size: 11px; }
-.art-asset-progress > div.active > span, .art-asset-progress > div.complete > span { border-color: var(--accent); color: var(--accent); }
+.art-asset-progress > button { min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; column-gap: 8px; flex: 1; border: 0; background: transparent; padding: 0; text-align: left; color: inherit; cursor: pointer; }
+.art-asset-progress > button > span { grid-row: span 2; width: 24px; height: 24px; display: grid; place-items: center; border: 1px solid var(--border-soft); color: var(--text-muted); font-size: 11px; }
+.art-asset-progress > button.active > span, .art-asset-progress > button.complete > span { border-color: var(--accent); color: var(--accent); }
 .art-asset-progress strong { font-size: 12px; }
 .art-asset-progress small { color: var(--text-muted); font-size: 11px; }
 .art-direction-alignment { display: grid; gap: 14px; padding: 18px; border: 1px solid var(--border-soft); background: var(--surface); }

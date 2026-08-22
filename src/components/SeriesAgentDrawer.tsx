@@ -11,7 +11,7 @@ import {
   type AgentChatSession,
 } from "../lib/agentRuntimeApi";
 
-export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, onModeChange, onClose }: {
+export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, onModeChange, onClose, onChanged }: {
   projectId: string;
   open: boolean;
   mode: "script" | "agent";
@@ -19,6 +19,7 @@ export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, on
   context: AgentChatContext;
   onModeChange: (mode: "script" | "agent") => void;
   onClose: () => void;
+  onChanged?: () => void;
 }) {
   const [session, setSession] = useState<AgentChatSession | null>(null);
   const [draft, setDraft] = useState("");
@@ -27,6 +28,7 @@ export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, on
   const [error, setError] = useState("");
   const [selectedEpisodeId, setSelectedEpisodeId] = useState(episodes[0]?.episodeId ?? "");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const notifiedUpdateMessages = useRef(new Set<string>());
 
   useEffect(() => {
     if (!open || mode !== "agent") return;
@@ -49,7 +51,12 @@ export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, on
   useEffect(() => {
     if (!open || !session || !["queued", "running"].includes(session.status)) return;
     const timer = window.setInterval(() => {
-      void loadAgentChatSession(projectId, session.sessionId).then((next) => setSession(next)).catch(() => undefined);
+      void loadAgentChatSession(projectId, session.sessionId).then((next) => {
+        setSession(next);
+        const changed = next.messages.filter((message) => message.appliedUpdates?.length && !notifiedUpdateMessages.current.has(message.messageId));
+        changed.forEach((message) => notifiedUpdateMessages.current.add(message.messageId));
+        if (changed.length) onChanged?.();
+      }).catch(() => undefined);
     }, 1400);
     return () => window.clearInterval(timer);
   }, [open, projectId, session?.sessionId, session?.status]);
@@ -118,14 +125,14 @@ export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, on
     <div className="series-agent-context">{contextItems.map((item) => <span key={item}>{item}</span>)}</div>
     <div className="series-agent-chat-messages" ref={scrollRef}>
       {busy && !session && <div className="series-agent-chat-empty"><LoaderCircle className="spin" size={22} /><span>正在打开项目对话</span></div>}
-      {session && !session.messages.length && <div className="series-agent-chat-empty"><Bot size={25} /><strong>可以开始讨论</strong><span>{normalizedStage(context.stage) === "series-screenplay" ? "可以询问当前分析；明确要求修改时会直接更新正式分析。" : "我会读取当前项目的剧本和正式全集产物，不会直接修改正式数据。"}</span></div>}
+      {session && !session.messages.length && <div className="series-agent-chat-empty"><Bot size={25} /><strong>可以开始讨论</strong><span>{chatHint(normalizedStage(context.stage))}</span></div>}
       {session?.messages.map((message) => <article key={message.messageId} className={`series-agent-message ${message.role}`}><span>{message.role === "user" ? "你" : "Agent"}</span><div>{message.content}{Boolean(message.appliedUpdates?.length) && <small className="series-agent-applied">已更新：{message.appliedUpdates?.join("、")}</small>}</div></article>)}
       {running && <article className="series-agent-message assistant pending"><span>Agent</span><div><LoaderCircle className="spin" size={15} />正在读取项目资料并回答...</div></article>}
     </div>
     {(error || session?.error) && <div className="series-agent-chat-error">{error || session?.error}</div>}
     <footer className="series-agent-composer">
       <textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} placeholder="询问当前阶段、资产或场记问题" />
-      <div><small>Enter 发送 · {normalizedStage(context.stage) === "series-screenplay" ? "明确要求时可修改正式分析" : "默认不修改正式数据"}</small>{running ? <button className="danger-button" onClick={() => void cancel()} disabled={busy}><Square size={14} />停止</button> : <button className="primary-button" onClick={() => void send()} disabled={busy || !draft.trim()}><Send size={15} />发送</button>}</div>
+      <div><small>Enter 发送 · {chatHint(normalizedStage(context.stage))}</small>{running ? <button className="danger-button" onClick={() => void cancel()} disabled={busy}><Square size={14} />停止</button> : <button className="primary-button" onClick={() => void send()} disabled={busy || !draft.trim()}><Send size={15} />发送</button>}</div>
     </footer>
     </>}
   </aside>;
@@ -137,4 +144,11 @@ function messageOf(error: unknown, fallback: string) {
 
 function normalizedStage(stage: string) {
   return ["series-screenplay", "series-direction", "series-art", "series-assets", "series-continuity"].includes(stage) ? stage : "series-screenplay";
+}
+
+function chatHint(stage: string) {
+  if (stage === "series-screenplay") return "明确要求时可修改正式分析";
+  if (stage === "series-direction") return "明确要求时可修改正式导演指导";
+  if (stage === "series-art") return "明确要求时可修改正式美术总指导";
+  return "默认不修改正式数据";
 }

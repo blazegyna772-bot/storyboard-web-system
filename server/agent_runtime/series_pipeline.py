@@ -453,44 +453,53 @@ def normalize_story_arcs(story_arcs: list[dict[str, Any]], episode_ids: list[str
     return normalized
 
 
+SCENE_HEADER_RE = re.compile(
+    r"^\s*(?P<episode>\d+)\s*[-－—–]\s*(?P<scene>\d+)"
+    r"(?=$|\s|[【\[]).*$"
+)
+
+
+def parse_scene_header(line: str) -> tuple[int, int, str] | None:
+    """Parse a scene number while leaving the screenplay's header wording intact."""
+    match = SCENE_HEADER_RE.fullmatch(line)
+    if not match:
+        return None
+    return int(match.group("episode")), int(match.group("scene")), line.strip()
+
+
 def normalized_scene_manifest(base: Path, episode_ids: list[str] | None = None) -> list[dict[str, Any]]:
     selected = set(str(value).upper() for value in (episode_ids or []))
     rows: list[dict[str, Any]] = []
     scene_order = 0
-    header_re = re.compile(r"^\s*(\d+)-(\d+)\s+【(内|外)\s+(.+)\s+(日|夜)】\s*$")
     for path in episode_paths(base):
         episode_id = path.stem.upper()
         text = path.read_text(encoding="utf-8", errors="replace")
         episode_number = int(re.sub(r"\D", "", episode_id))
         lines = text.splitlines()
-        matches: list[tuple[int, re.Match[str]]] = []
-        suspicious: list[int] = []
+        matches: list[tuple[int, int, int, str]] = []
         for line_number, line in enumerate(lines):
-            match = header_re.fullmatch(line)
-            if match:
-                matches.append((line_number, match))
-            elif re.match(r"^\s*\d+\s*[-－—]\s*\d+", line):
-                suspicious.append(line_number + 1)
-        if suspicious:
-            raise ValueError(f"{episode_id} 存在未按正式格式解析的疑似场次标题：第 {', '.join(map(str, suspicious))} 行。")
+            parsed = parse_scene_header(line)
+            if parsed:
+                header_episode, scene_number, title = parsed
+                matches.append((line_number, header_episode, scene_number, title))
         if not matches:
-            raise ValueError(f"{episode_id} 没有可解析的正式场次标题。")
-        local_numbers = [int(match.group(2)) for _, match in matches]
-        if any(int(match.group(1)) != episode_number for _, match in matches):
+            raise ValueError(f"{episode_id} 没有可识别的场次编号（需要行首集号-场号）。")
+        local_numbers = [scene_number for _, _, scene_number, _ in matches]
+        if any(header_episode != episode_number for _, header_episode, _, _ in matches):
             raise ValueError(f"{episode_id} 的场次标题集号与文件集号不一致。")
         if local_numbers != list(range(1, len(local_numbers) + 1)):
             raise ValueError(f"{episode_id} 的场号必须从 1 开始连续且不重复。")
-        for index, (line_number, match) in enumerate(matches):
+        for index, (line_number, header_episode, scene_number, title) in enumerate(matches):
             scene_order += 1
             if selected and episode_id not in selected:
                 continue
             end_line = matches[index + 1][0] if index + 1 < len(matches) else len(lines)
             units = [line.strip() for line in lines[line_number + 1:end_line] if line.strip()]
             rows.append({
-                "scene_id": f"{episode_id}-SC{int(match.group(2)):02d}",
+                "scene_id": f"{episode_id}-SC{scene_number:02d}",
                 "episode_id": episode_id,
                 "scene_order": scene_order,
-                "scene_title": f"{match.group(1)}-{match.group(2)} 【{match.group(3)} {match.group(4).strip()} {match.group(5)}】",
+                "scene_title": title,
                 "source_ref": f"artifacts/script_check/episodes/{path.name}",
                 "script_unit_count": max(1, len(units)),
             })
@@ -601,7 +610,7 @@ def materialize_stage(base: Path, stage: str, candidate_path: Path, run_id: str,
             "confirmedAt": previous_meta.get("confirmedAt", ""),
             "candidateRef": previous_meta.get("candidateRef", ""),
         })
-    write_json(meta_path, {
+    metadata = {
         **previous_meta,
         "schemaVersion": "series-artifact-meta/v1",
         "stage": stage,
@@ -616,7 +625,11 @@ def materialize_stage(base: Path, stage: str, candidate_path: Path, run_id: str,
             if artifact_path(base, name).is_file()
         },
         "candidateRef": candidate_path.relative_to(base).as_posix(),
-    })
+    }
+    if stage == "series-art":
+        project = read_json(base / "project.json", {})
+        metadata["visualStandard"] = str((project.get("options") or {}).get("visualStandard") or "")
+    write_json(meta_path, metadata)
     return target
 
 

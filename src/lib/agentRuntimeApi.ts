@@ -51,35 +51,10 @@ export interface AgentRunOutput {
   suggestions?: Array<{ target: string; proposal: string; evidence: string }>;
   risks?: string[];
   domain?: "direction" | "art";
-  assetDrafts?: Array<{
-    operation: "create" | "update" | "merge" | "keep";
-    kind: "characters" | "scenes" | "props";
-    assetId: string;
-    versionId: string;
-    mergeTargetAssetId?: string;
-    mergeTargetVersionId?: string;
-    name: string;
-    versionName: string;
-    aliases: string[];
-    briefDescription: string;
-    changes?: Array<{ field: string; value: string }>;
-    evidence: AgentEvidence[];
-    confidence: "high" | "medium" | "low";
-  }>;
-  usageDrafts?: unknown[];
-  stateDrafts?: unknown[];
   principles?: Array<{ target: string; scope?: string; guidanceType?: string; priority?: string; guidance: string; evidence: AgentEvidence[] }>;
   chapterGuidance?: Array<{ chapterId?: string; episodeRange: string; sceneIds?: string[]; target?: string; guidanceType?: string; priority?: string; guidance: string; evidence: AgentEvidence[] }>;
   exceptions?: Array<string | { scope: string; target: string; reason: string; replacementGuidance: string; evidence: AgentEvidence[] }>;
   conflicts?: Array<string | AgentConflict>;
-  candidateMeta?: {
-    schemaVersion: string;
-    stage: string;
-    sourceManifestDigest: string;
-    prerequisites: Record<string, unknown>;
-    runtimeCoverage: AgentRuntimeCoverage;
-    targetMappings: Array<{ target: string; mode: string; candidateCount: number }>;
-  };
   [key: string]: unknown;
 }
 

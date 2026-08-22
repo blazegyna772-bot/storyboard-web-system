@@ -349,6 +349,8 @@ export function SeriesWorkspaceView({
                     onSaveArt={(run, brief) => void saveArtRun(run, brief)}
                     onAssetSelection={updateChatAsset}
                     onSceneSelection={updateChatScene}
+                    onOpenDiscussion={() => { setCoordinationView("direction"); openDrawer("agent"); }}
+                    onNavigateStage={selectWorkspaceStage}
                   />}
             </div>
           )}
@@ -373,17 +375,19 @@ export function SeriesWorkspaceView({
               onSaveArt={(run, brief) => void saveArtRun(run, brief)}
               onAssetSelection={updateChatAsset}
               onSceneSelection={updateChatScene}
+              onOpenDiscussion={() => { openDrawer("agent"); }}
+              onNavigateStage={selectWorkspaceStage}
             />
           )}
         </main>
       </div>
-      <SeriesAgentDrawer projectId={project.projectId} open={chatOpen} mode={drawerMode} episodes={analysis.episodes} onModeChange={setDrawerMode} onClose={() => setChatOpen(false)} context={{ projectName: project.name, stage: currentAgentStage ?? activeStage, stageLabel: STAGES.find((row) => row.id === activeStage)?.label ?? "全集工作区", ...chatSelection }} />
+      <SeriesAgentDrawer projectId={project.projectId} open={chatOpen} mode={drawerMode} episodes={analysis.episodes} onModeChange={setDrawerMode} onClose={() => setChatOpen(false)} onChanged={() => void refreshWorkspace()} context={{ projectName: project.name, stage: currentAgentStage ?? activeStage, stageLabel: STAGES.find((row) => row.id === activeStage)?.label ?? "全集工作区", ...chatSelection }} />
       </div>
     </section>
   );
 }
 
-function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRun, hasVisualStandard, requirement, isWorking, compactHeading = false, onRequirementChange, onStart, onSelect, onResolveConflicts, onCancel, onConfirmArt, onSaveArt, onAssetSelection, onSceneSelection }: {
+function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRun, hasVisualStandard, requirement, isWorking, compactHeading = false, onRequirementChange, onStart, onSelect, onResolveConflicts, onCancel, onConfirmArt, onSaveArt, onAssetSelection, onSceneSelection, onOpenDiscussion, onNavigateStage }: {
   stage: SeriesAgentStage;
   projectId: string;
   pipeline: SeriesPipelineState | null;
@@ -403,6 +407,8 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
   onSaveArt: (run: AgentRunRecord, artDirectionBrief: string) => void;
   onAssetSelection: (selection: { assetId: string; assetName: string; versionId: string; versionName: string }) => void;
   onSceneSelection: (sceneId: string) => void;
+  onOpenDiscussion?: () => void;
+  onNavigateStage: (stage: WorkspaceStage) => void;
 }) {
   const [resultView, setResultView] = useState<"workbench" | "review">("review");
   const [showFullCandidate, setShowFullCandidate] = useState(false);
@@ -428,7 +434,7 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
   return (
     <div className={`series-stage-page ${compactHeading ? "compact-heading" : ""}`}>
       {!compactHeading && <StageHeading index={descriptor.index} title={descriptor.label} description={descriptor.description} status={stageState?.status ?? "not_ready"} />}
-      {(stage === "series-art" || stage === "series-assets") && <ArtAssetProgress pipeline={pipeline} activeStage={stage} hasVisualStandard={hasVisualStandard} />}
+      {(stage === "series-art" || stage === "series-assets") && <ArtAssetProgress pipeline={pipeline} activeStage={stage} hasVisualStandard={hasVisualStandard} onSelect={onNavigateStage} />}
       {stage === "series-art" && stageState?.updateSuggested && <section className="series-workspace-error"><TriangleAlert size={17} />项目视觉制式或正式剧本分析已变化，现有美术方案仍可使用，建议按当前输入修订。</section>}
       {stageState?.formal && !showRunControls ? compactHeading ? null : <section className="series-formal-toolbar"><div><CheckCircle2 size={16} /><span><strong>正在使用正式产物</strong><small>{stageState.artifactPath}</small></span></div><button onClick={() => setShowRunControls(true)}><RefreshCcw size={14} />修订正式结果</button></section> : <section className="series-stage-inputs">
         <div className="series-stage-input-head"><strong>本次输入</strong><span>运行时锁定快照</span></div>
@@ -477,7 +483,7 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
                   : stage === "series-continuity" && stageState?.formal && resultView === "workbench"
                     ? <SeriesContinuityWorkspace projectId={projectId} refreshToken={`${stageState?.confirmedAt ?? ""}:${selectedRun.runId}:${selectedRun.reviewStatus}`} onSceneChange={onSceneSelection} toolbarActions={formalWorkbenchActions} />
                     : ["series-screenplay", "series-direction", "series-art"].includes(stage) && stageState?.formal && resultView === "workbench"
-                      ? <SeriesFormalOverview projectId={projectId} stage={stage as Extract<SeriesAgentStage, "series-screenplay" | "series-direction" | "series-art">} refreshToken={`${stageState?.confirmedAt ?? ""}:${selectedRun.runId}:${selectedRun.reviewStatus}`} actions={compactHeading ? <><button onClick={() => { setResultView("review"); setShowRunHistory(true); }}>运行记录 {runs.length}</button><button onClick={() => setShowRunControls(true)}><RefreshCcw size={13} />修订</button></> : undefined} />
+                      ? <SeriesFormalOverview projectId={projectId} stage={stage as Extract<SeriesAgentStage, "series-screenplay" | "series-direction" | "series-art">} refreshToken={`${stageState?.confirmedAt ?? ""}:${selectedRun.runId}:${selectedRun.reviewStatus}`} onOpenDiscussion={stage === "series-direction" || stage === "series-art" ? onOpenDiscussion : undefined} actions={compactHeading ? <><button onClick={() => { setResultView("review"); setShowRunHistory(true); }}>运行记录 {runs.length}</button><button onClick={() => setShowRunControls(true)}><RefreshCcw size={13} />修订</button></> : undefined} />
                   : resultView === "review" && stage === "series-art" && selectedRun.status === "completed" && selectedRun.reviewStatus !== "confirmed" && selectedRun.validation?.status === "passed"
                     ? <ArtDirectionCandidateReview run={selectedRun} isWorking={isWorking} onAccept={() => onConfirmArt(selectedRun)} onSave={(brief) => onSaveArt(selectedRun, brief)} />
                   : resultView === "review" ? <CandidateReviewSections run={selectedRun} expanded={showFullCandidate} onToggle={() => setShowFullCandidate((value) => !value)} /> : null}
@@ -690,13 +696,13 @@ function ArtDirectionCandidateReview({ run, isWorking, onAccept, onSave }: { run
   </section>;
 }
 
-function ArtAssetProgress({ pipeline, activeStage, hasVisualStandard }: { pipeline: SeriesPipelineState | null; activeStage: SeriesAgentStage; hasVisualStandard: boolean }) {
+function ArtAssetProgress({ pipeline, activeStage, hasVisualStandard, onSelect }: { pipeline: SeriesPipelineState | null; activeStage: SeriesAgentStage; hasVisualStandard: boolean; onSelect: (stage: WorkspaceStage) => void }) {
   const artStatus = hasVisualStandard ? pipeline?.stages["series-art"].status ?? "not_ready" : "not_ready";
   const assetStatus = pipeline?.stages["series-assets"].status ?? "not_ready";
   return <div className="art-asset-progress" aria-label="美术与资产阶段进度">
-    <div className={activeStage === "series-art" ? "active" : artStatus === "confirmed" ? "complete" : ""}><span>{artStatus === "confirmed" ? <Check size={14} /> : "1"}</span><strong>项目美术对齐</strong><small>{statusLabel(artStatus)}</small></div>
+    <button className={activeStage === "series-art" ? "active" : artStatus === "confirmed" ? "complete" : ""} onClick={() => onSelect("series-art")}><span>{artStatus === "confirmed" ? <Check size={14} /> : "1"}</span><strong>项目美术对齐</strong><small>{statusLabel(artStatus)}</small></button>
     <ChevronRight size={15} />
-    <div className={activeStage === "series-assets" ? "active" : assetStatus === "confirmed" ? "complete" : ""}><span>{assetStatus === "confirmed" ? <Check size={14} /> : "2"}</span><strong>全集资产设计</strong><small>{statusLabel(assetStatus)}</small></div>
+    <button className={activeStage === "series-assets" ? "active" : assetStatus === "confirmed" ? "complete" : ""} onClick={() => onSelect("series-assets")}><span>{assetStatus === "confirmed" ? <Check size={14} /> : "2"}</span><strong>全集资产设计</strong><small>{statusLabel(assetStatus)}</small></button>
   </div>;
 }
 
