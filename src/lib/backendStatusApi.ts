@@ -17,15 +17,28 @@ export interface BackendSettings {
 
 export interface AgentProviderConfigPublic {
   enabled: boolean;
+  provider: string;
   name: string;
   baseUrl: string;
   model: string;
+  apiKey: string;
   hasApiKey: boolean;
   reasoningEffort: "default" | "minimal" | "low" | "medium" | "high" | "xhigh";
+  profiles: Record<string, AgentProviderProfile>;
+}
+
+export interface AgentProviderProfile {
+  name: string;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  enabled: boolean;
+  builtin: boolean;
+  reasoningEffort: AgentProviderConfigPublic["reasoningEffort"];
 }
 
 export interface AgentProviderConfig extends AgentProviderConfigPublic {
-  apiKey?: string;
+  apiKey: string;
 }
 
 export interface ImageProviderField {
@@ -294,10 +307,27 @@ export function saveBackendAgentSettings(config: AgentProviderConfig) {
   });
 }
 
+export function createBackendAgentProvider(input: Partial<AgentProviderConfig> = {}) {
+  return backendRequest<{ settings: BackendSettings }>("/api/settings/agent-providers", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function deleteBackendAgentProvider(providerId: string) {
+  return backendRequest<{ settings: BackendSettings }>(`/api/settings/agent-providers/${encodeURIComponent(providerId)}`, { method: "DELETE" });
+}
+
 export function testBackendAgentSettings(config: AgentProviderConfig) {
   const { apiKey, ...rest } = config;
   const body = apiKey?.trim() && apiKey !== "******" ? { ...rest, apiKey } : rest;
   return backendRequest<LlmConnectionTestResult>("/api/settings/agent/test", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function listBackendAgentModels(config: AgentProviderConfig) {
+  const { apiKey, ...rest } = config;
+  const body = apiKey?.trim() && apiKey !== "******" ? { ...rest, apiKey } : rest;
+  return backendRequest<LlmModelListResult>("/api/settings/agent/models", {
     method: "POST",
     body: JSON.stringify(body),
   });

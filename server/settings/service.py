@@ -5,7 +5,7 @@ from uuid import uuid4
 from server.core.config import APP_SETTINGS_FILE
 from server.image_providers.registry import get_model_catalog, get_provider_catalog
 from server.llm_providers.registry import SUPPORTED_LLM_PROTOCOLS, SUPPORTED_REASONING_EFFORTS, get_llm_provider_catalog, list_llm_provider_catalogs
-from server.settings.models import AgentProviderSettings, AgentProviderSettingsPublic, AppSettings, AppSettingsPublic, GeneralSettings, ImageSettings, ImageSettingsPublic, LlmProviderProfile, LlmSettings, LlmSettingsPublic
+from server.settings.models import AgentProviderProfile, AgentProviderSettings, AgentProviderSettingsPublic, AppSettings, AppSettingsPublic, GeneralSettings, ImageSettings, ImageSettingsPublic, LlmProviderProfile, LlmSettings, LlmSettingsPublic
 from server.storage.json_io import read_json, write_json
 
 
@@ -131,15 +131,40 @@ def normalize_general_settings(data: dict | None) -> GeneralSettings:
 
 def normalize_agent_settings(data: dict | None) -> AgentProviderSettings:
     incoming = data or {}
-    settings = AgentProviderSettings(**incoming)
-    settings.name = settings.name.strip() or "App Agent Provider"
-    settings.baseUrl = settings.baseUrl.strip().rstrip("/")
-    settings.model = settings.model.strip()
-    settings.apiKey = settings.apiKey.strip()
-    settings.hasApiKey = bool(settings.apiKey)
-    if settings.reasoningEffort not in {"default", "minimal", "low", "medium", "high", "xhigh"}:
-        settings.reasoningEffort = "default"
-    return settings
+    raw_profiles = incoming.get("profiles") if isinstance(incoming.get("profiles"), dict) else {}
+    profiles: dict[str, AgentProviderProfile] = {}
+    for provider_id, raw in raw_profiles.items():
+        if isinstance(raw, dict):
+            profile = AgentProviderProfile(**raw)
+            profile.name = profile.name.strip() or provider_id
+            profile.baseUrl = profile.baseUrl.strip().rstrip("/")
+            profile.model = profile.model.strip()
+            profile.apiKey = profile.apiKey.strip()
+            if profile.builtin and str(provider_id) == "deepseek" and profile.baseUrl == "https://api.deepseek.com" and profile.model in {"", "deepseek-chat"}:
+                profile.model = "deepseek-flash"
+            if profile.reasoningEffort not in {"default", "minimal", "low", "medium", "high", "xhigh"}:
+                profile.reasoningEffort = "default"
+            profiles[str(provider_id)] = profile
+    if "deepseek" not in profiles:
+        profiles["deepseek"] = AgentProviderProfile(name="DeepSeek 官方", baseUrl="https://api.deepseek.com", model="deepseek-flash", builtin=True)
+    provider_id = str(incoming.get("provider") or "").strip()
+    legacy = {key: incoming[key] for key in ("name", "baseUrl", "model", "apiKey", "enabled", "reasoningEffort") if key in incoming}
+    if not profiles:
+        profiles = {"deepseek": profiles["deepseek"]}
+        if legacy.get("baseUrl") or legacy.get("apiKey") or legacy.get("model"):
+            provider_id = provider_id or "custom"
+            profiles[provider_id] = AgentProviderProfile(**legacy, builtin=False)
+    provider_id = provider_id if provider_id in profiles else ("custom" if "custom" in profiles else next(iter(profiles), "deepseek"))
+    active = profiles[provider_id]
+    for key in ("name", "baseUrl", "model", "apiKey", "enabled", "reasoningEffort"):
+        if key in legacy and (not raw_profiles or key in incoming.get("_active_fields", [])):
+            setattr(active, key, legacy[key])
+    active.name = active.name.strip() or provider_id
+    active.baseUrl = active.baseUrl.strip().rstrip("/")
+    active.model = active.model.strip()
+    active.apiKey = active.apiKey.strip()
+    profiles[provider_id] = active
+    return AgentProviderSettings(provider=provider_id, profiles=profiles, enabled=active.enabled, name=active.name, baseUrl=active.baseUrl, model=active.model, apiKey=active.apiKey, hasApiKey=bool(active.apiKey), reasoningEffort=active.reasoningEffort)
 
 
 def get_settings() -> AppSettings:
@@ -299,6 +324,15 @@ def preview_agent_settings(data: dict | None = None) -> AgentProviderSettings:
     current = get_settings().agent
     incoming = current.model_dump()
     payload = data or {}
+    active_fields = [field for field in ("name", "baseUrl", "model", "apiKey", "enabled", "reasoningEffort") if field in payload and payload.get(field) not in ("", "******")]
+    if "provider" in payload:
+        incoming["provider"] = payload["provider"]
+        selected = current.profiles.get(str(payload["provider"]))
+        if selected and not any(field in payload for field in ("name", "baseUrl", "model", "apiKey", "enabled", "reasoningEffort")):
+            incoming.update(selected.model_dump())
+    if isinstance(payload.get("profiles"), dict):
+        incoming["profiles"] = payload["profiles"]
+    incoming["_active_fields"] = active_fields
     for field in ("enabled", "name", "baseUrl", "model", "reasoningEffort"):
         if field in payload:
             incoming[field] = payload[field]
@@ -327,6 +361,41 @@ def save_agent_settings(data: dict) -> AppSettingsPublic:
     agent = preview_agent_settings(data)
     validate_agent_settings(agent)
     next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, agent=agent)
+    write_settings(next_settings)
+    return public_settings(next_settings)
+
+
+def create_agent_provider(data: dict | None = None) -> AppSettingsPublic:
+    current = get_settings()
+    incoming = data or {}
+    provider_id = f"agent-{uuid4().hex[:12]}"
+    profile = AgentProviderProfile(
+        name=str(incoming.get("name") or "新 Agent Provider"),
+        baseUrl=str(incoming.get("baseUrl") or ""),
+        model=str(incoming.get("model") or ""),
+        apiKey=str(incoming.get("apiKey") or ""),
+        enabled=False,
+        builtin=False,
+    )
+    profiles = {key: value.model_dump() for key, value in current.agent.profiles.items()}
+    profiles[provider_id] = profile.model_dump()
+    next_agent = normalize_agent_settings({"provider": provider_id, "profiles": profiles})
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, agent=next_agent)
+    write_settings(next_settings)
+    return public_settings(next_settings)
+
+
+def delete_agent_provider(provider_id: str) -> AppSettingsPublic:
+    current = get_settings()
+    profile = current.agent.profiles.get(provider_id)
+    if not profile:
+        raise ValueError("Agent Provider 不存在")
+    if profile.builtin:
+        raise ValueError("内置 Agent Provider 不能删除")
+    profiles = {key: value.model_dump() for key, value in current.agent.profiles.items() if key != provider_id}
+    next_provider = current.agent.provider if current.agent.provider in profiles else next(iter(profiles), "deepseek")
+    next_agent = normalize_agent_settings({"provider": next_provider, "profiles": profiles})
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, agent=next_agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -360,11 +429,14 @@ def public_settings(settings: AppSettings | None = None) -> AppSettingsPublic:
         ),
         agent=AgentProviderSettingsPublic(
             enabled=current.agent.enabled,
+            provider=current.agent.provider,
             name=current.agent.name,
             baseUrl=current.agent.baseUrl,
             model=current.agent.model,
+            apiKey=current.agent.apiKey,
             hasApiKey=current.agent.hasApiKey,
             reasoningEffort=current.agent.reasoningEffort,
+            profiles=current.agent.profiles,
         ),
     )
 

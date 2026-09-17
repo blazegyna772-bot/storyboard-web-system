@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException
 from server.image_providers.registry import list_provider_catalogs
 from server.llm.models import ChatMessage, LlmChatRequest
 from server.llm.service import call_llm, fetch_llm_models
-from server.settings.service import create_llm_provider, delete_llm_provider, get_image_api_key, get_llm_api_key, preview_llm_settings, public_llm_provider_catalogs, public_settings, save_agent_settings, save_general_settings, save_image_settings, save_llm_settings
+from server.settings.service import create_agent_provider, create_llm_provider, delete_agent_provider, delete_llm_provider, get_image_api_key, get_llm_api_key, preview_llm_settings, public_llm_provider_catalogs, public_settings, save_agent_settings, save_general_settings, save_image_settings, save_llm_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -117,6 +117,22 @@ async def put_agent_settings(payload: dict):
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
+@router.post("/agent-providers")
+async def post_agent_provider(payload: dict):
+    try:
+        return {"settings": create_agent_provider(payload).model_dump()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.delete("/agent-providers/{provider_id}")
+async def remove_agent_provider(provider_id: str):
+    try:
+        return {"settings": delete_agent_provider(provider_id).model_dump()}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
 @router.post("/agent/test")
 async def test_agent_settings(payload: dict):
     from server.agent_runtime.service import test_agent_provider
@@ -124,7 +140,28 @@ async def test_agent_settings(payload: dict):
     try:
         return await test_agent_provider(payload)
     except (RuntimeError, ValueError) as error:
+        detail = str(error).strip() or f"Agent Provider 测试失败（{type(error).__name__}）。"
+        raise HTTPException(status_code=400, detail=detail) from error
+    except Exception as error:
+        detail = str(error).strip() or f"Agent Provider 测试异常（{type(error).__name__}）。"
+        raise HTTPException(status_code=500, detail=detail) from error
+
+
+@router.post("/agent/models")
+async def list_agent_models(payload: dict):
+    from server.settings.service import preview_agent_settings, validate_agent_settings
+
+    try:
+        settings = preview_agent_settings({**payload, "enabled": True})
+        validate_agent_settings(settings, require_enabled=True)
+    except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+    endpoint, models = await fetch_llm_models(
+        provider="app-agent",
+        base_url=settings.baseUrl,
+        api_key=settings.apiKey,
+    )
+    return {"provider": "app-agent", "endpoint": endpoint, "models": models}
 
 
 @router.get("/image-providers")

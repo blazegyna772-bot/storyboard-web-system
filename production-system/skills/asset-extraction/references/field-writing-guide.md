@@ -30,7 +30,6 @@
 
 - `source_type` 写 `explicit`、`certain_inference` 或 `art_design`；
 - `source_ref` 写项目内剧本、正式分析或美术方案路径；
-- 剧本来源尽量填写集和场；
 - `note` 写简短事实或补足内容，不写长篇解释。
 
 同一描述混合三种来源时拆成多条来源，不要把美术设计包装成原文。

@@ -165,7 +165,7 @@ class LlmSettingsServiceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "内置供应商不能删除"):
             delete_llm_provider("deepseek")
 
-    def test_agent_provider_is_persisted_without_exposing_key(self):
+    def test_agent_provider_is_persisted_and_key_is_available_for_local_settings_ui(self):
         result = save_agent_settings({
             "enabled": True,
             "name": "制作 Agent 线路",
@@ -179,8 +179,8 @@ class LlmSettingsServiceTests(unittest.TestCase):
         self.assertEqual(stored.apiKey, "agent-secret")
         self.assertEqual(stored.baseUrl, "https://agent.example/v1")
         self.assertTrue(result.agent.hasApiKey)
-        self.assertFalse(hasattr(result.agent, "apiKey"))
-        self.assertNotIn("agent-secret", public_settings().model_dump_json())
+        self.assertEqual(result.agent.apiKey, "agent-secret")
+        self.assertIn("agent-secret", public_settings().model_dump_json())
 
     def test_disabling_agent_provider_keeps_saved_credentials_for_reenable(self):
         save_agent_settings({

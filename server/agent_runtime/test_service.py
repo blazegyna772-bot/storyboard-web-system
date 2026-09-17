@@ -205,10 +205,30 @@ class AgentRuntimeTests(unittest.TestCase):
         self.assertIn("首次通读每集一次", prompt)
 
     def test_capabilities_report_project_chat_sessions(self):
-        with patch("server.agent_runtime.service.resolve_codex_executable", return_value="codex"), patch("server.agent_runtime.service.asyncio.create_subprocess_exec", new=mock_version_process):
+        provider_profile = {
+            "providerName": "app-provider",
+            "provider": {"base_url": "https://app.invalid/v1", "env_key": "STORYBOARD_AGENT_API_KEY"},
+            "model": "test-model",
+            "apiKey": "app-secret",
+        }
+        with patch("server.agent_runtime.service.resolve_codex_executable", return_value="codex"), patch(
+            "server.agent_runtime.service.load_host_provider_profile", return_value=provider_profile
+        ), patch("server.agent_runtime.service.asyncio.create_subprocess_exec", new=mock_version_process):
             capabilities = asyncio.run(codex_capabilities())
         self.assertTrue(capabilities["runnable"])
         self.assertTrue(capabilities["interactiveSessions"])
+        self.assertTrue(capabilities["providerConfigured"])
+
+    def test_capabilities_require_app_provider_even_when_codex_exists(self):
+        with patch("server.agent_runtime.service.resolve_codex_executable", return_value="codex"), patch(
+            "server.agent_runtime.service.load_host_provider_profile",
+            side_effect=RuntimeError("尚未配置 App Agent Provider。"),
+        ):
+            capabilities = asyncio.run(codex_capabilities())
+        self.assertTrue(capabilities["codexFound"])
+        self.assertFalse(capabilities["runnable"])
+        self.assertFalse(capabilities["providerConfigured"])
+        self.assertIn("App Agent Provider", capabilities["blockedReason"])
 
     def test_chat_session_persists_messages_and_read_only_rules(self):
         with TemporaryDirectory() as temporary:
@@ -654,7 +674,7 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertEqual(session["stage"], "series-screenplay")
             self.assertEqual(session["title"], "剧本分析讨论")
 
-    def test_agent_environment_uses_minimal_codex_home_and_only_provider_key(self):
+    def test_agent_environment_uses_app_provider_and_ignores_host_config(self):
         with TemporaryDirectory() as temporary:
             host_codex_home = Path(temporary) / "host-codex"
             host_codex_home.mkdir()
@@ -684,6 +704,10 @@ class AgentRuntimeTests(unittest.TestCase):
                     "HOME": str(Path.home()),
                     "USERPROFILE": str(Path.home()),
                     "TEST_PROVIDER_KEY": "provider-secret",
+                    "STORYBOARD_AGENT_API_KEY": "app-secret",
+                    "STORYBOARD_AGENT_BASE_URL": "https://app.invalid/v1",
+                    "STORYBOARD_AGENT_MODEL": "app-model",
+                    "STORYBOARD_AGENT_PROVIDER_NAME": "app-provider",
                     "UNRELATED_PRIVATE_SECRET": "must-not-pass",
                 },
                 clear=True,
@@ -696,11 +720,35 @@ class AgentRuntimeTests(unittest.TestCase):
                 self.assertFalse((isolated_codex_home / "skills").exists())
                 self.assertNotIn("mcp_servers", minimal_config)
                 self.assertNotIn("should_not_copy", minimal_config)
-                self.assertEqual(environment["TEST_PROVIDER_KEY"], "provider-secret")
+                self.assertEqual(environment["STORYBOARD_AGENT_API_KEY"], "app-secret")
+                self.assertNotIn("TEST_PROVIDER_KEY", environment)
                 self.assertNotIn("UNRELATED_PRIVATE_SECRET", environment)
-                self.assertEqual(profile["providerName"], "test-provider")
+                self.assertEqual(profile["providerName"], "app-provider")
+                self.assertIn('base_url = "https://app.invalid/v1"', minimal_config)
+                self.assertNotIn("https://example.invalid/coding", minimal_config)
             finally:
                 shutil.rmtree(isolated_home, ignore_errors=True)
+
+    def test_host_codex_provider_is_never_used_as_app_provider(self):
+        with TemporaryDirectory() as temporary:
+            host_codex_home = Path(temporary) / "host-codex"
+            host_codex_home.mkdir()
+            (host_codex_home / "config.toml").write_text(
+                '\n'.join([
+                    'model_provider = "host-provider"',
+                    '[model_providers.host-provider]',
+                    'base_url = "https://host.invalid/v1"',
+                    'env_key = "HOST_PROVIDER_KEY"',
+                ]) + '\n',
+                encoding="utf-8",
+            )
+            with patch("server.agent_runtime.service.load_stored_agent_provider_profile", return_value=None), patch.dict(
+                os.environ,
+                {"CODEX_HOME": str(host_codex_home), "HOST_PROVIDER_KEY": "host-secret"},
+                clear=True,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "尚未配置 App Agent Provider"):
+                    load_host_provider_profile()
 
     def test_series_context_mcp_is_required_in_isolated_config(self):
         with TemporaryDirectory() as temporary:
@@ -720,7 +768,16 @@ class AgentRuntimeTests(unittest.TestCase):
             )
             context = Path(temporary) / "context"
             context.mkdir()
-            with patch("server.agent_runtime.service.load_stored_agent_provider_profile", return_value=None), patch.dict(os.environ, {"CODEX_HOME": str(host_codex_home), "HOME": str(Path.home()), "USERPROFILE": str(Path.home()), "TEST_PROVIDER_KEY": "provider-secret"}, clear=True):
+            with patch("server.agent_runtime.service.load_stored_agent_provider_profile", return_value=None), patch.dict(os.environ, {
+                "CODEX_HOME": str(host_codex_home),
+                "HOME": str(Path.home()),
+                "USERPROFILE": str(Path.home()),
+                "TEST_PROVIDER_KEY": "provider-secret",
+                "STORYBOARD_AGENT_API_KEY": "app-secret",
+                "STORYBOARD_AGENT_BASE_URL": "https://app.invalid/v1",
+                "STORYBOARD_AGENT_MODEL": "app-model",
+                "STORYBOARD_AGENT_PROVIDER_NAME": "app-provider",
+            }, clear=True):
                 isolated_home, environment, _ = isolated_codex_environment("codex.exe", stage="series-screenplay", context_root=context)
             try:
                 config = (Path(environment["CODEX_HOME"]) / "config.toml").read_text(encoding="utf-8")

@@ -85,6 +85,8 @@ import {
   clearBackendImageLogs,
   createBackendLlmProvider,
   deleteBackendLlmProvider,
+  createBackendAgentProvider,
+  deleteBackendAgentProvider,
   getBackendImageLog,
   getBackendLlmLog,
   getBackendHealth,
@@ -241,7 +243,7 @@ function App() {
   const [backendLlmLogDetail, setBackendLlmLogDetail] = useState<BackendLlmLog | null>(null);
   const [backendImageLogDetail, setBackendImageLogDetail] = useState<BackendImageLog | null>(null);
   const [backendLlmHasApiKey, setBackendLlmHasApiKey] = useState(false);
-  const [agentConfig, setAgentConfig] = useState<AgentProviderConfig>({ enabled: false, name: "App Agent Provider", baseUrl: "", model: "", hasApiKey: false, reasoningEffort: "default", apiKey: "" });
+  const [agentConfig, setAgentConfig] = useState<AgentProviderConfig>({ enabled: false, provider: "deepseek", name: "DeepSeek 官方", baseUrl: "https://api.deepseek.com", model: "deepseek-flash", hasApiKey: false, reasoningEffort: "default", profiles: {}, apiKey: "" });
   const [backendImageHasApiKey, setBackendImageHasApiKey] = useState(false);
   const runningTopTasks = useMemo(
     () => buildRunningTopTasks({
@@ -1098,7 +1100,7 @@ function App() {
       setBackendImageLogs(imageLogs.logs);
       setBackendImageTasks(imageTasks.tasks);
       setBackendLlmHasApiKey(settings.llm.hasApiKey);
-      setAgentConfig((current) => ({ ...settings.agent, apiKey: current.apiKey }));
+      setAgentConfig({ ...settings.agent });
       setBackendImageHasApiKey(settings.image.hasApiKey);
       setLlmConfig((current) =>
         normalizeLlmConfig({
@@ -1143,13 +1145,25 @@ function App() {
     const apiKey = config.apiKey === "******" ? "" : config.apiKey;
     try {
       const settings = await saveBackendAgentSettings({ ...config, apiKey });
-      setAgentConfig({ ...settings.agent, apiKey: "" });
+        setAgentConfig({ ...settings.agent });
       appendLog("agent-config", "success", "Codex CLI Provider 已保存", `${settings.agent.name} / ${settings.agent.model}`);
       void refreshBackendStatus();
     } catch (error) {
       appendLog("agent-config", "error", "Codex CLI Provider 保存失败", error instanceof Error ? error.message : "未知错误");
       throw error;
     }
+  }
+
+  async function createAgentProvider() {
+    const result = await createBackendAgentProvider({ name: "新 Agent Provider" });
+    setAgentConfig({ ...result.settings.agent });
+    void refreshBackendStatus();
+  }
+
+  async function deleteAgentProvider(providerId: string) {
+    const result = await deleteBackendAgentProvider(providerId);
+    setAgentConfig({ ...result.settings.agent });
+    void refreshBackendStatus();
   }
 
   async function createLlmProvider() {
@@ -1476,6 +1490,8 @@ function App() {
               onGeneralConfigChange={updateGeneralConfig}
               onLlmConfigChange={updateLlmConfig}
               onAgentConfigChange={updateAgentConfig}
+              onCreateAgentProvider={createAgentProvider}
+              onDeleteAgentProvider={deleteAgentProvider}
               onCreateLlmProvider={() => createLlmProvider()}
               onDeleteLlmProvider={(providerId) => deleteLlmProvider(providerId)}
               onImageConfigChange={updateImageConfig}

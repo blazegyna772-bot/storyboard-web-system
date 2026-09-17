@@ -643,7 +643,7 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
   </> : undefined;
   if (analysisWorkbench) {
     const running = selectedRun?.stage === stage && ["queued", "running"].includes(selectedRun.status);
-    const failed = selectedRun?.stage === stage && ["execution_failed", "failed"].includes(selectedRun.status);
+    const failed = selectedRun?.stage === stage && (["execution_failed", "failed"].includes(selectedRun.status) || selectedRun.validation?.status === "failed");
     const refreshToken = `${stageState?.confirmedAt ?? ""}:${selectedRun?.runId ?? ""}:${selectedRun?.reviewStatus ?? ""}`;
     return <div className="series-analysis-agent-stage">
       {running && <div className="series-analysis-run-strip"><LoaderCircle className="spin" size={15} /><span><strong>正在执行分析</strong><small>完成并通过校验后更新正式结果</small></span><button onClick={() => selectedRun && onCancel(selectedRun)} disabled={isWorking}><Square size={13} />停止</button></div>}
@@ -692,8 +692,8 @@ function AgentStage({ stage, projectId, pipeline, capabilities, runs, selectedRu
           <header><strong>运行记录</strong><span>{runs.length}</span></header>
           {runs.map((run) => (
             <button key={run.runId} className={selectedRun?.runId === run.runId ? "active" : ""} onClick={() => onSelect(run)}>
-              <span className={`run-dot ${run.status}`} />
-              <div><strong>{runStatusLabel(run.status)}</strong><small>{runModeLabel(run)} · {formatTime(run.createdAt)}</small></div>
+              <span className={`run-dot ${runStatusClass(run)}`} />
+              <div><strong>{runStatusLabel(run)}</strong><small>{runModeLabel(run)} · {formatTime(run.createdAt)}</small></div>
               {run.reviewStatus === "confirmed" && <CheckCircle2 size={15} />}
             </button>
           ))}
@@ -847,7 +847,7 @@ function OverviewStage({ pipeline, analysis, runs, hasVisualStandard, onSelectSt
   return (
     <div className="series-overview-page">
       <header className="series-overview-heading">
-        <div><span>全集生产总览</span><h3>{pipeline?.complete ? "全集产物已准备，可以进入单集生产" : hasScript ? `当前应处理：${nextDescriptor.label}` : "当前应处理：导入剧本"}</h3><p>{attentionStages.length ? `${attentionStages.length} 个阶段需要决定或处理异常` : runningCount ? `${runningCount} 项任务正在后台运行` : `${confirmedBusinessCount(pipeline, hasVisualStandard)} / 4 个业务阶段已完成`}{latestRun && latestRunStage ? ` · 最近：${latestRunStage.label} ${runStatusLabel(latestRun.status)}，${formatTime(latestRun.finishedAt || latestRun.startedAt || latestRun.createdAt)}` : ""}</p></div>
+        <div><span>全集生产总览</span><h3>{pipeline?.complete ? "全集产物已准备，可以进入单集生产" : hasScript ? `当前应处理：${nextDescriptor.label}` : "当前应处理：导入剧本"}</h3><p>{attentionStages.length ? `${attentionStages.length} 个阶段需要决定或处理异常` : runningCount ? `${runningCount} 项任务正在后台运行` : `${confirmedBusinessCount(pipeline, hasVisualStandard)} / 4 个业务阶段已完成`}{latestRun && latestRunStage ? ` · 最近：${latestRunStage.label} ${runStatusLabel(latestRun)}，${formatTime(latestRun.finishedAt || latestRun.startedAt || latestRun.createdAt)}` : ""}</p></div>
         <button className="primary-button" onClick={hasScript ? () => onSelectStage(nextStage) : onManageScript}>{pipeline?.complete ? "查看全集场记" : hasScript ? `进入${nextDescriptor.label}` : "导入剧本"}<ChevronRight size={16} /></button>
       </header>
 
@@ -904,10 +904,11 @@ function CandidateReviewSections({ run, expanded, onToggle }: { run: AgentRunRec
     : [];
   const priorConflicts = Array.isArray(run.candidateOutput?.conflicts_with_prior) ? run.candidateOutput.conflicts_with_prior : [];
   const decisions = [...conflicts, ...priorConflicts];
-  const hasAttention = decisions.length > 0 || run.validation?.status === "failed";
+  const validationFailed = run.validation?.status === "failed";
+  const hasAttention = decisions.length > 0 || validationFailed;
   return <div className="candidate-review-sections">
     <section className={`candidate-attention-summary ${hasAttention ? "has-items" : "clear"}`}>
-      <header><div>{hasAttention ? <TriangleAlert size={17} /> : <CheckCircle2 size={17} />}<span><strong>{hasAttention ? "需要决定" : run.reviewStatus === "confirmed" ? "已自动完成" : "运行已结束"}</strong><small>{hasAttention ? `${decisions.length} 项会影响正式结果的问题` : reviewStatusText(run)}</small></span></div></header>
+      <header><div>{hasAttention ? <TriangleAlert size={17} /> : <CheckCircle2 size={17} />}<span><strong>{validationFailed ? "审查不通过" : hasAttention ? "需要决定" : run.reviewStatus === "confirmed" ? "已自动完成" : "运行已结束"}</strong><small>{validationFailed ? "正式结果未更新，请重新执行" : hasAttention ? `${decisions.length} 项会影响正式结果的问题` : reviewStatusText(run)}</small></span></div></header>
       {decisions.length > 0 && <div>{decisions.slice(0, 4).map((item, index) => <p key={`conflict-${index}`}>{typeof item === "string" ? item : String((item as Record<string, unknown>).finding || (item as Record<string, unknown>).description || (item as Record<string, unknown>).scope || `问题 ${index + 1}`)}</p>)}</div>}
     </section>
     <section className={`candidate-full-data ${expanded ? "expanded" : ""}`}>
@@ -1043,8 +1044,13 @@ function statusLabel(status: SeriesStageStatus) {
   return { not_ready: "未就绪", ready: "可运行", running: "运行中", awaiting_review: "需要决定", confirmed: "已完成", failed: "运行失败", stale: "需更新" }[status];
 }
 
-function runStatusLabel(status: AgentRunRecord["status"]) {
-  return { queued: "等待执行", running: "正在分析", completed: "分析完成", execution_failed: "执行失败", cancelled: "已取消" }[status];
+function runStatusLabel(run: AgentRunRecord) {
+  if (run.validation?.status === "failed") return "审查不通过";
+  return { queued: "等待执行", running: "正在分析", completed: run.reviewStatus === "confirmed" ? "分析完成" : "候选待审查", execution_failed: "执行失败", cancelled: "已取消" }[run.status];
+}
+
+function runStatusClass(run: AgentRunRecord) {
+  return run.validation?.status === "failed" ? "failed" : run.status;
 }
 
 function runModeLabel(run: AgentRunRecord) {

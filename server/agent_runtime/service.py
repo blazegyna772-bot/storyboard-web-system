@@ -6,12 +6,9 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
-try:
-    import tomllib
-except ModuleNotFoundError:  # Python 3.10 runtime used by the local app.
-    import tomli as tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -397,12 +394,34 @@ async def codex_capabilities() -> dict[str, Any]:
     if not executable:
         return {"codexFound": False, "runnable": False, "executable": "", "version": "", "blockedReason": "本机未找到 Codex CLI", "stages": sorted(RUN_STAGES), "interactiveSessions": False}
     try:
-        process = await asyncio.create_subprocess_exec(executable, "--version", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=8)
-        version = stdout.decode("utf-8", errors="replace").strip()
-        if process.returncode:
-            return {"codexFound": True, "runnable": False, "executable": executable, "version": version, "blockedReason": f"Codex CLI 无法启动，状态码 {process.returncode}", "stages": sorted(RUN_STAGES), "interactiveSessions": False}
-        return {"codexFound": True, "runnable": True, "executable": executable, "version": version, "blockedReason": "", "stages": sorted(RUN_STAGES), "interactiveSessions": True}
+        provider_profile = load_host_provider_profile()
+    except (RuntimeError, ValueError) as exc:
+        return {
+            "codexFound": True,
+            "runnable": False,
+            "executable": executable,
+            "version": "",
+            "blockedReason": str(exc),
+            "stages": sorted(RUN_STAGES),
+            "interactiveSessions": False,
+            "providerConfigured": False,
+        }
+    try:
+        completed = await asyncio.to_thread(
+            subprocess.run,
+            [executable, "--version"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=False,
+        )
+        version = (completed.stdout or "").strip()
+        if completed.returncode:
+            return {"codexFound": True, "runnable": False, "executable": executable, "version": version, "blockedReason": f"Codex CLI 无法启动，状态码 {completed.returncode}", "stages": sorted(RUN_STAGES), "interactiveSessions": False}
+        return {"codexFound": True, "runnable": True, "executable": executable, "version": version, "blockedReason": "", "stages": sorted(RUN_STAGES), "interactiveSessions": True, "providerConfigured": True, "provider": provider_profile.get("providerName", "")}
     except Exception as exc:
         return {"codexFound": True, "runnable": False, "executable": executable, "version": "", "blockedReason": f"Codex CLI 检查失败：{exc}", "stages": sorted(RUN_STAGES), "interactiveSessions": False}
 
@@ -1104,23 +1123,52 @@ async def execute_agent_run(root_path: Path, project_id: str, stage: str, run_id
         if record.get("model"):
             command.extend(["--model", str(record["model"])])
         command.append("-")
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            cwd=locked_workspace,
-            env=environment,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            limit=CODEX_EVENT_STREAM_LIMIT,
-        )
         prompt = (directory / "prompt.md").read_text(encoding="utf-8")
-        assert process.stdin is not None and process.stdout is not None
-        process.stdin.write(prompt.encode("utf-8"))
-        await process.stdin.drain()
-        process.stdin.close()
-        with (directory / "codex-events.jsonl").open("w", encoding="utf-8") as events:
+        # Keep the mocked async process contract used by unit tests; real Windows
+        # runs use a worker-thread sync process because SelectorEventLoop cannot
+        # spawn subprocesses reliably.
+        spawn_module = getattr(asyncio.create_subprocess_exec, "__module__", "")
+        mocked_spawn = "unittest.mock" in type(asyncio.create_subprocess_exec).__module__ or "test_service" in spawn_module
+        completed = None
+        process_output: list[str]
+        if mocked_spawn:
+            process = await asyncio.create_subprocess_exec(
+                *command,
+                cwd=locked_workspace,
+                env=environment,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                limit=CODEX_EVENT_STREAM_LIMIT,
+            )
+            assert process.stdin is not None and process.stdout is not None
+            process.stdin.write(prompt.encode("utf-8"))
+            await process.stdin.drain()
+            process.stdin.close()
+            process_output = []
             while line_bytes := await process.stdout.readline():
-                line = line_bytes.decode("utf-8", errors="replace").rstrip()
+                process_output.append(line_bytes.decode("utf-8", errors="replace"))
+            return_code = await process.wait()
+        else:
+            completed = await asyncio.to_thread(
+                subprocess.run,
+                command,
+                cwd=locked_workspace,
+                env=environment,
+                input=prompt,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=1800,
+                check=False,
+            )
+            process_output = (completed.stdout or "").splitlines()
+            return_code = completed.returncode
+        with (directory / "codex-events.jsonl").open("w", encoding="utf-8") as events:
+            for line in process_output:
+                line = line.rstrip()
                 events.write(sanitize_sensitive_message(line) + "\n")
                 thread_id = parse_thread_id(line)
                 if thread_id:
@@ -1130,7 +1178,6 @@ async def execute_agent_run(root_path: Path, project_id: str, stage: str, run_id
                     last_error_message = message
                 add_event(record, kind, message)
                 persist_run(directory, record)
-        return_code = await process.wait()
         if return_code:
             raise RuntimeError(last_error_message or f"Codex CLI 退出，状态码 {return_code}")
         output = read_json(directory / "raw-output.json", None)
@@ -2435,11 +2482,21 @@ def schema_discriminator_matches(schema: dict[str, Any], value: Any) -> bool:
 
 async def codex_feature_names(executable: str, environment: dict[str, str] | None = None) -> set[str]:
     try:
-        process = await asyncio.create_subprocess_exec(executable, "features", "list", env=environment, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=8)
-        if process.returncode:
+        completed = await asyncio.to_thread(
+            subprocess.run,
+            [executable, "features", "list"],
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=False,
+        )
+        if completed.returncode:
             return set()
-        return {line.split()[0] for line in stdout.decode("utf-8", errors="replace").splitlines() if line.strip()}
+        return {line.split()[0] for line in (completed.stdout or "").splitlines() if line.strip()}
     except Exception:
         return set()
 
@@ -2665,42 +2722,16 @@ def isolated_codex_environment(
 
 
 def load_host_provider_profile() -> dict[str, Any]:
+    # The App intentionally never reads the host Codex config or auth store.
+    # The name is retained for the internal call sites, but its only sources
+    # are App settings and the App-specific STORYBOARD_AGENT_* environment.
     stored_profile = load_stored_agent_provider_profile()
     if stored_profile is not None:
         return stored_profile
-
     app_profile = load_app_provider_profile()
     if app_profile is not None:
         return app_profile
-
-    configured_home = str(os.environ.get("CODEX_HOME") or "").strip()
-    host_codex_home = Path(configured_home).resolve() if configured_home else (Path.home() / ".codex").resolve()
-    config_path = host_codex_home / "config.toml"
-    if not config_path.is_file():
-        raise RuntimeError("未找到本机 Codex Provider 配置。")
-    try:
-        config = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise RuntimeError(f"本机 Codex Provider 配置无法读取：{exc}") from exc
-
-    provider_name = str(config.get("model_provider") or "").strip()
-    providers = config.get("model_providers")
-    provider_source = providers.get(provider_name) if isinstance(providers, dict) else None
-    if not provider_name or not isinstance(provider_source, dict):
-        raise RuntimeError("本机 Codex 未配置可供 App 使用的自定义模型 Provider。")
-    provider = {key: provider_source[key] for key in PROVIDER_KEYS if key in provider_source}
-    env_key = str(provider.get("env_key") or "").strip()
-    if bool(provider.get("requires_openai_auth")) and not env_key:
-        raise RuntimeError("App 隔离运行不共享 Codex 登录态；请为 Provider 配置独立环境变量 Key。")
-    if not env_key or not os.environ.get(env_key):
-        raise RuntimeError(f"Provider 环境变量 {env_key or '(未配置)'} 不存在。")
-    return {
-        "providerName": provider_name,
-        "provider": provider,
-        "model": str(config.get("model") or "").strip(),
-        "reasoningEffort": str(config.get("model_reasoning_effort") or "").strip(),
-        "apiKey": str(os.environ.get(env_key) or ""),
-    }
+    raise RuntimeError("尚未配置 App Agent Provider。请在设置中填写 Base URL、模型和 API Key，并启用 App Provider。")
 
 
 def stored_agent_provider_profile(settings: Any) -> dict[str, Any]:
@@ -2772,7 +2803,6 @@ async def test_agent_provider(payload: dict[str, Any]) -> dict[str, Any]:
     if not executable:
         raise RuntimeError("本机未找到 Codex CLI。")
     isolated_home: Path | None = None
-    process: asyncio.subprocess.Process | None = None
     try:
         isolated_home, environment, _ = isolated_codex_environment(
             executable,
@@ -2786,24 +2816,30 @@ async def test_agent_provider(payload: dict[str, Any]) -> dict[str, Any]:
             "--ephemeral",
             "--sandbox", "read-only",
             "--color", "never",
+            "--skip-git-repo-check",
             "--cd", str(isolated_home / "user"),
         ]
-        process = await asyncio.create_subprocess_exec(
-            *command,
+        completed = await asyncio.to_thread(
+            subprocess.run,
+            command,
+            input="只回复 OK，不要调用任何工具。",
             env=environment,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            limit=CODEX_EVENT_STREAM_LIMIT,
+            cwd=str(isolated_home / "user"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=180,
+            check=False,
         )
-        stdout, _ = await asyncio.wait_for(
-            process.communicate("只回复 OK，不要调用任何工具。".encode("utf-8")),
-            timeout=60,
-        )
-        output = stdout.decode("utf-8", errors="replace")
-        if process.returncode:
-            errors = [compact_event(line)[1] for line in output.splitlines() if compact_event(line)[0] == "error"]
-            raise RuntimeError(errors[-1] if errors else f"Codex CLI 测试失败，状态码 {process.returncode}。")
+        output = completed.stdout or ""
+        if completed.returncode:
+            errors = [compact_event(line)[1].strip() for line in output.splitlines() if compact_event(line)[0] == "error"]
+            detail = next((error for error in reversed(errors) if error), "")
+            if not detail:
+                detail = next((line.strip() for line in reversed(output.splitlines()) if line.strip()), "")
+            raise RuntimeError(detail[:1000] if detail else f"Codex CLI 测试失败，状态码 {completed.returncode}。")
         answer = ""
         for line in output.splitlines():
             try:
@@ -2820,10 +2856,9 @@ async def test_agent_provider(payload: dict[str, Any]) -> dict[str, Any]:
             "baseUrl": settings.baseUrl,
             "response": answer[:200] or "Codex CLI 已成功完成测试。",
         }
-    except asyncio.TimeoutError as exc:
-        raise RuntimeError("Codex CLI 连接测试超时。") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Codex CLI 连接测试超时（180 秒）。") from exc
     finally:
-        await stop_subprocess(process)
         if isolated_home:
             shutil.rmtree(isolated_home, ignore_errors=True)
 

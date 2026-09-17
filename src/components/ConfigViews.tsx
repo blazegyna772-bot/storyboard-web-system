@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ClipboardList, Edit3, Eye, FolderOpen, HardDrive, Image, Layers3, Play, Plus, RefreshCcw, Save, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { ImageApiHealthPanel, RunHealthPanel } from "./HealthPanels";
 import { getBackendPromptDescription, getBackendPromptTitle } from "../lib/promptStageCopy";
-import { getBackendImageApiKey, getBackendLlmApiKey, listBackendLlmModels, testBackendAgentSettings, testBackendLlmSettings, type AgentProviderConfig, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type LlmProviderCatalog } from "../lib/backendStatusApi";
+import { getBackendImageApiKey, getBackendLlmApiKey, listBackendAgentModels, listBackendLlmModels, testBackendAgentSettings, testBackendLlmSettings, type AgentProviderConfig, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type LlmProviderCatalog } from "../lib/backendStatusApi";
 import { normalizeImageConfig } from "../lib/imageConfig";
 import { normalizeLlmConfig } from "../lib/llmConfig";
 import type { ImageGenerationConfig, LlmExecutorConfig } from "../lib/providerConfig";
@@ -242,6 +242,8 @@ export function PipelineConfigView({
   onGeneralConfigChange,
   onLlmConfigChange,
   onAgentConfigChange,
+  onCreateAgentProvider,
+  onDeleteAgentProvider,
   onCreateLlmProvider,
   onDeleteLlmProvider,
   onImageConfigChange,
@@ -276,6 +278,8 @@ export function PipelineConfigView({
   onGeneralConfigChange: (config: BackendSettings["general"]) => void;
   onLlmConfigChange: (config: LlmExecutorConfig) => Promise<void>;
   onAgentConfigChange: (config: AgentProviderConfig) => Promise<void>;
+  onCreateAgentProvider: () => Promise<void>;
+  onDeleteAgentProvider: (providerId: string) => Promise<void>;
   onCreateLlmProvider: () => Promise<void>;
   onDeleteLlmProvider: (providerId: string) => Promise<void>;
   onImageConfigChange: (config: ImageGenerationConfig) => void;
@@ -375,7 +379,7 @@ export function PipelineConfigView({
 
       {activeConfigTab === "agent" && (
         <section className="settings-layout" role="tabpanel">
-          <AgentProviderConfigForm config={agentConfig} onChange={onAgentConfigChange} />
+          <AgentProviderConfigForm config={agentConfig} onChange={onAgentConfigChange} onCreateProvider={onCreateAgentProvider} onDeleteProvider={onDeleteAgentProvider} />
         </section>
       )}
 
@@ -1290,24 +1294,37 @@ function LlmConfigForm({
 function AgentProviderConfigForm({
   config,
   onChange,
+  onCreateProvider,
+  onDeleteProvider,
 }: {
   config: AgentProviderConfig;
   onChange: (config: AgentProviderConfig) => Promise<void>;
+  onCreateProvider: () => Promise<void>;
+  onDeleteProvider: (providerId: string) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<AgentProviderConfig>(config);
   const [message, setMessage] = useState("");
   const [isKeyVisible, setIsKeyVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [remoteModels, setRemoteModels] = useState<string[]>([]);
+  const profiles = Object.entries(draft.profiles ?? {});
 
   useEffect(() => {
-    setDraft({ ...config, apiKey: "" });
+    setDraft({ ...config });
     setIsKeyVisible(false);
   }, [config]);
 
   function update(next: Partial<AgentProviderConfig>) {
     setDraft((current) => ({ ...current, ...next }));
     setMessage("");
+  }
+
+  async function selectProvider(providerId: string) {
+    const profile = draft.profiles?.[providerId];
+    if (!profile) return;
+    await onChange({ ...draft, provider: providerId, ...profile, apiKey: profile.apiKey, profiles: draft.profiles });
   }
 
   async function saveConfig() {
@@ -1343,14 +1360,35 @@ function AgentProviderConfigForm({
     setIsKeyVisible((current) => !current);
   }
 
+  async function loadModels() {
+    setIsLoadingModels(true);
+    setMessage("正在读取 Provider 模型列表……");
+    try {
+      const result = await listBackendAgentModels({ ...draft, enabled: true });
+      setRemoteModels(result.models);
+      setMessage(result.models.length ? `已读取 ${result.models.length} 个模型，请选择或回填。` : "接口未返回模型列表，请手动填写 Model。");
+    } catch (error) {
+      setMessage(error instanceof Error ? `读取模型失败：${error.message}` : "读取模型失败");
+    } finally {
+      setIsLoadingModels(false);
+    }
+  }
+
   return (
     <article className="panel config-editor-panel">
       <div className="panel-title">
         <Terminal size={18} />
         <span>Codex CLI Provider</span>
-        <strong>{draft.enabled ? (draft.hasApiKey || draft.apiKey?.trim() ? "已启用" : "缺少 Key") : "使用本机配置"}</strong>
+        <strong>{draft.enabled ? (draft.hasApiKey || draft.apiKey?.trim() ? "已启用" : "缺少 Key") : "未启用"}</strong>
       </div>
-      <p className="config-description">全集 Agent 运行会在隔离的 Codex 环境中使用这里的 Responses Provider。关闭时回退到本机 Codex Provider。</p>
+      <div className="provider-select-row">
+        <select value={draft.provider} onChange={(event) => void selectProvider(event.target.value)} aria-label="激活 Agent Provider">
+          {profiles.map(([id, profile]) => <option value={id} key={id}>{profile.name}{profile.builtin ? "（官方）" : ""}</option>)}
+        </select>
+        <button type="button" title="新增 Provider" onClick={() => void onCreateProvider()}>+</button>
+        <button type="button" title="删除当前自定义 Provider" disabled={draft.profiles?.[draft.provider]?.builtin} onClick={() => void onDeleteProvider(draft.provider)}>−</button>
+      </div>
+      <p className="config-description">全集 Agent 只使用这里保存的 App Provider，并在隔离的 Codex 环境中运行。不会读取本机 Codex 的登录态、Provider 或配置；未启用时不能运行全集 Agent。</p>
       <div className="llm-config-form">
         <label className="checkbox-line wide-field">
           <input type="checkbox" checked={draft.enabled} onChange={(event) => update({ enabled: event.target.checked })} />
@@ -1362,7 +1400,12 @@ function AgentProviderConfigForm({
         </label>
         <label>
           Model
-          <input value={draft.model} onChange={(event) => update({ model: event.target.value })} placeholder="例如：gpt-5.6-terra" />
+          <div className="model-input-row">
+            <input list="agent-model-options" value={draft.model} onChange={(event) => update({ model: event.target.value })} placeholder="例如：gpt-5.6-terra" />
+            <button type="button" onClick={() => void loadModels()} disabled={isLoadingModels || isSaving || isTesting}>{isLoadingModels ? "读取中" : "拉取模型"}</button>
+          </div>
+          <datalist id="agent-model-options">{remoteModels.map((model) => <option value={model} key={model} />)}</datalist>
+          {remoteModels.length > 0 && <select aria-label="Provider 模型列表" value="" onChange={(event) => event.target.value && update({ model: event.target.value })}><option value="">选择已拉取模型</option>{remoteModels.map((model) => <option value={model} key={model}>{model}</option>)}</select>}
         </label>
         <label className="wide-field">
           Base URL
@@ -1375,7 +1418,7 @@ function AgentProviderConfigForm({
             <input type={isKeyVisible ? "text" : "password"} value={draft.apiKey ?? ""} onChange={(event) => update({ apiKey: event.target.value })} placeholder={draft.hasApiKey ? "已保存，留空不修改" : "保存到本机后端设置"} />
             <button type="button" title={isKeyVisible ? "隐藏本次输入" : "显示本次输入"} onClick={() => void toggleKeyVisible()}><Eye size={16} /></button>
           </div>
-          <small className={draft.hasApiKey ? "field-status success" : "field-status warning"}>{draft.hasApiKey ? "Key 已保存到本机；不会返回到页面或写入项目文件。" : "尚未保存 API Key。"}</small>
+          <small className={draft.hasApiKey ? "field-status success" : "field-status warning"}>{draft.hasApiKey ? "Key 已保存到本机设置。" : "尚未保存 API Key。"}</small>
         </label>
         <label>
           思考强度
@@ -1389,7 +1432,7 @@ function AgentProviderConfigForm({
           </select>
         </label>
       </div>
-      <div className="provider-model-note"><span>协议：OpenAI Responses</span><span>运行方式：隔离 Codex CLI</span><span>{draft.enabled ? "全集 Agent 将优先使用 App 配置" : "当前回退到本机 Provider"}</span></div>
+      <div className="provider-model-note"><span>协议：OpenAI Responses</span><span>运行方式：隔离 Codex CLI</span><span>{draft.enabled ? "全集 Agent 使用 App 配置" : "请启用并测试 App Provider 后再运行"}</span></div>
       <div className="config-actions">
         <button className="primary-button" onClick={() => void saveConfig()} disabled={isSaving || isTesting}><Save size={16} />保存配置</button>
         <button onClick={() => void testConfig()} disabled={isSaving || isTesting}><Play size={16} />{isTesting ? "测试中" : "测试 Codex CLI"}</button>

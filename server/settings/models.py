@@ -67,21 +67,36 @@ class GeneralSettings(BaseModel):
 
 class AgentProviderSettings(BaseModel):
     enabled: bool = False
+    provider: str = "deepseek"
+    name: str = "App Agent Provider"
+    baseUrl: str = ""
+    model: str = "deepseek-flash"
+    apiKey: str = ""
+    hasApiKey: bool = False
+    reasoningEffort: str = "default"
+    profiles: dict[str, "AgentProviderProfile"] = Field(default_factory=dict)
+
+
+class AgentProviderProfile(BaseModel):
+    name: str = ""
+    baseUrl: str = ""
+    model: str = ""
+    apiKey: str = ""
+    enabled: bool = False
+    builtin: bool = False
+    reasoningEffort: str = "default"
+
+
+class AgentProviderSettingsPublic(BaseModel):
+    enabled: bool = False
+    provider: str = "deepseek"
     name: str = "App Agent Provider"
     baseUrl: str = ""
     model: str = ""
     apiKey: str = ""
     hasApiKey: bool = False
     reasoningEffort: str = "default"
-
-
-class AgentProviderSettingsPublic(BaseModel):
-    enabled: bool = False
-    name: str = "App Agent Provider"
-    baseUrl: str = ""
-    model: str = ""
-    hasApiKey: bool = False
-    reasoningEffort: str = "default"
+    profiles: dict[str, AgentProviderProfile] = Field(default_factory=dict)
 
 
 class AppSettings(BaseModel):
