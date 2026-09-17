@@ -38,6 +38,8 @@ export interface SeriesAssetCatalog {
   projectId: string;
   revision: number;
   updatedAt: string;
+  sourceHistory: Array<{ episode_ids?: string[]; screenplay_files?: string[]; applied_candidate_ref?: string }>;
+  confirmation: { status?: string; confirmed_by?: string; confirmed_at?: string };
   assets: Record<AssetKind, SeriesAssetItem[]>;
   counts: Record<AssetKind, { assets: number; versions: number }>;
 }
@@ -50,5 +52,19 @@ export function saveSeriesAssetCatalog(projectId: string, catalog: SeriesAssetCa
   return backendRequest<SeriesAssetCatalog>(`/api/projects/${encodeURIComponent(projectId)}/assets/series-catalog`, {
     method: "PUT",
     body: JSON.stringify({ revision: catalog.revision, assets: catalog.assets, changeNote }),
+  });
+}
+
+export function deleteSeriesAssetCatalogItem(projectId: string, catalog: SeriesAssetCatalog, kind: AssetKind, assetId: string, versionId = "") {
+  return backendRequest<SeriesAssetCatalog>(`/api/projects/${encodeURIComponent(projectId)}/assets/series-catalog/delete`, {
+    method: "POST",
+    body: JSON.stringify({ revision: catalog.revision, kind, assetId, versionId }),
+  });
+}
+
+export function uploadSeriesAssetCatalogImage(projectId: string, catalog: SeriesAssetCatalog, kind: AssetKind, assetId: string, versionId: string, filename: string, dataUrl: string) {
+  return backendRequest<SeriesAssetCatalog>(`/api/projects/${encodeURIComponent(projectId)}/assets/series-catalog/images`, {
+    method: "POST",
+    body: JSON.stringify({ revision: catalog.revision, kind, assetId, versionId, filename, dataUrl }),
   });
 }

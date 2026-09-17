@@ -286,3 +286,13 @@ episode_assets/EPxx    确定性编译的本集资产快照
 - 人工指定允许显式选择空资产集合，不得把“空集合”错误解释为恢复自动匹配；因此 panel 保存 `assetRefMode=auto|manual`。
 - 同一资产的多个版本必须独立匹配，不能只按资产名称或 `assetId` 把所有版本一起带入提示词。
 - 上游本集上下文或本集资产快照摘要变化后，正式 panel 标记过期；重编译保留稳定 panel 的媒体历史、备注和人工资产绑定，但清空依赖旧上下文的故事板及图/视频提示词，等待重新推理。
+
+## D-025 Codex CLI 使用独立的 App Agent Provider
+
+全集 Agent 不再要求用户预先修改本机 Codex Provider。设置页提供独立的 Agent API 配置，保存名称、Responses Base URL、模型、思考强度和 API Key。
+
+- 普通文本 API 继续服务单次 LLM 工作流，可使用 Chat Completions 或 Responses；不能直接当作 Codex CLI Provider。
+- Codex CLI 当前只使用 Responses 协议，Key 不写入生成的 `config.toml`，只在启动隔离进程时通过环境变量注入。
+- 运行时优先读取 App Agent Provider；未启用时依次兼容旧环境变量配置和本机 Codex 自定义 Provider。
+- 前端公开设置只返回 `hasApiKey`，不提供读取已保存 Agent Key 的接口；留空保存表示保留原 Key。
+- “测试 Codex CLI”使用当前表单配置启动一次隔离的只读最小请求，验证的是实际 CLI 链路。

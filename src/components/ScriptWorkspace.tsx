@@ -12,12 +12,14 @@ import {
   Save,
   Settings2,
   SkipForward,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
 import {
   defaultEpisodeSplitRules,
   countEpisodeTemplateMatches,
+  ensureEpisodeHeading,
   episodeTemplateToPattern,
   formatEpisodeSplitPreview,
   normalizeEpisodeSplitRules,
@@ -180,10 +182,10 @@ export function ScriptWorkspace({
   onPendingDecisionChange: (pending: boolean) => void;
   onOpenRuleConfig: () => void;
   onEpisodeSplitRulesChange: (rules: EpisodeSplitRule[]) => void;
-  onConfirmSplitScript: (nextScript: string) => Promise<void>;
+  onConfirmSplitScript: (nextScript: string, updateMode: "replace" | "incremental") => Promise<void>;
 }) {
   const storageSuffix = projectId || "local";
-  const [stage, setStage] = useState<ScriptStage>(() => loadStage(storageSuffix));
+  const [stage, setStage] = useState<ScriptStage>("quality");
   const [episodeImportMode, setEpisodeImportMode] = useState<"append" | "replace" | "batch">("append");
   const [episodeNumberDraft, setEpisodeNumberDraft] = useState(1);
   const [splitSource, setSplitSource] = useState(script);
@@ -196,12 +198,15 @@ export function ScriptWorkspace({
   const [isLoadingFormatCheck, setIsLoadingFormatCheck] = useState(false);
   const [isSavingFormatDraft, setIsSavingFormatDraft] = useState(false);
   const [isConfirmingSplit, setIsConfirmingSplit] = useState(false);
+  const [isAppendingEpisodes, setIsAppendingEpisodes] = useState(false);
+  const [isSplitConfirmOpen, setIsSplitConfirmOpen] = useState(false);
+  const [isImportedSplitPending, setIsImportedSplitPending] = useState(false);
   const [formatCheckError, setFormatCheckError] = useState("");
   const splitPreview = useMemo(() => splitScriptIntoEpisodes(splitSource, episodeSplitRules), [splitSource, episodeSplitRules]);
   const activeSplitEpisode = splitPreview.episodes[selectedSplitIndex] ?? splitPreview.episodes[0];
 
   useEffect(() => {
-    setStage(loadStage(storageSuffix));
+    setStage("quality");
     setSplitSource(script);
     setSplitFileName(script ? "当前项目剧本" : "");
     setFormatCheckResult(null);
@@ -211,15 +216,11 @@ export function ScriptWorkspace({
     void onLoadScriptCheck()
       .then((result) => {
         applyFormatResult(result);
-        if (!result) setStage("split");
+        setStage("quality");
       })
       .catch((error) => setFormatCheckError(error instanceof Error ? error.message : "读取校检稿失败。"))
       .finally(() => setIsLoadingFormatCheck(false));
   }, [storageSuffix, script]);
-
-  useEffect(() => {
-    window.localStorage.setItem(splitStageKeyPrefix + storageSuffix, stage);
-  }, [stage, storageSuffix]);
 
   useEffect(() => {
     if (selectedSplitIndex >= splitPreview.episodes.length) {
@@ -239,27 +240,27 @@ export function ScriptWorkspace({
       setSplitFileName(imported.filename);
       setSplitSource(imported.text);
       setSelectedSplitIndex(0);
-      setStage("split");
+      setIsImportedSplitPending(true);
+      setIsSplitConfirmOpen(true);
     } catch (error) {
       setFormatCheckError(error instanceof Error ? error.message : "剧本文件转换失败。");
     }
   }
 
-  async function confirmCurrentSplit(nextStep: "skip" | "check") {
+  async function confirmCurrentSplit() {
     if (!splitPreview.episodes.length) return;
     setIsConfirmingSplit(true);
     try {
-      await onConfirmSplitScript(formatEpisodeSplitPreview(splitPreview));
+      const updateMode = isImportedSplitPending ? "replace" : "incremental";
+      await onConfirmSplitScript(formatEpisodeSplitPreview(splitPreview), updateMode);
       setSplitFileName("当前项目剧本");
       setFormatCheckResult(null);
       setFormattedDrafts({});
       setFormatCheckError("");
-      if (nextStep === "skip") {
-        applyFormatResult(await onSkipScriptCheck());
-      } else {
-        setStage("quality");
-        await runScriptCheck();
-      }
+      setStage("quality");
+      setIsSplitConfirmOpen(false);
+      applyFormatResult(updateMode === "replace" ? await onSkipScriptCheck() : await onLoadScriptCheck());
+      setIsImportedSplitPending(false);
     } catch (error) {
       setFormatCheckError(error instanceof Error ? error.message : "分集确认失败。");
     } finally {
@@ -359,7 +360,43 @@ export function ScriptWorkspace({
     setSplitSource(script);
     setSplitFileName(script ? "当前项目剧本" : "");
     setSelectedSplitIndex(0);
-    setStage("split");
+    setIsImportedSplitPending(false);
+    setIsSplitConfirmOpen(true);
+  }
+
+  async function appendEpisodeFiles(files: FileList | null) {
+    if (!files?.length) return;
+    setIsAppendingEpisodes(true);
+    try {
+      const currentEpisodes = splitPreview.episodes;
+      const nextEpisodes = [...currentEpisodes];
+      let nextNumber = Math.max(0, ...nextEpisodes.map((episode) => episode.episodeNumber)) + 1;
+      for (const file of Array.from(files)) {
+        const imported = await onConvertScriptFile(file);
+        const importedPreview = splitScriptIntoEpisodes(imported.text, episodeSplitRules);
+        const importedEpisodes = importedPreview.episodes.length === 1 && importedPreview.episodes[0]?.title === "未识别分集标记"
+          ? [{ episodeNumber: nextNumber, title: `第${nextNumber}集`, text: ensureEpisodeHeading(imported.text, nextNumber) }]
+          : importedPreview.episodes;
+        for (const episode of importedEpisodes) {
+          const episodeNumber = nextNumber++;
+          nextEpisodes.push({
+            episodeNumber,
+            title: episode.title,
+            text: ensureEpisodeHeading(episode.text, episodeNumber),
+          });
+        }
+      }
+      setSplitSource(formatEpisodeSplitPreview({ episodes: nextEpisodes, warnings: [] }));
+    } catch (error) {
+      setFormatCheckError(error instanceof Error ? error.message : "追加分集失败。");
+    } finally {
+      setIsAppendingEpisodes(false);
+    }
+  }
+
+  function removeSplitEpisode(index: number) {
+    const remaining = splitPreview.episodes.filter((_, episodeIndex) => episodeIndex !== index);
+    setSplitSource(formatEpisodeSplitPreview({ episodes: remaining, warnings: [] }));
   }
 
   return (
@@ -367,7 +404,7 @@ export function ScriptWorkspace({
       <div className="script-check-header panel">
         <div className="script-check-title">
           <h2>剧本校检</h2>
-          <span>全本 · {analysis.episodes.length} 集 · {stage === "split" ? "分集确认" : "正式校检"}</span>
+          <span>全本 · {analysis.episodes.length} 集 · 正式校检</span>
         </div>
         <div className="script-check-actions">
           <button className="script-icon-action" onClick={onOpenRuleConfig} title="规则配置">
@@ -380,45 +417,11 @@ export function ScriptWorkspace({
           </label>
           <button onClick={openSplitStageFromProjectScript}>
             <Eye size={16} />
-            分集确认
+            管理分集
           </button>
         </div>
       </div>
-
-      <StageStepper
-        stage={stage}
-        onStageChange={(nextStage) => {
-          if (nextStage === "split" || formatCheckResult) setStage(nextStage);
-        }}
-        qualityEnabled={Boolean(formatCheckResult)}
-      />
-
-      {stage === "split" && formatCheckError && <div className="format-check-error">{formatCheckError}</div>}
-
-      {stage === "split" ? (
-        <SplitStageView
-          fileName={splitFileName}
-          sourceText={splitSource}
-          preview={splitPreview}
-          selectedIndex={selectedSplitIndex}
-          episodeSplitRules={episodeSplitRules}
-          episodeImportMode={episodeImportMode}
-          episodeNumberDraft={episodeNumberDraft}
-          onSelectIndex={setSelectedSplitIndex}
-          onSourceTextChange={setSplitSource}
-          onEpisodeTextChange={(value) => updateSplitEpisodeText(selectedSplitIndex, value)}
-          onRulesChange={onEpisodeSplitRulesChange}
-          onImportWhole={importWholeScript}
-          onModeChange={setEpisodeImportMode}
-          onEpisodeNumberChange={setEpisodeNumberDraft}
-          onEpisodeFileUpload={onEpisodeFileUpload}
-          onBatchEpisodeUpload={onBatchEpisodeUpload}
-          onConfirm={(nextStep) => void confirmCurrentSplit(nextStep)}
-          isConfirming={isConfirmingSplit}
-          activeEpisode={activeSplitEpisode}
-        />
-      ) : (
-        <FormatCheckWorkspace
+      <FormatCheckWorkspace
           script={script}
           analysis={analysis}
           result={formatCheckResult}
@@ -436,7 +439,17 @@ export function ScriptWorkspace({
           onRetry={() => void runScriptCheck()}
           onRetryEpisode={() => void retryFormattedEpisode()}
         />
-      )}
+      {isSplitConfirmOpen && <EpisodeSplitConfirmDialog
+        fileName={splitFileName}
+        preview={splitPreview}
+        isImported={isImportedSplitPending}
+        onAppendFiles={(files) => void appendEpisodeFiles(files)}
+        onRemoveEpisode={removeSplitEpisode}
+        onCancel={() => setIsSplitConfirmOpen(false)}
+        onConfirm={() => void confirmCurrentSplit()}
+        isConfirming={isConfirmingSplit}
+        isAppending={isAppendingEpisodes}
+      />}
     </section>
   );
 }
@@ -486,6 +499,8 @@ function FormatCheckWorkspace({
     originalScript: episode.sourceText,
     formattedScript: "",
     manuallyEdited: false,
+    sourceMode: "original" as const,
+    checkPerformed: false,
   }));
   const selected = sourceEpisodes.find((episode) => episode.episodeId === selectedEpisodeId) ?? sourceEpisodes[0];
   const draft = selected && result ? formattedDrafts[selected.episodeId] ?? selected.formattedScript : "";
@@ -499,12 +514,16 @@ function FormatCheckWorkspace({
   const hasUnsavedChanges = Boolean(selected && result && isCommitted && draft !== selected.formattedScript);
   const changedEpisodeCount = result?.episodes.filter((episode) => episode.changed).length ?? 0;
   const failedCheckCount = result?.episodes.filter((episode) => episode.status === "fail").length ?? 0;
+  const uncheckedEpisodeCount = result?.episodes.filter((episode) => !episode.checkPerformed).length ?? 0;
+  const hasMixedCheckState = Boolean(result && uncheckedEpisodeCount > 0 && uncheckedEpisodeCount < result.episodes.length);
   const statusLabel = isLoading
     ? "读取中"
     : isRunning
       ? "处理中"
       : isPendingResult
         ? result?.status === "pass" ? "检查通过，待确认" : "检查不通过，待确认"
+      : hasMixedCheckState
+        ? "已保存，新增分集沿用原稿"
       : checkSkipped
         ? "原稿已确认为正式剧本"
         : manuallyEstablished
@@ -518,6 +537,8 @@ function FormatCheckWorkspace({
               : "尚未校检";
   const statusDetail = checkSkipped
     ? `${result?.episodes.length ?? 0} 集原始分集稿已直接确认为正式剧本，未调用 LLM，可进入全集剧本分析。`
+    : hasMixedCheckState
+      ? `原有分集的校检稿和状态保持不变；${uncheckedEpisodeCount} 集新增原稿已进入正式真源。格式校检仍为可选操作。`
     : manuallyEstablished
       ? "未调用 LLM；当前真源包含人工保存的修改。"
     : isPendingResult
@@ -534,7 +555,7 @@ function FormatCheckWorkspace({
     <section className="format-check-workspace">
       <div className="format-check-feedback">
         <div className="format-check-status-bar panel">
-          <div>
+          <div className="format-check-status-copy">
             <strong className={checkSkipped || usesOriginalSource || result?.status === "pass" ? "pass" : result?.status === "fail" ? "fail" : ""}>
               {statusLabel}
             </strong>
@@ -559,10 +580,41 @@ function FormatCheckWorkspace({
                 重试校检
               </button>
             )}
+            {!result && !error && !isRunning && !isLoading && (
+              <button className="primary-button" onClick={onRetry}>
+                <ListChecks size={15} />
+                可选格式校检
+              </button>
+            )}
+            {(checkSkipped || hasMixedCheckState) && !isRunning && (
+              <button className="primary-button" onClick={onRetry}>
+                <ListChecks size={15} />
+                运行可选格式校检
+              </button>
+            )}
             {result?.savedAt && <small>保存于 {formatSavedTime(result.savedAt)}</small>}
           </div>
         </div>
         {error && <div className="format-check-error">{error}</div>}
+        {result && selected?.status === "fail" && (
+          <div className={`format-check-issues${selected.llmError ? " generation-error" : ""}`} role="alert">
+            <AlertTriangle size={16} />
+            <div>
+              <strong>{selected.llmError ? "生成异常，当前集已保留原文" : `${selected.title} · 检查不通过`}</strong>
+              {selected.llmError ? (
+                <span>{selected.llmError}</span>
+              ) : selectedIssues.length > 0 ? (
+                <ul>{selectedIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+              ) : (
+                <span>程序未返回具体检查项。</span>
+              )}
+              <button className="format-check-retry-episode" onClick={onRetryEpisode} disabled={isRunning}>
+                <RefreshCcw size={14} />
+                {isRunning ? "处理中" : "重试本集"}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
       <div className="format-check-episode-grid">
         <aside className="panel format-check-episode-list" aria-label="校检分集导航">
@@ -582,8 +634,8 @@ function FormatCheckWorkspace({
                 <strong>{episode.episodeId.replace(/^EP0?/, "第")}集</strong>
                 <span>{episode.title}</span>
                 <em className={`format-episode-status ${episode.status}`}>
-                  {checkSkipped
-                    ? "已跳过"
+                  {!episode.checkPerformed
+                    ? "沿用原稿"
                     : isPendingResult
                       ? episode.llmError ? "生成异常" : episode.status === "pass" ? "检查通过" : "检查不通过"
                       : usesOriginalSource && episode.changed
@@ -618,25 +670,6 @@ function FormatCheckWorkspace({
                 )}
               </div>
             </div>
-            {result && selected?.status === "fail" && (
-              <div className={`format-check-issues${selected.llmError ? " generation-error" : ""}`} role="alert">
-                <AlertTriangle size={16} />
-                <div>
-                  <strong>{selected.llmError ? "生成异常，当前集已保留原文" : "检查不通过"}</strong>
-                  {selected.llmError ? (
-                    <span>{selected.llmError}</span>
-                  ) : selectedIssues.length > 0 ? (
-                    <ul>{selectedIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
-                  ) : (
-                    <span>程序未返回具体检查项。</span>
-                  )}
-                  <button className="format-check-retry-episode" onClick={onRetryEpisode} disabled={isRunning}>
-                    <RefreshCcw size={14} />
-                    {isRunning ? "处理中" : "重试本集"}
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
           {result && selected ? (
             <ScriptLineEditor value={draft} onChange={(value) => onDraftChange(selected.episodeId, value)} issueLines={changedLines.formatted} />
@@ -753,6 +786,35 @@ function StageStepper({
       </button>
     </div>
   );
+}
+
+function EpisodeSplitConfirmDialog({ fileName, preview, isImported, onAppendFiles, onRemoveEpisode, onCancel, onConfirm, isConfirming, isAppending }: {
+  fileName: string;
+  preview: EpisodeSplitPreviewData;
+  isImported: boolean;
+  onAppendFiles: (files: FileList | null) => void;
+  onRemoveEpisode: (index: number) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+  isConfirming: boolean;
+  isAppending: boolean;
+}) {
+  return <div className="modal-overlay script-import-confirm-overlay" role="dialog" aria-modal="true" aria-label={isImported ? "确认分集识别" : "管理分集"}>
+    <article className="modal-panel script-import-confirm-modal">
+      <header className="script-import-confirm-header">
+        <div><strong>{isImported ? "确认分集识别" : "管理分集"}</strong><span>{fileName || "当前项目剧本"}</span></div>
+        <button onClick={onCancel} title="关闭"><X size={17} /></button>
+      </header>
+      <p className="script-import-confirm-copy">{isImported ? "导入内容已按当前分集规则识别。请确认每集标题和起始位置是否正确；不正确时关闭窗口，在外部修改剧本后重新导入。" : "可追加后续分集或删除误导入的分集。所有修改只在这里预览，确认后整体重写剧本并重新建立正式原稿真源。"}</p>
+      <div className="script-import-confirm-summary"><strong>{preview.episodes.length} 集</strong><span>{preview.warnings.length ? `${preview.warnings.length} 项识别提醒` : "未发现分集识别提醒"}</span></div>
+      <div className="script-import-episode-list">
+        {preview.episodes.map((episode, index) => <article key={`${episode.episodeNumber}-${index}-${episode.title}`}><header><strong>EP{String(episode.episodeNumber).padStart(2, "0")}</strong><span>{episode.text.length.toLocaleString()} 字</span></header><p>{episode.title}</p><small>起始行：{episode.text.split("\n")[0] || "未读取"}</small><button className="script-import-episode-remove" onClick={() => onRemoveEpisode(index)} disabled={isAppending || isConfirming || preview.episodes.length <= 1} title={preview.episodes.length <= 1 ? "至少保留一集" : "删除这一集"} aria-label={preview.episodes.length <= 1 ? "至少保留一集" : `删除${episode.title}`}><Trash2 size={14} /></button></article>)}
+        {!preview.episodes.length && <div className="empty-state">未识别到分集，无法确认。请关闭后修改剧本再导入。</div>}
+      </div>
+      {preview.warnings.length > 0 && <div className="script-import-confirm-warnings"><AlertTriangle size={16} /><div>{preview.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div></div>}
+      <footer className="modal-actions script-import-confirm-footer"><label className={`file-button${isAppending || isConfirming ? " disabled" : ""}`}><Upload size={15} />{isAppending ? "正在解析" : "追加分集"}<input type="file" accept=".txt,.md,.docx,.doc" multiple disabled={isAppending || isConfirming} onChange={(event) => { onAppendFiles(event.target.files); event.currentTarget.value = ""; }} /></label><button onClick={onCancel} disabled={isAppending || isConfirming}>关闭，不保存</button><button className="primary-button" onClick={onConfirm} disabled={!preview.episodes.length || isConfirming || isAppending}>{isConfirming ? "正在保存" : isImported ? "确认分集并沿用原稿" : "保存分集变更"}<Check size={15} /></button></footer>
+    </article>
+  </div>;
 }
 
 function SplitStageView({

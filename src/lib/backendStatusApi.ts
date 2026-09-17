@@ -12,6 +12,20 @@ export interface BackendSettings {
   };
   llm: Omit<LlmExecutorConfig, "mode" | "apiKey">;
   image: Omit<ImageGenerationConfig, "mode" | "apiKey">;
+  agent: AgentProviderConfigPublic;
+}
+
+export interface AgentProviderConfigPublic {
+  enabled: boolean;
+  name: string;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  reasoningEffort: "default" | "minimal" | "low" | "medium" | "high" | "xhigh";
+}
+
+export interface AgentProviderConfig extends AgentProviderConfigPublic {
+  apiKey?: string;
 }
 
 export interface ImageProviderField {
@@ -268,6 +282,24 @@ export function saveBackendGeneralSettings(config: BackendSettings["general"]) {
   return backendRequest<BackendSettings>("/api/settings/general", {
     method: "PUT",
     body: JSON.stringify(config),
+  });
+}
+
+export function saveBackendAgentSettings(config: AgentProviderConfig) {
+  const { apiKey, ...rest } = config;
+  const body = apiKey?.trim() && apiKey !== "******" ? { ...rest, apiKey } : rest;
+  return backendRequest<BackendSettings>("/api/settings/agent", {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
+export function testBackendAgentSettings(config: AgentProviderConfig) {
+  const { apiKey, ...rest } = config;
+  const body = apiKey?.trim() && apiKey !== "******" ? { ...rest, apiKey } : rest;
+  return backendRequest<LlmConnectionTestResult>("/api/settings/agent/test", {
+    method: "POST",
+    body: JSON.stringify(body),
   });
 }
 

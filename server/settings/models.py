@@ -65,13 +65,34 @@ class GeneralSettings(BaseModel):
     imageConcurrency: int = 2
 
 
+class AgentProviderSettings(BaseModel):
+    enabled: bool = False
+    name: str = "App Agent Provider"
+    baseUrl: str = ""
+    model: str = ""
+    apiKey: str = ""
+    hasApiKey: bool = False
+    reasoningEffort: str = "default"
+
+
+class AgentProviderSettingsPublic(BaseModel):
+    enabled: bool = False
+    name: str = "App Agent Provider"
+    baseUrl: str = ""
+    model: str = ""
+    hasApiKey: bool = False
+    reasoningEffort: str = "default"
+
+
 class AppSettings(BaseModel):
     general: GeneralSettings = GeneralSettings()
     llm: LlmSettings = LlmSettings()
     image: ImageSettings = ImageSettings()
+    agent: AgentProviderSettings = AgentProviderSettings()
 
 
 class AppSettingsPublic(BaseModel):
     general: GeneralSettings = GeneralSettings()
     llm: LlmSettingsPublic = LlmSettingsPublic()
     image: ImageSettingsPublic = ImageSettingsPublic()
+    agent: AgentProviderSettingsPublic = AgentProviderSettingsPublic()

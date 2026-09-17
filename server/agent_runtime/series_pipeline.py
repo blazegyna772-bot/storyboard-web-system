@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -293,19 +294,18 @@ def resolve_run_scope(base: Path, stage: str) -> dict[str, Any]:
 
 def validate_asset_candidate_semantics(value: dict[str, Any], base: Path) -> list[str]:
     errors: list[str] = []
-    source_context = value.get("source_context") or {}
-    prior_coverage = [str(item) for item in source_context.get("prior_coverage") or []]
-    current_coverage = [str(item) for item in source_context.get("current_coverage") or []]
-    formal_revision = bool(prior_coverage) and prior_coverage == current_coverage
     existing = read_json(artifact_path(base, "asset-catalog"), {})
     known_assets: dict[str, str] = {}
-    known_versions: set[str] = set()
+    known_versions: dict[str, str] = {}
     for group in ("characters", "scenes", "props"):
         for asset in (existing.get("assets") or {}).get(group, []) if isinstance(existing, dict) else []:
             asset_id = str(asset.get("asset_id") or "")
             if asset_id:
                 known_assets[asset_id] = group
-            known_versions.update(str(row.get("version_id") or "") for row in asset.get("versions") or [])
+            for version in asset.get("versions") or []:
+                version_id = str(version.get("version_id") or "")
+                if version_id:
+                    known_versions[version_id] = asset_id
     new_asset_ids: set[str] = set()
     new_version_ids: set[str] = set()
     for group in ("characters", "scenes", "props"):
@@ -314,14 +314,12 @@ def validate_asset_candidate_semantics(value: dict[str, Any], base: Path) -> lis
             if action == "create_asset":
                 asset = change.get("asset") or {}
                 asset_id = str(asset.get("asset_id") or "")
-                replaces_existing = formal_revision and known_assets.get(asset_id) == group
-                if (asset_id in known_assets and not replaces_existing) or asset_id in new_asset_ids:
+                if asset_id in known_assets or asset_id in new_asset_ids:
                     errors.append(f"资产 ID 重复：{asset_id}。")
                 new_asset_ids.add(asset_id)
                 for version in asset.get("versions") or []:
                     version_id = str(version.get("version_id") or "")
-                    replaces_version = replaces_existing and version_id in known_versions
-                    if (version_id in known_versions and not replaces_version) or version_id in new_version_ids:
+                    if version_id in known_versions or version_id in new_version_ids:
                         errors.append(f"资产版本 ID 重复：{version_id}。")
                     new_version_ids.add(version_id)
             else:
@@ -333,6 +331,10 @@ def validate_asset_candidate_semantics(value: dict[str, Any], base: Path) -> lis
                     if version_id in known_versions or version_id in new_version_ids:
                         errors.append(f"资产版本 ID 重复：{version_id}。")
                     new_version_ids.add(version_id)
+                elif action == "update_version":
+                    version_id = str(change.get("target_version_id") or "")
+                    if known_versions.get(version_id) != target_id:
+                        errors.append(f"update_version 引用了不属于资产 {target_id} 的版本：{version_id}。")
     errors.extend(validate_asset_source_references(value, base))
     return errors
 
@@ -376,6 +378,9 @@ def validate_asset_candidate_warnings(value: dict[str, Any], base: Path) -> list
             character_subjects = [(asset_id, versions) for asset_id, versions in character_subjects if asset_id != target]
         elif isinstance(change.get("version"), dict):
             subjects = [change["version"]]
+            character_subjects = [(asset_id, versions) for asset_id, versions in character_subjects if asset_id != target]
+        elif change.get("action") == "update_version" and isinstance(change.get("updates"), dict):
+            subjects = [change["updates"]]
             character_subjects = [(asset_id, versions) for asset_id, versions in character_subjects if asset_id != target]
         character_subjects.append((target, subjects))
     for target, subjects in character_subjects:
@@ -438,7 +443,15 @@ def validate_asset_source_references(value: dict[str, Any], base: Path) -> list[
     for group in ("characters", "scenes", "props"):
         for change_index, change in enumerate((value.get("changes") or {}).get(group) or []):
             action = str(change.get("action") or "")
-            subject = change.get("asset") if action == "create_asset" else change.get("version") if action == "create_version" else None
+            subject = (
+                change.get("asset")
+                if action == "create_asset"
+                else change.get("version")
+                if action == "create_version"
+                else change.get("updates")
+                if action in {"update_asset", "update_version"}
+                else None
+            )
             prefix = f"{group}[{change_index}]"
             if isinstance(subject, dict):
                 validate_location(subject.get("first_seen"), f"{prefix}.first_seen")
@@ -567,7 +580,7 @@ def source_manifest_digest(base: Path) -> str:
     return hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def resolve_stage_sources(base: Path, stage: str, task_episode_ids: list[str] | None = None) -> list[Path]:
+def resolve_stage_sources(base: Path, stage: str, task_episode_ids: list[str] | None = None, include_current: bool = True) -> list[Path]:
     config = stage_config(stage)
     scripts = episode_paths(base)
     if not scripts:
@@ -596,14 +609,14 @@ def resolve_stage_sources(base: Path, stage: str, task_episode_ids: list[str] | 
         else:
             candidates = [artifact_path(base, "screenplay-analysis")]
         current = stage_artifact_path(base, stage)
-        if current.is_file():
+        if include_current and current.is_file():
             candidates.append(current)
         return candidates
     if stage == "series-screenplay":
         selected = set(str(value).upper() for value in (task_episode_ids or []))
         task_scripts = [path for path in scripts if not selected or path.stem.upper() in selected]
         current = stage_artifact_path(base, stage)
-        return [*task_scripts, *([current] if current.is_file() else [])]
+        return [*task_scripts, *([current] if include_current and current.is_file() else [])]
     if stage == "series-assets":
         project = read_json(base / "project.json", {})
         if not str((project.get("options") or {}).get("visualStandard") or ""):
@@ -613,7 +626,7 @@ def resolve_stage_sources(base: Path, stage: str, task_episode_ids: list[str] | 
     candidates = [base / "project.json", *task_scripts]
     candidates.extend(artifact_path(base, name) for name in config["required_artifacts"])
     current = stage_artifact_path(base, stage)
-    if current.is_file() and current not in candidates:
+    if include_current and current.is_file() and current not in candidates:
         candidates.append(current)
     return [path for path in candidates if path.is_file()]
 
@@ -689,6 +702,27 @@ def materialize_stage(base: Path, stage: str, candidate_path: Path, run_id: str,
     return target
 
 
+def clear_asset_stage_for_rebuild(base: Path) -> None:
+    """Remove the old asset identity space and every artifact that depends on it."""
+    for stage in ("series-assets", "series-continuity"):
+        stage_artifact_path(base, stage).unlink(missing_ok=True)
+        stage_meta_path(base, stage).unlink(missing_ok=True)
+    for image_root in (base / "assets" / "candidates", base / "assets" / "selected"):
+        if image_root.is_dir():
+            shutil.rmtree(image_root)
+    for derived_root in (base / "artifacts" / "episode_assets",):
+        if derived_root.is_dir():
+            shutil.rmtree(derived_root)
+    for relation_file in (base / "asset_usage.json", base / "asset_states.json"):
+        relation_file.unlink(missing_ok=True)
+    chat_root = base / "artifacts" / "agent_chat"
+    if chat_root.is_dir():
+        for session_file in chat_root.glob("*/session.json"):
+            session = read_json(session_file, {})
+            if isinstance(session, dict) and session.get("stage") == "series-assets":
+                shutil.rmtree(session_file.parent)
+
+
 def materialize_series_update(stage: str, current: dict[str, Any] | None, update: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(current, dict):
         raise ValueError("增量更新缺少当前正式产物。")
@@ -718,9 +752,6 @@ def materialize_asset_catalog(candidate: dict[str, Any], existing: dict[str, Any
         "confirmation": {"status": "confirmed", "confirmed_by": "本机用户", "confirmed_at": confirmed_at},
     }
     source = candidate["source_context"]
-    prior_coverage = [str(item) for item in source.get("prior_coverage") or []]
-    current_coverage = [str(item) for item in source.get("current_coverage") or []]
-    formal_revision = bool(prior_coverage) and prior_coverage == current_coverage
     result["source_history"].append({
         "episode_ids": source["current_coverage"],
         "screenplay_files": source["screenplay_files"],
@@ -733,24 +764,43 @@ def materialize_asset_catalog(candidate: dict[str, Any], existing: dict[str, Any
             if action == "create_asset":
                 asset = change["asset"]
                 existing_index = next((index for index, row in enumerate(rows) if row["asset_id"] == asset["asset_id"]), None)
-                if existing_index is not None and not formal_revision:
+                if existing_index is not None:
                     raise ValueError(f"资产 ID 已存在：{asset['asset_id']}")
-                if existing_index is None:
-                    rows.append(asset)
-                else:
-                    rows[existing_index] = asset
+                rows.append(asset)
                 continue
             target = next((row for row in rows if row["asset_id"] == change["target_asset_id"]), None)
             if target is None:
                 raise ValueError(f"资产候选引用了不存在的资产：{change['target_asset_id']}")
             if action == "add_aliases":
                 target["aliases"] = list(dict.fromkeys([*target.get("aliases", []), *change["aliases"]]))
+            elif action == "update_asset":
+                target.update(json.loads(json.dumps(change["updates"], ensure_ascii=False)))
             elif action == "create_version":
                 version = change["version"]
                 if any(row["version_id"] == version["version_id"] for row in target.get("versions", [])):
                     raise ValueError(f"资产版本 ID 已存在：{version['version_id']}")
                 target.setdefault("versions", []).append(version)
+            elif action == "update_version":
+                version = next((row for row in target.get("versions", []) if row["version_id"] == change["target_version_id"]), None)
+                if version is None:
+                    raise ValueError(f"资产候选引用了不存在的版本：{change['target_version_id']}")
+                version.update(json.loads(json.dumps(change["updates"], ensure_ascii=False)))
     result["confirmation"] = {"status": "confirmed", "confirmed_by": "本机用户", "confirmed_at": confirmed_at}
+    return result
+
+
+def preserve_asset_reference_images(existing: dict[str, Any], replacement: dict[str, Any]) -> dict[str, Any]:
+    """Agent-authored replacements may update content but never own App-managed image bindings."""
+    result = json.loads(json.dumps(replacement, ensure_ascii=False))
+    existing_versions = {str(row.get("version_id") or ""): row for row in existing.get("versions") or []}
+    for version in result.get("versions") or []:
+        previous = existing_versions.get(str(version.get("version_id") or ""))
+        if not previous:
+            continue
+        if "reference_images" in previous:
+            version["reference_images"] = json.loads(json.dumps(previous["reference_images"], ensure_ascii=False))
+        if "selected_reference_image" in previous:
+            version["selected_reference_image"] = str(previous.get("selected_reference_image") or "")
     return result
 
 
@@ -829,9 +879,14 @@ def build_series_state(base: Path, runs: list[dict[str, Any]]) -> dict[str, Any]
         target = stage_artifact_path(base, stage)
         meta = read_json(stage_meta_path(base, stage), {})
         formal = target.is_file()
+        pending_episode_ids: list[str] = []
         try:
             resolve_stage_sources(base, stage)
             ready_now = True
+            if stage == "series-assets" and formal:
+                scope = resolve_run_scope(base, stage)
+                if scope.get("mode") == "incremental":
+                    pending_episode_ids = [str(value).upper() for value in scope.get("taskEpisodeIds") or []]
         except ValueError:
             ready_now = False
         if formal:
@@ -870,6 +925,7 @@ def build_series_state(base: Path, runs: list[dict[str, Any]]) -> dict[str, Any]
             "confirmedAt": str(meta.get("confirmedAt") or ""),
             "latestRunId": str((latest or {}).get("runId") or ""),
             "updateSuggested": update_suggested,
+            "pendingEpisodeIds": pending_episode_ids,
         }
     episodes = episode_paths(base)
     return {

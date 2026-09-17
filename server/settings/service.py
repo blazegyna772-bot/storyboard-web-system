@@ -5,7 +5,7 @@ from uuid import uuid4
 from server.core.config import APP_SETTINGS_FILE
 from server.image_providers.registry import get_model_catalog, get_provider_catalog
 from server.llm_providers.registry import SUPPORTED_LLM_PROTOCOLS, SUPPORTED_REASONING_EFFORTS, get_llm_provider_catalog, list_llm_provider_catalogs
-from server.settings.models import AppSettings, AppSettingsPublic, GeneralSettings, ImageSettings, ImageSettingsPublic, LlmProviderProfile, LlmSettings, LlmSettingsPublic
+from server.settings.models import AgentProviderSettings, AgentProviderSettingsPublic, AppSettings, AppSettingsPublic, GeneralSettings, ImageSettings, ImageSettingsPublic, LlmProviderProfile, LlmSettings, LlmSettingsPublic
 from server.storage.json_io import read_json, write_json
 
 
@@ -129,12 +129,26 @@ def normalize_general_settings(data: dict | None) -> GeneralSettings:
     return settings
 
 
+def normalize_agent_settings(data: dict | None) -> AgentProviderSettings:
+    incoming = data or {}
+    settings = AgentProviderSettings(**incoming)
+    settings.name = settings.name.strip() or "App Agent Provider"
+    settings.baseUrl = settings.baseUrl.strip().rstrip("/")
+    settings.model = settings.model.strip()
+    settings.apiKey = settings.apiKey.strip()
+    settings.hasApiKey = bool(settings.apiKey)
+    if settings.reasoningEffort not in {"default", "minimal", "low", "medium", "high", "xhigh"}:
+        settings.reasoningEffort = "default"
+    return settings
+
+
 def get_settings() -> AppSettings:
     parsed = read_json(APP_SETTINGS_FILE, {})
     general = normalize_general_settings(parsed.get("general") if isinstance(parsed, dict) else {})
     llm = normalize_llm_settings(parsed.get("llm") if isinstance(parsed, dict) else {})
     image = normalize_image_settings(parsed.get("image") if isinstance(parsed, dict) else {})
-    return AppSettings(general=general, llm=llm, image=image)
+    agent = normalize_agent_settings(parsed.get("agent") if isinstance(parsed, dict) else {})
+    return AppSettings(general=general, llm=llm, image=image, agent=agent)
 
 
 def write_settings(settings: AppSettings) -> None:
@@ -142,6 +156,7 @@ def write_settings(settings: AppSettings) -> None:
         "general": settings.general.model_dump(),
         "llm": settings.llm.model_dump(),
         "image": settings.image.model_dump(),
+        "agent": settings.agent.model_dump(),
     })
 
 
@@ -166,7 +181,7 @@ def save_llm_settings(data: dict) -> AppSettingsPublic:
         active["apiKey"] = submitted_key
     profiles[provider_id] = active
     llm = normalize_llm_settings({"provider": provider_id, "profiles": profiles})
-    next_settings = AppSettings(general=current.general, llm=llm, image=current.image)
+    next_settings = AppSettings(general=current.general, llm=llm, image=current.image, agent=current.agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -191,7 +206,7 @@ def create_llm_provider(data: dict | None = None) -> AppSettingsPublic:
     profiles = {provider: stored.model_dump() for provider, stored in current.llm.profiles.items()}
     profiles[provider_id] = normalize_llm_profile(provider_id, profile).model_dump()
     llm = normalize_llm_settings({"provider": provider_id, "profiles": profiles})
-    next_settings = AppSettings(general=current.general, llm=llm, image=current.image)
+    next_settings = AppSettings(general=current.general, llm=llm, image=current.image, agent=current.agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -208,7 +223,7 @@ def delete_llm_provider(provider_id: str) -> AppSettingsPublic:
     if not next_provider:
         raise ValueError("至少需要保留一个文本供应商")
     llm = normalize_llm_settings({"provider": next_provider, "profiles": profiles})
-    next_settings = AppSettings(general=current.general, llm=llm, image=current.image)
+    next_settings = AppSettings(general=current.general, llm=llm, image=current.image, agent=current.agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -267,7 +282,7 @@ def save_image_settings(data: dict) -> AppSettingsPublic:
     if "apiKey" not in data and current.image.apiKey:
         incoming["apiKey"] = current.image.apiKey
     image = normalize_image_settings(incoming)
-    next_settings = AppSettings(general=current.general, llm=current.llm, image=image)
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=image, agent=current.agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -275,7 +290,43 @@ def save_image_settings(data: dict) -> AppSettingsPublic:
 def save_general_settings(data: dict) -> AppSettingsPublic:
     current = get_settings()
     general = normalize_general_settings({**current.general.model_dump(), **data})
-    next_settings = AppSettings(general=general, llm=current.llm, image=current.image)
+    next_settings = AppSettings(general=general, llm=current.llm, image=current.image, agent=current.agent)
+    write_settings(next_settings)
+    return public_settings(next_settings)
+
+
+def preview_agent_settings(data: dict | None = None) -> AgentProviderSettings:
+    current = get_settings().agent
+    incoming = current.model_dump()
+    payload = data or {}
+    for field in ("enabled", "name", "baseUrl", "model", "reasoningEffort"):
+        if field in payload:
+            incoming[field] = payload[field]
+    submitted_key = str(payload.get("apiKey") or "")
+    if submitted_key and submitted_key != "******":
+        incoming["apiKey"] = submitted_key
+    return normalize_agent_settings(incoming)
+
+
+def validate_agent_settings(settings: AgentProviderSettings, require_enabled: bool = False) -> None:
+    if require_enabled and not settings.enabled:
+        raise ValueError("请先启用 App Agent Provider。")
+    if settings.enabled or require_enabled:
+        if not settings.baseUrl:
+            raise ValueError("Agent Provider 的 Base URL 不能为空。")
+        if not settings.baseUrl.startswith(("https://", "http://")):
+            raise ValueError("Agent Provider 的 Base URL 必须以 http:// 或 https:// 开头。")
+        if not settings.model:
+            raise ValueError("Agent Provider 的模型不能为空。")
+        if not settings.apiKey:
+            raise ValueError("Agent Provider 的 API Key 不能为空。")
+
+
+def save_agent_settings(data: dict) -> AppSettingsPublic:
+    current = get_settings()
+    agent = preview_agent_settings(data)
+    validate_agent_settings(agent)
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, agent=agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -306,6 +357,14 @@ def public_settings(settings: AppSettings | None = None) -> AppSettingsPublic:
             size=current.image.size,
             requestTimeout=current.image.requestTimeout,
             downloadTimeout=current.image.downloadTimeout,
+        ),
+        agent=AgentProviderSettingsPublic(
+            enabled=current.agent.enabled,
+            name=current.agent.name,
+            baseUrl=current.agent.baseUrl,
+            model=current.agent.model,
+            hasApiKey=current.agent.hasApiKey,
+            reasoningEffort=current.agent.reasoningEffort,
         ),
     )
 

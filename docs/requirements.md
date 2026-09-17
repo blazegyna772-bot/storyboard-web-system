@@ -113,6 +113,7 @@
 - Prompt 从 Rulepack 读取。
 - 文本和图片供应商通过 Providerpack/本机实例配置。
 - 支持 Chat Completions 和 Responses 兼容协议。
+- Codex CLI 使用独立的 Agent Provider 设置，只接受 Responses 协议；App 设置优先于环境变量兼容配置和本机 Codex Provider。
 - 页面不硬编码供应商密钥和 Prompt 正文。
 
 状态：已实现基础能力；按项目切换完整工作流包尚未实现。

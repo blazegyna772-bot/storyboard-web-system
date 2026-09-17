@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from typing import Literal
 
 from server.projects.models import StoryboardProject
 from server.projects.service import (
@@ -35,6 +36,7 @@ class CreateProjectBody(BaseModel):
 
 class SaveProjectBody(BaseModel):
     project: StoryboardProject
+    sourceUpdateMode: Literal["replace", "incremental"] = "replace"
 
 
 class ProjectCoverBody(BaseModel):
@@ -98,7 +100,7 @@ async def save_project(project_id: str, body: SaveProjectBody):
         raise HTTPException(status_code=400, detail="Project id mismatch")
     try:
         root = require_active_root()
-        return {"project": write_project(root, body.project).model_dump()}
+        return {"project": write_project(root, body.project, body.sourceUpdateMode).model_dump()}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

@@ -19,6 +19,8 @@ class ScriptFormatEpisodeResult(BaseModel):
     originalScript: str
     formattedScript: str
     manuallyEdited: bool = False
+    sourceMode: Literal["formatted", "original"] = "formatted"
+    checkPerformed: bool = True
 
 
 class ScriptFormatCheckResult(BaseModel):

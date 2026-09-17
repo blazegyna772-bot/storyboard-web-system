@@ -16,9 +16,11 @@ from server.script_check.service import (
     load_project_result_from_base,
     retry_project_script_episode,
     save_project_script_draft,
+    source_hash,
     split_script_episodes,
     use_source_episodes_as_truth,
 )
+from server.storage.json_io import write_json
 
 
 class ScriptCheckServiceTests(unittest.TestCase):
@@ -324,6 +326,40 @@ class ScriptCheckServiceTests(unittest.TestCase):
             self.assertFalse(result.checkPerformed)
             self.assertEqual(result.sourceMode, "original")
             self.assertEqual((base / "artifacts" / "script_check" / "episodes" / "EP01.txt").read_text(encoding="utf-8"), source)
+
+    def test_load_preserves_mixed_checked_and_new_source_episode_states(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            source_dir = base / "input" / "episodes"
+            checked_dir = base / "artifacts" / "script_check" / "episodes"
+            source_dir.mkdir(parents=True)
+            checked_dir.mkdir(parents=True)
+            source_one = "第1集\n人物：张三\n张三：你好"
+            source_two = "第2集\n2-1 房间 日 内"
+            source_dir.joinpath("EP01.txt").write_text(source_one, encoding="utf-8")
+            source_dir.joinpath("EP02.txt").write_text(source_two, encoding="utf-8")
+            checked_dir.joinpath("EP01.txt").write_text("第1集\n人物：张三\n张三：您好", encoding="utf-8")
+            checked_dir.joinpath("EP02.txt").write_text(source_two, encoding="utf-8")
+            write_json(base / "artifacts" / "script_check" / "result.json", {
+                "status": "pass", "validationIssues": [], "sourceMode": "formatted", "checkPerformed": False,
+                "promptId": "prompt-1", "savedAt": "2026-07-25T00:00:00+08:00", "episodes": [
+                    {"episodeId": "EP01", "title": "第一集", "status": "pass", "changed": True,
+                     "validationIssues": [], "llmError": "", "sourceHash": source_hash(source_one),
+                     "manuallyEdited": True, "sourceMode": "formatted", "checkPerformed": True},
+                    {"episodeId": "EP02", "title": "第二集", "status": "pass", "changed": False,
+                     "validationIssues": [], "llmError": "", "sourceHash": source_hash(source_two),
+                     "manuallyEdited": False, "sourceMode": "original", "checkPerformed": False},
+                ],
+            })
+
+            loaded = load_project_result_from_base(base)
+
+            self.assertIsNotNone(loaded)
+            self.assertTrue(loaded.episodes[0].checkPerformed)
+            self.assertTrue(loaded.episodes[0].manuallyEdited)
+            self.assertFalse(loaded.episodes[1].checkPerformed)
+            self.assertEqual(loaded.episodes[1].validationIssues, [])
+            self.assertFalse(loaded.checkPerformed)
 
 
 if __name__ == "__main__":

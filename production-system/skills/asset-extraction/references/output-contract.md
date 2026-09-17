@@ -9,6 +9,8 @@ Agent 只写 `asset-extraction-candidate.schema.json` 规定的候选，按人�
 - `create_asset`：新建资产及其一个或多个初始版本；
 - `add_aliases`：为已有资产补充确定别名；
 - `create_version`：为已有资产新增稳定视觉版本；
+- `update_asset`：新剧本提供确定证据时，更新已有资产的名称、别名、稳定身份说明或来源；
+- `update_version`：新剧本提供确定证据时，更新已有版本的名称、切换条件、简述、生产设计说明或来源；
 - `conflicts`：身份、别名、事实或版本冲突；只有 `blocking=true` 才需要用户决定。
 
 已经正确复用、且不产生正式目录变更的资产不进入最终候选。批次中间结果不是正式产物。
@@ -41,7 +43,7 @@ Agent 只写 `asset-extraction-candidate.schema.json` 规定的候选，按人�
 - `design_description`：资产设计和图片提示词使用的完整可生产描述；
 - `sources`：支持本版本的事实、推断和美术依据。
 
-人物、场景、道具版本的参考图由用户在 App 中导入和选择，保存在 `reference_images` 与 `selected_reference_image`；Agent 不生成这两个字段。
+人物、场景、道具版本的参考图由用户在 App 中导入和选择，保存在 `reference_images` 与 `selected_reference_image`；图片 ID、文件名、路径和关联均由 App 管理，Agent 不生成、不修改、不删除这些字段。
 
 ## ID 规则
 
@@ -49,7 +51,7 @@ Agent 只写 `asset-extraction-candidate.schema.json` 规定的候选，按人�
 - 场景：`SCENE-0001`，版本 `SCENE-0001-V01`；
 - 道具：`PROP-0001`，版本 `PROP-0001-V01`。
 
-首次提取从各类别 `0001` 开始。新增剧本按该类别当前最大序号递增；版本按同一资产当前最大版本号递增。ID 一旦确认不因改名而变化。
+首次提取从各类别 `0001` 开始。新增剧本按该类别当前最大序号递增；版本按同一资产当前最大版本号递增。Agent 只在 `create_asset` / `create_version` 中提出新 ID；App 正式落盘后，ID 不因改名或内容更新而变化，也不能通过更新动作修改。
 
 ## 来源类型
 
@@ -71,9 +73,9 @@ Agent 只写 `asset-extraction-candidate.schema.json` 规定的候选，按人�
 
 1. 资产 ID 和版本 ID 全局唯一，且类别前缀正确；
 2. 版本 ID 必须以所属资产 ID 开头；
-3. 正式名称不为空，同一类别名称和别名不能无解释地指向多个资产；
+3. 正式名称不为空；名称相同不作为阻断条件，身份以稳定 ID 区分；
 4. 每个资产至少一个版本，每个版本至少一个来源；
-5. `create_version` 和 `add_aliases` 必须引用当前正式目录中存在的资产；
-6. 候选不能修改或删除旧记录；冲突只能进入 `conflicts`；
+5. `create_version`、`add_aliases`、`update_asset` 和 `update_version` 必须引用当前正式目录中存在且类别匹配的资产或版本；
+6. 增量候选只能更新 Schema 允许的业务字段，不得修改或删除旧 ID、参考图及图片关联；
 7. `blocking=true` 只用于存在多个合理答案且会显著改变资产身份、版本边界或作品结果的冲突；
 8. 结构与引用校验通过且没有阻断冲突时自动写入正式资产目录，不生成普通用户审核步骤。

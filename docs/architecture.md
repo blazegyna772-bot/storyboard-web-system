@@ -40,7 +40,7 @@ server/
   core/             路径和基础配置
 ```
 
-前端不直接读写项目文件，不在组件中硬编码 Prompt 或 API Key。
+前端不直接读写项目文件，不在组件中硬编码 Prompt 或 API Key。普通文本调用与 Codex CLI Agent 使用独立 Provider 配置；Agent Key 只保存在本机后端设置，启动隔离 Codex 进程时通过环境变量注入。
 
 ## 剧本真源链
 

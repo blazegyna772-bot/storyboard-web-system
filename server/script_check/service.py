@@ -541,6 +541,7 @@ def use_source_episodes_as_truth(project_id: str) -> ScriptFormatCheckResult:
         ScriptFormatEpisodeResult(
             episodeId=source["episodeId"], title=source["title"], status="pass", changed=False,
             originalScript=source["text"], formattedScript=source["text"],
+            sourceMode="original", checkPerformed=False,
         )
         for source in sources
     ]
@@ -633,13 +634,14 @@ def persist_project_result(base: Path, result: ScriptFormatCheckResult) -> None:
         expected_files.add(filename)
         target = drafts_dir / filename
         temporary = target.with_suffix(".txt.tmp")
-        truth_text = episode.formattedScript if result.sourceMode == "formatted" else episode.originalScript
+        truth_text = episode.formattedScript if episode.sourceMode == "formatted" else episode.originalScript
         temporary.write_text(remove_blank_lines(truth_text), encoding="utf-8")
         temporary.replace(target)
         episode_metadata.append({
             "episodeId": episode.episodeId, "title": episode.title, "status": episode.status,
             "changed": episode.changed, "validationIssues": episode.validationIssues, "llmError": episode.llmError,
             "sourceHash": source_hash(episode.originalScript), "manuallyEdited": episode.manuallyEdited,
+            "sourceMode": episode.sourceMode, "checkPerformed": episode.checkPerformed,
         })
     for stale_path in drafts_dir.glob("*.txt"):
         if stale_path.name not in expected_files:
@@ -668,9 +670,11 @@ def load_project_result_from_base(base: Path) -> ScriptFormatCheckResult | None:
         if not item or item.get("sourceHash") != source_hash(source["text"]) or not draft_path.exists():
             return None
         formatted = remove_blank_lines(draft_path.read_text(encoding="utf-8"))
+        episode_source_mode = "original" if item.get("sourceMode", source_mode) == "original" else "formatted"
+        episode_check_performed = item.get("checkPerformed", metadata.get("checkPerformed")) is not False
         llm_error = str(item.get("llmError") or "")
-        issues = inspect_formatted_episode(source["text"], formatted)
-        if llm_error:
+        issues = inspect_formatted_episode(source["text"], formatted) if episode_check_performed else []
+        if llm_error and episode_check_performed:
             issues.insert(0, "LLM 输出异常")
         episodes.append(ScriptFormatEpisodeResult(
             episodeId=source["episodeId"], title=str(item.get("title") or source["title"]),
@@ -678,10 +682,12 @@ def load_project_result_from_base(base: Path) -> ScriptFormatCheckResult | None:
             validationIssues=issues, llmError=llm_error,
             originalScript=source["text"], formattedScript=formatted,
             manuallyEdited=bool(item.get("manuallyEdited")),
+            sourceMode=episode_source_mode, checkPerformed=episode_check_performed,
         ))
+    aggregate_source_mode = "original" if all(episode.sourceMode == "original" for episode in episodes) else "formatted"
     return build_project_result(
-        episodes, prompt_id=str(metadata.get("promptId") or ""), source_mode=source_mode,
-        check_performed=metadata.get("checkPerformed") is not False, saved_at=str(metadata.get("savedAt") or ""),
+        episodes, prompt_id=str(metadata.get("promptId") or ""), source_mode=aggregate_source_mode,
+        check_performed=all(episode.checkPerformed for episode in episodes), saved_at=str(metadata.get("savedAt") or ""),
     )
 
 

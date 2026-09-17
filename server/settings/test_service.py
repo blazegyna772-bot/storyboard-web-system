@@ -12,6 +12,8 @@ from server.settings.service import (
     get_settings,
     preview_llm_settings,
     public_llm_provider_catalogs,
+    public_settings,
+    save_agent_settings,
     save_llm_settings,
 )
 
@@ -162,6 +164,37 @@ class LlmSettingsServiceTests(unittest.TestCase):
     def test_builtin_provider_cannot_be_deleted(self):
         with self.assertRaisesRegex(ValueError, "内置供应商不能删除"):
             delete_llm_provider("deepseek")
+
+    def test_agent_provider_is_persisted_without_exposing_key(self):
+        result = save_agent_settings({
+            "enabled": True,
+            "name": "制作 Agent 线路",
+            "baseUrl": "https://agent.example/v1/",
+            "model": "agent-model",
+            "apiKey": "agent-secret",
+            "reasoningEffort": "high",
+        })
+
+        stored = get_settings().agent
+        self.assertEqual(stored.apiKey, "agent-secret")
+        self.assertEqual(stored.baseUrl, "https://agent.example/v1")
+        self.assertTrue(result.agent.hasApiKey)
+        self.assertFalse(hasattr(result.agent, "apiKey"))
+        self.assertNotIn("agent-secret", public_settings().model_dump_json())
+
+    def test_disabling_agent_provider_keeps_saved_credentials_for_reenable(self):
+        save_agent_settings({
+            "enabled": True,
+            "baseUrl": "https://agent.example/v1",
+            "model": "agent-model",
+            "apiKey": "agent-secret",
+        })
+
+        save_agent_settings({"enabled": False})
+
+        stored = get_settings().agent
+        self.assertFalse(stored.enabled)
+        self.assertEqual(stored.apiKey, "agent-secret")
 
 
 if __name__ == "__main__":

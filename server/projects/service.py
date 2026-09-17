@@ -4,6 +4,7 @@ import re
 import secrets
 import base64
 import binascii
+import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -145,7 +146,7 @@ def normalize_episode_text(value: str) -> str:
     return "\n".join(line for line in normalized.split("\n") if line.strip()).strip("\n")
 
 
-def write_project(root_path: Path, project: StoryboardProject) -> StoryboardProject:
+def write_project(root_path: Path, project: StoryboardProject, source_update_mode: str = "replace") -> StoryboardProject:
     raw_options = project.options or {}
     visual_standard = str(raw_options.get("visualStandard") or "") if isinstance(raw_options, dict) else ""
     if visual_standard and not visual_standard_config(visual_standard)["id"]:
@@ -190,7 +191,10 @@ def write_project(root_path: Path, project: StoryboardProject) -> StoryboardProj
         for episode_id, source_text in desired_episode_texts.items():
             (episodes_dir / f"{episode_id}.txt").write_text(source_text, encoding="utf-8")
         if source_changed:
-            invalidate_checked_script(base)
+            if source_update_mode == "incremental":
+                reconcile_checked_script(base, desired_episode_texts, episodes or [])
+            else:
+                invalidate_checked_script(base)
     project.stats = build_project_stats(base)
     manifest = project.model_dump(exclude={"script", "analysis"})
     manifest["storageVersion"] = 2
@@ -207,6 +211,61 @@ def invalidate_checked_script(base: Path) -> None:
     if episodes_dir.exists():
         for path in episodes_dir.glob("*.txt"):
             path.unlink()
+
+
+def reconcile_checked_script(base: Path, source_texts: dict[str, str], episode_rows: list[dict[str, Any]]) -> None:
+    artifact_dir = base / "artifacts" / "script_check"
+    checked_dir = artifact_dir / "episodes"
+    metadata_path = artifact_dir / "result.json"
+    previous = read_json(metadata_path, {})
+    previous_items = previous.get("episodes") if isinstance(previous, dict) else []
+    previous_by_id = {
+        str(item.get("episodeId")): item
+        for item in previous_items or []
+        if isinstance(item, dict) and item.get("episodeId")
+    }
+    checked_dir.mkdir(parents=True, exist_ok=True)
+    titles = {
+        str(row.get("episodeId") or ""): str(row.get("title") or row.get("episodeId") or "")
+        for row in episode_rows
+        if isinstance(row, dict)
+    }
+    next_items: list[dict[str, Any]] = []
+    for episode_id, source_text in source_texts.items():
+        source_digest = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+        checked_path = checked_dir / f"{episode_id}.txt"
+        previous_item = previous_by_id.get(episode_id)
+        if previous_item and previous_item.get("sourceHash") == source_digest and checked_path.exists():
+            next_items.append(previous_item)
+            continue
+        checked_path.write_text(source_text, encoding="utf-8")
+        next_items.append({
+            "episodeId": episode_id,
+            "title": titles.get(episode_id) or episode_id,
+            "status": "pass",
+            "changed": False,
+            "validationIssues": [],
+            "llmError": "",
+            "sourceHash": source_digest,
+            "manuallyEdited": False,
+            "sourceMode": "original",
+            "checkPerformed": False,
+        })
+    expected_files = {f"{episode_id}.txt" for episode_id in source_texts}
+    for path in checked_dir.glob("*.txt"):
+        if path.name not in expected_files:
+            path.unlink()
+    all_original = all(item.get("sourceMode", previous.get("sourceMode")) == "original" for item in next_items)
+    all_checked = all(item.get("checkPerformed", previous.get("checkPerformed")) is not False for item in next_items)
+    write_json(metadata_path, {
+        "status": "fail" if any(item.get("status") == "fail" for item in next_items) else "pass",
+        "validationIssues": [f"{item['episodeId']} 程序检查不通过" for item in next_items if item.get("status") == "fail"],
+        "sourceMode": "original" if all_original else "formatted",
+        "checkPerformed": all_checked,
+        "promptId": str(previous.get("promptId") or ""),
+        "savedAt": now_iso(),
+        "episodes": next_items,
+    })
 
 
 def read_project_script(base: Path) -> str:

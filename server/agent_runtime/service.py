@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from server.assets.series_catalog import read_series_asset_catalog, save_series_asset_catalog
 from server.assets.service import get_project_base
 from server.agent_runtime.series_pipeline import (
     ARTIFACT_FILES,
@@ -24,6 +25,7 @@ from server.agent_runtime.series_pipeline import (
     SERIES_STAGE_ORDER,
     artifact_path,
     build_series_state,
+    clear_asset_stage_for_rebuild,
     compile_continuity_view,
     contract_payload,
     episode_paths,
@@ -35,6 +37,7 @@ from server.agent_runtime.series_pipeline import (
     source_manifest_digest,
     stage_agent_definition,
     stage_artifact_path,
+    stage_meta_path,
     stage_schema,
     validate_stage_output,
     validate_asset_candidate_warnings,
@@ -46,6 +49,7 @@ from server.storage.json_io import read_json, write_json
 REVIEW_STAGES = {"episode-review", "panel-review", "delivery-review"}
 SERIES_AGENT_STAGES = set(SERIES_STAGE_ORDER)
 SERIES_VALIDATION_PROFILE = "series-production-contract/v1"
+CHAT_SCHEMA_VERSION = "series-agent-chat/v2"
 CODEX_EVENT_STREAM_LIMIT = 16 * 1024 * 1024
 CODEX_PROCESS_SHUTDOWN_TIMEOUT_SECONDS = 5
 RUN_STAGES = REVIEW_STAGES | SERIES_AGENT_STAGES
@@ -70,6 +74,13 @@ DISABLED_FEATURES = [
     "unified_exec",
 ]
 PROVIDER_KEYS = ("name", "base_url", "wire_api", "env_key", "requires_openai_auth")
+APP_PROVIDER_ENV = {
+    "api_key": "STORYBOARD_AGENT_API_KEY",
+    "base_url": "STORYBOARD_AGENT_BASE_URL",
+    "model": "STORYBOARD_AGENT_MODEL",
+    "name": "STORYBOARD_AGENT_PROVIDER_NAME",
+    "wire_api": "STORYBOARD_AGENT_WIRE_API",
+}
 SCREENPLAY_CHAT_OUTPUT_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -146,10 +157,43 @@ PROJECT_ART_DIRECTION_CHAT_OUTPUT_SCHEMA = {
         },
     },
 }
+ASSET_CATALOG_CHAT_OUTPUT_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["reply", "updates"],
+    "properties": {
+        "reply": {"type": "string", "minLength": 1},
+        "updates": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["scope", "key", "field", "value"],
+                "properties": {
+                    "scope": {"enum": ["asset", "version"]},
+                    "key": {"type": "string", "minLength": 1},
+                    "field": {
+                        "enum": [
+                            "name", "aliases", "basic_description", "sources",
+                            "version_trigger", "brief_description", "design_description",
+                        ]
+                    },
+                    "value": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {"type": "array"},
+                        ]
+                    },
+                },
+            },
+        },
+    },
+}
 CHAT_OUTPUT_SCHEMAS = {
     "series-screenplay": SCREENPLAY_CHAT_OUTPUT_SCHEMA,
     "series-direction": PROJECT_DIRECTION_CHAT_OUTPUT_SCHEMA,
     "series-art": PROJECT_ART_DIRECTION_CHAT_OUTPUT_SCHEMA,
+    "series-assets": ASSET_CATALOG_CHAT_OUTPUT_SCHEMA,
 }
 PASSTHROUGH_ENVIRONMENT_KEYS = (
     "COMSPEC",
@@ -367,7 +411,7 @@ def create_agent_chat_session(root_path: Path, project_id: str, stage: str, titl
     base = get_project_base(root_path, project_id)
     session_id = f"chat-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:6]}"
     record = {
-        "schemaVersion": "series-agent-chat/v1",
+        "schemaVersion": CHAT_SCHEMA_VERSION,
         "sessionId": session_id,
         "projectId": project_id,
         "title": title.strip() or "全集工作讨论",
@@ -387,7 +431,11 @@ def list_agent_chat_sessions(root_path: Path, project_id: str) -> list[dict[str,
     base = get_project_base(root_path, project_id)
     root = base / "artifacts" / "agent_chat"
     records = [read_json(path, {}) for path in root.glob("*/session.json")] if root.is_dir() else []
-    return sorted((row for row in records if row), key=lambda row: str(row.get("updatedAt") or ""), reverse=True)
+    return sorted(
+        (row for row in records if row.get("schemaVersion") == CHAT_SCHEMA_VERSION),
+        key=lambda row: str(row.get("updatedAt") or ""),
+        reverse=True,
+    )
 
 
 def get_agent_chat_session(root_path: Path, project_id: str, session_id: str) -> dict[str, Any]:
@@ -423,6 +471,22 @@ def append_agent_chat_message(
 
 
 async def execute_agent_chat_turn(root_path: Path, project_id: str, session_id: str, executable: str) -> None:
+    try:
+        await _execute_agent_chat_turn(root_path, project_id, session_id, executable)
+    except Exception as exc:
+        base = get_project_base(root_path, project_id)
+        path = chat_session_path(base, session_id)
+        record = read_json(path, None)
+        if isinstance(record, dict):
+            record.update({
+                "status": "failed",
+                "updatedAt": utc_now(),
+                "error": sanitize_agent_error(str(exc)),
+            })
+            write_json(path, record)
+
+
+async def _execute_agent_chat_turn(root_path: Path, project_id: str, session_id: str, executable: str) -> None:
     base = get_project_base(root_path, project_id)
     session_path = chat_session_path(base, session_id)
     record = read_json(session_path, None)
@@ -433,17 +497,55 @@ async def execute_agent_chat_turn(root_path: Path, project_id: str, session_id: 
     turn_dir.mkdir(parents=True, exist_ok=False)
     stage = str(record.get("stage") or "series-screenplay")
     sources = chat_context_sources(base, stage)
-    context = write_locked_context(turn_dir, base, sources, "", "")
-    workspace = write_locked_workspace(turn_dir, base, context)
+    runtime = record.get("runtime") if isinstance(record.get("runtime"), dict) else {}
+    runtime_root = Path(str(runtime.get("root") or "")) if runtime.get("root") else None
+    thread_id = str(record.get("codexThreadId") or "").strip()
+    stored_sources = (runtime.get("context") or {}).get("sources") if isinstance(runtime.get("context"), dict) else []
+    current_sources = [
+        {"path": source.relative_to(base).as_posix(), "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
+        for source in sources
+    ]
+    runtime_is_current = [
+        {"path": str(row.get("path") or ""), "sha256": str(row.get("sha256") or "")}
+        for row in stored_sources
+        if isinstance(row, dict)
+    ] == current_sources
+    if runtime_root is None or not runtime_root.is_dir() or not runtime_is_current:
+        runtime_root = session_path.parent / f"runtime-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:6]}"
+        runtime_root.mkdir(parents=True, exist_ok=True)
+        context = write_locked_context(runtime_root, base, sources, "", "")
+        workspace = write_locked_workspace(runtime_root, base, context)
+        record["runtime"] = {"root": str(runtime_root), "workspace": str(workspace), "context": context}
+        record["codexThreadId"] = ""
+        thread_id = ""
+    else:
+        context = runtime.get("context") if isinstance(runtime.get("context"), dict) else {}
+        workspace = Path(str(runtime.get("workspace") or runtime_root / "workspace"))
+        if not workspace.is_dir() or not context:
+            context = write_locked_context(runtime_root, base, sources, "", "")
+            workspace = write_locked_workspace(runtime_root, base, context)
+            record["runtime"] = {"root": str(runtime_root), "workspace": str(workspace), "context": context}
+            record["codexThreadId"] = ""
+            thread_id = ""
     isolated_home: Path | None = None
     process: asyncio.subprocess.Process | None = None
     record.update({"status": "running", "updatedAt": utc_now(), "error": ""})
     write_json(session_path, record)
     try:
-        isolated_home, environment, _ = isolated_codex_environment(executable, stage=stage, context_root=workspace)
+        isolated_home, environment, _ = isolated_codex_environment(
+            executable,
+            stage=stage,
+            context_root=workspace,
+            runtime_root=runtime_root / "codex-home",
+        )
         structured_schema = CHAT_OUTPUT_SCHEMAS.get(stage)
         output_path = turn_dir / ("chat-output.json" if structured_schema else "last-message.txt")
-        command = [executable, "--ask-for-approval", "never", "exec", "--json", "--ephemeral", "--sandbox", "read-only", "--color", "never", "--cd", str(workspace)]
+        command = [executable, "--ask-for-approval", "never", "exec"]
+        if thread_id:
+            command.extend(["resume", thread_id])
+            command.extend(["--json"])
+        else:
+            command.extend(["--json", "--sandbox", "read-only", "--color", "never", "--cd", str(workspace)])
         if structured_schema:
             write_json(turn_dir / "output-schema.json", structured_schema)
             command.extend(["--output-schema", str(turn_dir / "output-schema.json")])
@@ -462,16 +564,24 @@ async def execute_agent_chat_turn(root_path: Path, project_id: str, session_id: 
             stderr=asyncio.subprocess.STDOUT,
             limit=CODEX_EVENT_STREAM_LIMIT,
         )
-        prompt = build_agent_chat_prompt(record)
+        prompt = (
+            build_agent_chat_prompt(record, formal_context=chat_formal_context(base, stage))
+            if not thread_id
+            else build_agent_chat_turn_prompt(record)
+        )
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(prompt.encode("utf-8"))
         await process.stdin.drain()
         process.stdin.close()
         last_error = ""
+        captured_thread_id = thread_id
         with (turn_dir / "codex-events.jsonl").open("w", encoding="utf-8") as events:
             while line_bytes := await process.stdout.readline():
                 line = line_bytes.decode("utf-8", errors="replace").rstrip()
                 events.write(sanitize_sensitive_message(line) + "\n")
+                parsed_thread_id = parse_thread_id(line)
+                if parsed_thread_id:
+                    captured_thread_id = parsed_thread_id
                 kind, message = compact_event(line)
                 if kind == "error":
                     last_error = message
@@ -492,11 +602,17 @@ async def execute_agent_chat_turn(root_path: Path, project_id: str, session_id: 
                     applied_updates = apply_project_direction_chat_updates(root_path, project_id, updates)
                 elif stage == "series-art":
                     applied_updates = apply_project_art_direction_chat_updates(root_path, project_id, updates)
+                elif stage == "series-assets":
+                    applied_updates = apply_asset_catalog_chat_updates(root_path, project_id, updates)
         else:
             answer = output_path.read_text(encoding="utf-8", errors="replace").strip()
         if not answer:
             raise RuntimeError("Agent 没有返回可显示的内容。")
         record = read_json(session_path, record)
+        record["codexThreadId"] = captured_thread_id
+        if applied_updates:
+            refreshed_context = refresh_locked_workspace(runtime_root, workspace, base, chat_context_sources(base, stage))
+            record["runtime"] = {"root": str(runtime_root), "workspace": str(workspace), "context": refreshed_context}
         record["messages"].append({
             "messageId": f"msg-{uuid4().hex[:10]}",
             "role": "assistant",
@@ -514,8 +630,9 @@ async def execute_agent_chat_turn(root_path: Path, project_id: str, session_id: 
         record.update({"status": "failed", "updatedAt": utc_now(), "error": str(exc)})
     finally:
         await stop_subprocess(process)
-        if isolated_home:
-            shutil.rmtree(isolated_home, ignore_errors=True)
+        # Chat runtime and Codex session are intentionally retained for the
+        # lifetime of this App conversation. Stage runs may create a new chat
+        # session when their formal result is replaced.
         write_json(session_path, record)
 
 
@@ -547,7 +664,37 @@ def chat_context_sources(base: Path, stage: str = "") -> list[Path]:
     return sources
 
 
-def build_agent_chat_prompt(record: dict[str, Any]) -> str:
+def chat_formal_context(base: Path, stage: str) -> str:
+    artifact_names = {
+        "series-screenplay": ("screenplay-analysis",),
+        "series-direction": ("screenplay-analysis", "project-direction"),
+        "series-art": ("screenplay-analysis", "project-art-direction"),
+        "series-assets": ("screenplay-analysis", "project-art-direction", "asset-catalog"),
+        "series-continuity": ("asset-catalog", "continuity-sheet"),
+    }.get(stage, ())
+    base_series = base / "artifacts" / "series"
+    sections: list[str] = []
+    for name in artifact_names:
+        path = base_series / ARTIFACT_FILES[name]
+        value = read_json(path, None)
+        if isinstance(value, dict):
+            sections.append(f"### 正式产物：{name}\n```json\n{json.dumps(value, ensure_ascii=False, indent=2)}\n```")
+    return "\n\n".join(sections)
+
+
+def build_agent_chat_turn_prompt(record: dict[str, Any]) -> str:
+    messages = record.get("messages") or []
+    latest = next((row for row in reversed(messages) if row.get("role") == "user"), None)
+    context = record.get("context") or {}
+    return f"""请继续当前全集生产讨论 Session，直接回答本轮用户问题。你已经拥有本 Session 首轮加载的正式阶段产物；不要重复读取全部资料。
+
+本轮页面上下文：{json.dumps(context, ensure_ascii=False)}
+本轮用户问题：{str((latest or {}).get('content') or '').strip()}
+
+如果需要核对未注入的剧本原文或其他允许输入，只做定向读取。严格遵守本阶段字段修改范围，并按既定输出 Schema 返回。"""
+
+
+def build_agent_chat_prompt(record: dict[str, Any], formal_context: str = "") -> str:
     messages = record.get("messages") or []
     history = "\n\n".join(
         f"{'用户' if row.get('role') == 'user' else 'Agent'}：{str(row.get('content') or '')}"
@@ -593,6 +740,19 @@ def build_agent_chat_prompt(record: dict[str, Any]) -> str:
 - 不读取或引用项目导演指导，不产出资产清单、资产版本或具体资产描述。
 - 最终按输出 Schema 返回 `reply` 和 `updates`；不要声称应用了未包含在 updates 中的修改。
 """
+    elif stage == "series-assets":
+        stage_rules = """
+
+全集资产会话规则：
+- 先读取当前正式 `asset-catalog`、正式剧本分析和项目美术总指导；剧本原文只在核对具体事实时定向读取。
+- 普通询问、讨论和解释时，`updates` 必须为空。
+- 只有用户明确要求修改正式资产内容时，才返回最少量的 `updates`。
+- `asset` 的 key 使用现有 asset_id，只可修改 name、aliases、basic_description、sources。
+- `version` 的 key 使用现有 version_id，只可修改 name、version_trigger、brief_description、design_description、sources。
+- 不得修改或生成 asset_id、version_id、图片 ID、图片文件名、图片路径、reference_images、selected_reference_image，也不得删除资产或版本。
+- 不得因名称相同合并资产；不得顺带修改用户没有要求的字段。
+- 最终按输出 Schema 返回 `reply` 和 `updates`；不要声称应用了未包含在 updates 中的修改。
+"""
     return f"""你是独立动画生产 App 的全集生产讨论助手。请使用中文直接回答用户当前问题。
 
 当前页面上下文：
@@ -601,17 +761,22 @@ def build_agent_chat_prompt(record: dict[str, Any]) -> str:
 - 当前资产：{context.get('assetName') or '未选择'} {context.get('assetId') or ''}
 - 当前版本：{context.get('versionName') or '未选择'} {context.get('versionId') or ''}
 - 当前场次：{context.get('sceneId') or '未选择'}
+- 当前讨论项：{context.get('focusLabel') or '未指定'} {f"({context.get('focusPath')})" if context.get('focusPath') else ''}
 
 工作规则：
-1. 默认是讨论与建议模式；只有剧本分析、导演指导或项目美术总指导阶段，且用户明确要求修改时，才按下方规则提交受限字段更新。其他阶段不得修改正式产物。
+1. 默认是讨论与建议模式；只有剧本分析、导演指导、项目美术总指导或全集资产阶段，且用户明确要求修改时，才按下方规则提交受限字段更新。场记阶段不得修改正式产物。
 2. 只可使用 series_context 提供的项目剧本和已确认全集产物；不得调用本机 Skill、其他 MCP、插件、浏览器、网络或项目外资料。
-3. 先根据问题按需读取 manifest、相关正式产物或剧本片段。不要为了简单页面操作问题通读全集。
+3. App 已在下方注入当前阶段正式产物；无需先调用 `read_series_artifact` 重复读取。只有核对未注入的剧本原文或其他允许输入时，才做定向读取。
 4. 明确区分已确认事实、根据剧本作出的判断和建议。资料不足时直接说明。
 5. 回答适合生产人员阅读，避免技术字段堆砌；默认简洁，需要时再展开。
+6. 若页面指定了当前讨论项，优先围绕该项回答；需要修改时仍须遵守本阶段允许更新的字段和最小修改原则。
 {stage_rules}
 
 本会话记录：
 {history}
+
+App 已锁定的当前正式阶段产物：
+{formal_context or '（本阶段暂无已确认正式产物；请按允许输入核对。）'}
 """
 
 
@@ -702,6 +867,71 @@ def apply_project_art_direction_chat_updates(root_path: Path, project_id: str, u
     return ["项目美术总指导"]
 
 
+def apply_asset_catalog_chat_updates(root_path: Path, project_id: str, updates: list[dict[str, Any]]) -> list[str]:
+    view = read_series_asset_catalog(root_path, project_id)
+    assets = json.loads(json.dumps(view["assets"], ensure_ascii=False))
+    asset_fields = {"name": str, "aliases": list, "basic_description": str, "sources": list}
+    version_fields = {"name": str, "version_trigger": str, "brief_description": str, "design_description": str, "sources": list}
+    applied: list[str] = []
+
+    for update in updates:
+        scope = str(update.get("scope") or "")
+        key = str(update.get("key") or "")
+        field = str(update.get("field") or "")
+        value = update.get("value")
+        if scope == "asset" and field in asset_fields and isinstance(value, asset_fields[field]):
+            validate_asset_chat_value(field, value)
+            row = next((asset for kind in assets.values() for asset in kind if str(asset.get("asset_id") or "") == key), None)
+            if row is None:
+                raise ValueError(f"正式资产目录中不存在资产：{key}。")
+            row[field] = value
+            applied.append(f"{key} 的{asset_field_label(field)}")
+            continue
+        if scope == "version" and field in version_fields and isinstance(value, version_fields[field]):
+            validate_asset_chat_value(field, value)
+            row = next((version for kind in assets.values() for asset in kind for version in asset.get("versions") or [] if str(version.get("version_id") or "") == key), None)
+            if row is None:
+                raise ValueError(f"正式资产目录中不存在版本：{key}。")
+            row[field] = value
+            applied.append(f"{key} 的{asset_field_label(field)}")
+            continue
+        raise ValueError(f"不支持的资产目录会话修改：{scope}.{field}。")
+
+    save_series_asset_catalog(root_path, project_id, assets, int(view["revision"]), "Agent 会话维护正式资产目录")
+    return applied
+
+
+def validate_asset_chat_value(field: str, value: Any) -> None:
+    if field == "aliases":
+        if any(not isinstance(item, str) or not item.strip() for item in value):
+            raise ValueError("资产别名必须是非空文字列表。")
+        return
+    if field == "sources":
+        for source in value:
+            if not isinstance(source, dict) or set(source) != {"source_type", "location", "note"}:
+                raise ValueError("资产来源必须包含 source_type、location 和 note。")
+            if source.get("source_type") not in {"explicit", "certain_inference", "art_design"}:
+                raise ValueError("资产来源类型无效。")
+            location = source.get("location")
+            if not isinstance(location, dict) or not str(location.get("source_ref") or "").strip() or not str(source.get("note") or "").strip():
+                raise ValueError("资产来源必须包含可定位文件和说明。")
+        return
+    if field != "version_trigger" and isinstance(value, str) and not value.strip():
+        raise ValueError(f"资产字段 {field} 不能为空。")
+
+
+def asset_field_label(field: str) -> str:
+    return {
+        "name": "名称",
+        "aliases": "别名",
+        "basic_description": "稳定身份说明",
+        "version_trigger": "版本切换条件",
+        "brief_description": "版本简述",
+        "design_description": "生产设计说明",
+        "sources": "来源依据",
+    }.get(field, field)
+
+
 def create_agent_run(
     root_path: Path,
     project_id: str,
@@ -711,12 +941,19 @@ def create_agent_run(
     instruction: str,
     model: str = "",
     base_run_id: str = "",
+    fresh_start: bool = False,
 ) -> dict[str, Any]:
     if stage not in RUN_STAGES:
         raise ValueError("不支持的 Agent Run 阶段。")
     base = get_project_base(root_path, project_id)
     prerequisite = resolve_series_prerequisite(base, stage)
     scope = resolve_run_scope(base, stage) if stage in SERIES_AGENT_STAGES else {"mode": "initial", "priorEpisodeIds": [], "taskEpisodeIds": []}
+    if fresh_start:
+        if stage not in {"series-screenplay", "series-direction", "series-art", "series-assets"}:
+            raise ValueError("只有剧本分析、导演指导、美术指导和资产提取支持全新重新执行。")
+        scope = {"mode": "initial", "priorEpisodeIds": [], "taskEpisodeIds": [path.stem.upper() for path in episode_paths(base)]}
+    if stage == "series-assets" and scope["mode"] == "formal_revision" and not fresh_start:
+        raise ValueError("正式资产目录没有新增剧本可增量处理；如需从头提取，请使用清空重建。")
     revision = {"mode": scope["mode"], "baseRunId": "", "baseArtifact": ""}
     if revision["mode"] == "formal_revision":
         revision["baseArtifact"] = next(
@@ -731,12 +968,15 @@ def create_agent_run(
         revision = {"mode": "candidate_revision", "baseRunId": base_run_id, "baseArtifact": "revision-base"}
     if revision["mode"] in {"candidate_revision", "formal_revision"} and not instruction.strip():
         raise ValueError("修订现有候选或正式产物时必须填写明确的修订要求。")
+    if fresh_start and stage == "series-assets":
+        clear_asset_stage_for_rebuild(base)
     sources = resolve_stage_sources(
         base,
         stage,
         episode_id,
         prerequisite,
         scope["taskEpisodeIds"] if stage in SERIES_AGENT_STAGES else None,
+        include_current=not fresh_start,
     )
     if revision_source is not None:
         sources.append(revision_source)
@@ -820,6 +1060,7 @@ def create_agent_run(
         "runMode": revision["mode"],
         "baseRunId": revision["baseRunId"],
         "baseArtifact": revision["baseArtifact"],
+        "freshStart": fresh_start,
         "parameters": parameters,
         "model": model,
         "codexThreadId": "",
@@ -914,10 +1155,14 @@ async def execute_agent_run(root_path: Path, project_id: str, stage: str, run_id
         if validation["status"] == "passed" and stage in SERIES_AGENT_STAGES:
             write_json(directory / "candidate-output.json", candidate_output)
             blocking = unresolved_confirmation_conflicts(stage, candidate_output)
-            if not blocking and stage != "series-art":
+            if not blocking and (stage != "series-art" or record.get("freshStart")):
                 formalized_at = utc_now()
                 materialize_stage(base, stage, directory / "candidate-output.json", run_id, formalized_at)
                 record.update({"reviewStatus": "confirmed", "reviewedAt": formalized_at})
+                if record.get("freshStart"):
+                    label = {"series-screenplay": "剧本分析", "series-direction": "总导演指导", "series-art": "总美术指导", "series-assets": "资产提取"}.get(stage, "全集工作")
+                    chat = create_agent_chat_session(root_path, project_id, stage, f"{label}讨论")
+                    record["replacementChatSessionId"] = chat["sessionId"]
         record["status"] = "completed"
         if validation["status"] != "passed":
             add_event(record, "error", "输出校验失败，未写入正式产物")
@@ -976,6 +1221,42 @@ def list_agent_runs(root_path: Path, project_id: str, stage: str = "") -> list[d
 def get_series_pipeline_state(root_path: Path, project_id: str) -> dict[str, Any]:
     base = get_project_base(root_path, project_id)
     return build_series_state(base, list_agent_runs(root_path, project_id))
+
+
+def acknowledge_current_asset_catalog(root_path: Path, project_id: str) -> dict[str, Any]:
+    """Keep the formal catalog while accepting the current upstream inputs."""
+    base = get_project_base(root_path, project_id)
+    target = stage_artifact_path(base, "series-assets")
+    if not target.is_file():
+        raise FileNotFoundError(target)
+    required = SERIES_STAGE_CONFIG["series-assets"].get("required_artifacts") or []
+    missing = [name for name in required if not artifact_path(base, name).is_file()]
+    if missing:
+        raise ValueError("无法确认当前资产目录，缺少正式前置产物：" + "、".join(missing))
+
+    meta_path = stage_meta_path(base, "series-assets")
+    meta = read_json(meta_path, {})
+    now = utc_now()
+    history = meta.get("compatibilityReviews") if isinstance(meta.get("compatibilityReviews"), list) else []
+    history.append({
+        "reviewedAt": now,
+        "reviewedBy": "本机用户",
+        "decision": "keep_current_catalog",
+        "sourceManifestDigest": source_manifest_digest(base),
+    })
+    meta.update({
+        "schemaVersion": "series-artifact-meta/v1",
+        "stage": "series-assets",
+        "sourceManifestDigest": source_manifest_digest(base),
+        "sourceArtifactDigests": {
+            name: hashlib.sha256(artifact_path(base, name).read_bytes()).hexdigest()
+            for name in required
+        },
+        "lastCompatibilityReviewAt": now,
+        "compatibilityReviews": history[-100:],
+    })
+    write_json(meta_path, meta)
+    return get_series_pipeline_state(root_path, project_id)
 
 
 def get_formal_series_artifact(root_path: Path, project_id: str, artifact_name: str) -> dict[str, Any]:
@@ -1465,9 +1746,10 @@ def resolve_stage_sources(
     episode_id: str,
     prerequisite: dict[str, Any] | None = None,
     task_episode_ids: list[str] | None = None,
+    include_current: bool = True,
 ) -> list[Path]:
     if stage in SERIES_AGENT_STAGES:
-        return resolve_series_stage_sources(base, stage, task_episode_ids)
+        return resolve_series_stage_sources(base, stage, task_episode_ids, include_current=include_current)
     candidates = {
         "episode-review": [base / "artifacts" / "episode_context" / f"{episode_id}.json", base / "artifacts" / "episode_assets" / f"{episode_id}.json", base / "artifacts" / "episode_panels" / f"{episode_id}.json"],
         "panel-review": [base / "artifacts" / "episode_context" / f"{episode_id}.json", base / "artifacts" / "episode_panels" / f"{episode_id}.json"],
@@ -1520,6 +1802,20 @@ def write_locked_workspace(directory: Path, base: Path, context: dict[str, Any])
         if hashlib.sha256(target.read_bytes()).hexdigest() != row["sha256"]:
             raise RuntimeError(f"Locked input copy failed integrity check: {row['path']}")
     return workspace
+
+
+def refresh_locked_workspace(directory: Path, workspace: Path, base: Path, sources: list[Path]) -> dict[str, Any]:
+    context = write_locked_context(directory, base, sources, "", "")
+    for row in context["sources"]:
+        relative = Path(str(row["path"]))
+        source = (base / relative).resolve()
+        source.relative_to(base.resolve())
+        target = workspace / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        if hashlib.sha256(target.read_bytes()).hexdigest() != row["sha256"]:
+            raise RuntimeError(f"Locked input refresh failed integrity check: {row['path']}")
+    return context
 
 
 def build_run_prompt(stage: str, context: dict[str, Any], instruction: str, output_path: Path, locked_workspace: Path) -> str:
@@ -2278,7 +2574,7 @@ def derive_live_progress(events_path: Path, record: dict[str, Any]) -> dict[str,
 def sanitize_agent_error(message: str) -> str:
     lowered = message.lower()
     if "401 unauthorized" in lowered or "incorrect api key" in lowered or "invalid_api_key" in lowered:
-        return "模型 Provider 认证失败，请检查本机 Codex 配置中的 Base URL 与 Key。"
+        return "模型 Provider 认证失败，请检查设置页 Agent API 中的 Base URL 与 Key。"
     if "request timed out" in lowered:
         return "Codex 请求超时，正在重试；若最终失败可稍后重新运行。"
     return sanitize_sensitive_message(message)
@@ -2315,9 +2611,15 @@ def isolated_codex_environment(
     executable: str,
     stage: str = "",
     context_root: Path | None = None,
+    runtime_root: Path | None = None,
+    provider_profile: dict[str, Any] | None = None,
 ) -> tuple[Path, dict[str, str], dict[str, Any]]:
-    provider_profile = load_host_provider_profile()
-    isolated_home = Path(tempfile.mkdtemp(prefix="storyboard-codex-home-"))
+    provider_profile = provider_profile or load_host_provider_profile()
+    if runtime_root is None:
+        isolated_home = Path(tempfile.mkdtemp(prefix="storyboard-codex-home-"))
+    else:
+        isolated_home = runtime_root.resolve()
+        isolated_home.mkdir(parents=True, exist_ok=True)
     codex_home = isolated_home / ".codex"
     user_home = isolated_home / "user"
     temp_home = isolated_home / "temp"
@@ -2355,12 +2657,24 @@ def isolated_codex_environment(
     environment["PATH"] = executable_dir + os.pathsep + environment.get("PATH", "")
     env_key = str(provider_profile["provider"].get("env_key") or "")
     if env_key:
-        environment[env_key] = os.environ[env_key]
+        api_key = str(provider_profile.get("apiKey") or os.environ.get(env_key) or "")
+        if not api_key:
+            raise RuntimeError(f"Provider 环境变量 {env_key} 不存在。")
+        environment[env_key] = api_key
     return isolated_home, environment, provider_profile
 
 
 def load_host_provider_profile() -> dict[str, Any]:
-    host_codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve()
+    stored_profile = load_stored_agent_provider_profile()
+    if stored_profile is not None:
+        return stored_profile
+
+    app_profile = load_app_provider_profile()
+    if app_profile is not None:
+        return app_profile
+
+    configured_home = str(os.environ.get("CODEX_HOME") or "").strip()
+    host_codex_home = Path(configured_home).resolve() if configured_home else (Path.home() / ".codex").resolve()
     config_path = host_codex_home / "config.toml"
     if not config_path.is_file():
         raise RuntimeError("未找到本机 Codex Provider 配置。")
@@ -2385,10 +2699,140 @@ def load_host_provider_profile() -> dict[str, Any]:
         "provider": provider,
         "model": str(config.get("model") or "").strip(),
         "reasoningEffort": str(config.get("model_reasoning_effort") or "").strip(),
+        "apiKey": str(os.environ.get(env_key) or ""),
     }
 
 
-def write_minimal_codex_config(path: Path, profile: dict[str, Any], series_tool: dict[str, str] | None = None) -> None:
+def stored_agent_provider_profile(settings: Any) -> dict[str, Any]:
+    return {
+        "providerName": "storyboard-app-provider",
+        "provider": {
+            "name": str(settings.name or "App Agent Provider"),
+            "base_url": str(settings.baseUrl).rstrip("/"),
+            "wire_api": "responses",
+            "env_key": APP_PROVIDER_ENV["api_key"],
+            "requires_openai_auth": False,
+        },
+        "model": str(settings.model),
+        "reasoningEffort": "" if settings.reasoningEffort == "default" else str(settings.reasoningEffort),
+        "apiKey": str(settings.apiKey),
+    }
+
+
+def load_stored_agent_provider_profile() -> dict[str, Any] | None:
+    from server.settings.service import get_settings, validate_agent_settings
+
+    settings = get_settings().agent
+    if not settings.enabled:
+        return None
+    validate_agent_settings(settings, require_enabled=True)
+    return stored_agent_provider_profile(settings)
+
+
+def load_app_provider_profile() -> dict[str, Any] | None:
+    """Load the App-only Agent provider without reading or changing host Codex auth."""
+    api_key = str(os.environ.get(APP_PROVIDER_ENV["api_key"]) or "").strip()
+    configured_values = {}
+    for key, env_name in APP_PROVIDER_ENV.items():
+        if key == "api_key":
+            continue
+        value = str(os.environ.get(env_name) or "").strip()
+        if value:
+            configured_values[key] = value
+    if not api_key and not configured_values:
+        return None
+    if not api_key:
+        raise RuntimeError(f"App Provider 已配置但缺少 {APP_PROVIDER_ENV['api_key']}。")
+    base_url = configured_values.get("base_url") or "https://api.openai.com/v1"
+    model = configured_values.get("model") or "gpt-5.6-terra"
+    wire_api = configured_values.get("wire_api") or "responses"
+    if wire_api != "responses":
+        raise RuntimeError("App Provider 的 wire_api 必须是 responses。")
+    return {
+        "providerName": configured_values.get("name") or "App Provider",
+        "provider": {
+            "name": configured_values.get("name") or "App Provider",
+            "base_url": base_url.rstrip("/"),
+            "wire_api": "responses",
+            "env_key": APP_PROVIDER_ENV["api_key"],
+            "requires_openai_auth": False,
+        },
+        "model": model,
+        "reasoningEffort": str(os.environ.get("STORYBOARD_AGENT_REASONING_EFFORT") or "").strip(),
+        "apiKey": api_key,
+    }
+
+
+async def test_agent_provider(payload: dict[str, Any]) -> dict[str, Any]:
+    from server.settings.service import preview_agent_settings, validate_agent_settings
+
+    settings = preview_agent_settings({**payload, "enabled": True})
+    validate_agent_settings(settings, require_enabled=True)
+    executable = resolve_codex_executable()
+    if not executable:
+        raise RuntimeError("本机未找到 Codex CLI。")
+    isolated_home: Path | None = None
+    process: asyncio.subprocess.Process | None = None
+    try:
+        isolated_home, environment, _ = isolated_codex_environment(
+            executable,
+            provider_profile=stored_agent_provider_profile(settings),
+        )
+        command = [
+            executable,
+            "--ask-for-approval", "never",
+            "exec",
+            "--json",
+            "--ephemeral",
+            "--sandbox", "read-only",
+            "--color", "never",
+            "--cd", str(isolated_home / "user"),
+        ]
+        process = await asyncio.create_subprocess_exec(
+            *command,
+            env=environment,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            limit=CODEX_EVENT_STREAM_LIMIT,
+        )
+        stdout, _ = await asyncio.wait_for(
+            process.communicate("只回复 OK，不要调用任何工具。".encode("utf-8")),
+            timeout=60,
+        )
+        output = stdout.decode("utf-8", errors="replace")
+        if process.returncode:
+            errors = [compact_event(line)[1] for line in output.splitlines() if compact_event(line)[0] == "error"]
+            raise RuntimeError(errors[-1] if errors else f"Codex CLI 测试失败，状态码 {process.returncode}。")
+        answer = ""
+        for line in output.splitlines():
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            item = event.get("item") if isinstance(event.get("item"), dict) else {}
+            if item.get("type") == "agent_message":
+                answer = str(item.get("text") or "").strip()
+        return {
+            "ok": True,
+            "provider": settings.name,
+            "model": settings.model,
+            "baseUrl": settings.baseUrl,
+            "response": answer[:200] or "Codex CLI 已成功完成测试。",
+        }
+    except asyncio.TimeoutError as exc:
+        raise RuntimeError("Codex CLI 连接测试超时。") from exc
+    finally:
+        await stop_subprocess(process)
+        if isolated_home:
+            shutil.rmtree(isolated_home, ignore_errors=True)
+
+
+def write_minimal_codex_config(
+    path: Path,
+    profile: dict[str, Any],
+    series_tool: dict[str, str] | None = None,
+) -> None:
     provider_name = str(profile["providerName"])
     lines = [
         f"model_provider = {toml_string(provider_name)}",

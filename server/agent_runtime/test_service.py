@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 from server.agent_runtime.service import (
     CODEX_EVENT_STREAM_LIMIT,
+    acknowledge_current_asset_catalog,
+    apply_asset_catalog_chat_updates,
     apply_continuity_resolutions,
     codex_capabilities,
     codex_output_schema,
@@ -20,7 +22,9 @@ from server.agent_runtime.service import (
     create_agent_chat_session,
     append_agent_chat_message,
     build_agent_chat_prompt,
+    build_agent_chat_turn_prompt,
     build_series_agent_prompt,
+    chat_formal_context,
     chat_context_sources,
     derive_runtime_coverage,
     derive_live_progress,
@@ -30,6 +34,9 @@ from server.agent_runtime.service import (
     get_formal_series_artifact,
     get_series_pipeline_state,
     isolated_codex_environment,
+    load_host_provider_profile,
+    load_stored_agent_provider_profile,
+    list_agent_chat_sessions,
     merge_continuity_candidate_revision,
     normalize_candidate_output,
     review_agent_run,
@@ -130,6 +137,42 @@ def write_checked_episode(base: Path, episode_id: str, *scenes: tuple[str, str])
 
 
 class AgentRuntimeTests(unittest.TestCase):
+    def test_new_chat_contract_ignores_legacy_sessions(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            legacy = base / "artifacts" / "agent_chat" / "chat-legacy"
+            current = base / "artifacts" / "agent_chat" / "chat-current"
+            legacy.mkdir(parents=True)
+            current.mkdir(parents=True)
+            write_json(legacy / "session.json", {"schemaVersion": "series-agent-chat/v1", "sessionId": "chat-legacy", "updatedAt": "2026-01-02"})
+            write_json(current / "session.json", {"schemaVersion": "series-agent-chat/v2", "sessionId": "chat-current", "updatedAt": "2026-01-01"})
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                sessions = list_agent_chat_sessions(base, "P")
+            self.assertEqual([row["sessionId"] for row in sessions], ["chat-current"])
+
+    def test_chat_prompt_injects_formal_artifact_without_requiring_mcp_read(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", minimal_screenplay_output())
+            prompt = build_agent_chat_prompt(
+                {"projectId": "P", "stage": "series-screenplay", "messages": [{"role": "user", "content": "补一句"}], "context": {}},
+                chat_formal_context(base, "series-screenplay"),
+            )
+            self.assertIn("App 已锁定的当前正式阶段产物", prompt)
+            self.assertIn("小禾在房间里决定离开", prompt)
+            self.assertIn("无需先调用 `read_series_artifact`", prompt)
+
+    def test_chat_turn_prompt_only_sends_new_user_message_after_resume(self):
+        prompt = build_agent_chat_turn_prompt({
+            "context": {"focusLabel": "全剧梗概"},
+            "messages": [
+                {"role": "user", "content": "旧问题"},
+                {"role": "assistant", "content": "旧回答"},
+                {"role": "user", "content": "新问题"},
+            ],
+        })
+        self.assertIn("新问题", prompt)
+        self.assertNotIn("旧问题", prompt)
     def test_series_prompt_names_every_required_formal_artifact(self):
         prompt = build_series_agent_prompt(
             "series-assets",
@@ -178,13 +221,49 @@ class AgentRuntimeTests(unittest.TestCase):
                     "stageLabel": "全集资产",
                     "assetId": "CHAR-001",
                     "versionId": "CHAR-001-V01",
+                    "focusLabel": "故事世界",
+                    "focusPath": "series_analysis.story_world",
                 })
             prompt = build_agent_chat_prompt(updated)
         self.assertEqual(updated["status"], "queued")
         self.assertEqual(updated["messages"][0]["role"], "user")
         self.assertIn("这个版本为什么存在", prompt)
-        self.assertIn("其他阶段不得修改正式产物", prompt)
+        self.assertIn("场记阶段不得修改正式产物", prompt)
+        self.assertIn("不得修改或生成 asset_id", prompt)
         self.assertIn("CHAR-001-V01", prompt)
+        self.assertIn("故事世界", prompt)
+        self.assertIn("series_analysis.story_world", prompt)
+
+    def test_asset_chat_updates_business_content_without_touching_ids_or_images(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "artifacts" / "series" / "asset-catalog.json", {
+                "project_id": "P",
+                "assets": {
+                    "characters": [{
+                        "asset_id": "CHAR-0001", "name": "团团", "aliases": [], "basic_description": "幼女", "sources": [],
+                        "versions": [{
+                            "version_id": "CHAR-0001-V01", "name": "默认版", "brief_description": "旧简述", "design_description": "旧设计", "version_trigger": "", "sources": [],
+                            "reference_images": [{"id": "IMG-1", "label": "正式图", "url": "/ref.png", "path": "assets/candidates/characters/CHAR-0001_ref.png"}],
+                            "selected_reference_image": "/ref.png",
+                        }],
+                    }],
+                    "scenes": [], "props": [],
+                },
+            })
+            with patch("server.agent_runtime.service.get_project_base", return_value=base), patch("server.assets.series_catalog.get_project_base", return_value=base):
+                applied = apply_asset_catalog_chat_updates(base, "P", [
+                    {"scope": "asset", "key": "CHAR-0001", "field": "name", "value": "团团郡主"},
+                    {"scope": "version", "key": "CHAR-0001-V01", "field": "design_description", "value": "新的生产设计说明"},
+                ])
+            catalog = read_json(base / "artifacts" / "series" / "asset-catalog.json", {})
+            asset = catalog["assets"]["characters"][0]
+            version = asset["versions"][0]
+            self.assertEqual(applied, ["CHAR-0001 的名称", "CHAR-0001-V01 的生产设计说明"])
+            self.assertEqual(asset["asset_id"], "CHAR-0001")
+            self.assertEqual(version["version_id"], "CHAR-0001-V01")
+            self.assertEqual(version["reference_images"][0]["id"], "IMG-1")
+            self.assertEqual(version["selected_reference_image"], "/ref.png")
 
     def test_chat_context_uses_locked_script_instead_of_input_draft(self):
         with TemporaryDirectory() as temporary:
@@ -496,6 +575,85 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertEqual(detail["context"]["professionalTask"]["project_requirements"], "把题材标签改为古装奇幻")
             self.assertIn("read_series_artifact` 读取 `screenplay-analysis", detail["prompt"])
 
+    def test_fresh_restart_excludes_current_artifact_and_uses_initial_contract(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {}})
+            write_checked_episode(base, "EP01")
+            current = base / "artifacts" / "series" / "screenplay-analysis.json"
+            write_json(current, {"project_id": "P", "series_analysis": {"full_story_synopsis": "旧结果"}})
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                restarted = create_agent_run(base, "P", "series-screenplay", "", "", "", fresh_start=True)
+                detail = get_agent_run(base, "P", "series-screenplay", restarted["runId"])
+
+            self.assertTrue(detail["freshStart"])
+            self.assertEqual(detail["runMode"], "initial")
+            self.assertEqual(detail["context"]["professionalTask"]["mode"], "initial")
+            self.assertNotIn("artifacts/series/screenplay-analysis.json", [row["path"] for row in detail["context"]["sources"]])
+            self.assertFalse((base / "artifacts" / "agent_runs" / "series-screenplay" / restarted["runId"] / "workspace" / "artifacts" / "series" / "screenplay-analysis.json").exists())
+
+    def test_asset_fresh_restart_excludes_current_catalog(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {"visualStandard": "3d_guoman"}})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"schema_version": "series-screenplay-analysis/v2"})
+            write_json(base / "artifacts" / "series" / "project-art-direction.json", {"schema_version": "series-project-art-direction/v3"})
+            write_json(base / "artifacts" / "series" / "asset-catalog.json", {"schema_version": "series-asset-catalog/v1", "assets": {}})
+            write_json(base / "artifacts" / "series" / "continuity-sheet.json", {"scenes": []})
+            write_json(base / "asset_usage.json", {"assignments": []})
+            write_json(base / "asset_states.json", {"events": []})
+            write_json(base / "artifacts" / "episode_assets" / "EP01.json", {"assets": {}})
+            (base / "assets" / "candidates" / "characters").mkdir(parents=True)
+            (base / "assets" / "candidates" / "characters" / "old.png").write_bytes(b"old")
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                session = create_agent_chat_session(base, "P", "series-assets", "旧资产讨论")
+                restarted = create_agent_run(base, "P", "series-assets", "", "", "", fresh_start=True)
+                detail = get_agent_run(base, "P", "series-assets", restarted["runId"])
+
+            self.assertTrue(detail["freshStart"])
+            self.assertEqual(detail["runMode"], "initial")
+            self.assertNotIn("artifacts/series/asset-catalog.json", [row["path"] for row in detail["context"]["sources"]])
+            self.assertFalse((base / "artifacts" / "agent_runs" / "series-assets" / restarted["runId"] / "workspace" / "artifacts" / "series" / "asset-catalog.json").exists())
+            self.assertFalse((base / "artifacts" / "series" / "continuity-sheet.json").exists())
+            self.assertFalse((base / "asset_usage.json").exists())
+            self.assertFalse((base / "asset_states.json").exists())
+            self.assertFalse((base / "artifacts" / "episode_assets").exists())
+            self.assertFalse((base / "assets" / "candidates").exists())
+            self.assertFalse((base / "artifacts" / "agent_chat" / session["sessionId"]).exists())
+
+    def test_successful_fresh_restart_creates_replacement_chat_session(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "name": "测试项目", "options": {}})
+            write_checked_episode(base, "EP01")
+            isolated_home = base / "isolated-home"
+            isolated_home.mkdir()
+            output = minimal_screenplay_output()
+            output.pop("schema_version")
+
+            async def spawn_process(*args, **kwargs):
+                output_path = Path(args[args.index("--output-last-message") + 1])
+                write_json(output_path, output)
+                return SuccessfulAgentProcess([
+                    mcp_event("get_series_manifest", {}),
+                    mcp_event("read_episode_batch", {"episode_ids": ["EP01"]}),
+                ])
+
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                run = create_agent_run(base, "P", "series-screenplay", "", "", "", fresh_start=True)
+                with patch("server.agent_runtime.service.isolated_codex_environment", return_value=(isolated_home, {}, {})), patch(
+                    "server.agent_runtime.service.codex_feature_names", new=no_codex_features
+                ), patch("server.agent_runtime.service.asyncio.create_subprocess_exec", new=spawn_process):
+                    asyncio.run(execute_agent_run(base, "P", "series-screenplay", run["runId"], "codex"))
+                detail = get_agent_run(base, "P", "series-screenplay", run["runId"])
+
+            session_id = detail.get("replacementChatSessionId", "")
+            self.assertTrue(session_id)
+            session = read_json(base / "artifacts" / "agent_chat" / session_id / "session.json", {})
+            self.assertEqual(session["stage"], "series-screenplay")
+            self.assertEqual(session["title"], "剧本分析讨论")
+
     def test_agent_environment_uses_minimal_codex_home_and_only_provider_key(self):
         with TemporaryDirectory() as temporary:
             host_codex_home = Path(temporary) / "host-codex"
@@ -519,14 +677,16 @@ class AgentRuntimeTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (host_codex_home / "skills" / "private-skill").mkdir(parents=True)
-            with patch.dict(
+            with patch("server.agent_runtime.service.load_stored_agent_provider_profile", return_value=None), patch.dict(
                 os.environ,
                 {
                     "CODEX_HOME": str(host_codex_home),
+                    "HOME": str(Path.home()),
+                    "USERPROFILE": str(Path.home()),
                     "TEST_PROVIDER_KEY": "provider-secret",
                     "UNRELATED_PRIVATE_SECRET": "must-not-pass",
                 },
-                clear=False,
+                clear=True,
             ):
                 isolated_home, environment, profile = isolated_codex_environment("codex.exe")
             try:
@@ -560,7 +720,7 @@ class AgentRuntimeTests(unittest.TestCase):
             )
             context = Path(temporary) / "context"
             context.mkdir()
-            with patch.dict(os.environ, {"CODEX_HOME": str(host_codex_home), "TEST_PROVIDER_KEY": "provider-secret"}, clear=False):
+            with patch("server.agent_runtime.service.load_stored_agent_provider_profile", return_value=None), patch.dict(os.environ, {"CODEX_HOME": str(host_codex_home), "HOME": str(Path.home()), "USERPROFILE": str(Path.home()), "TEST_PROVIDER_KEY": "provider-secret"}, clear=True):
                 isolated_home, environment, _ = isolated_codex_environment("codex.exe", stage="series-screenplay", context_root=context)
             try:
                 config = (Path(environment["CODEX_HOME"]) / "config.toml").read_text(encoding="utf-8")
@@ -573,6 +733,69 @@ class AgentRuntimeTests(unittest.TestCase):
                 self.assertEqual(environment["PYTHONIOENCODING"], "utf-8")
             finally:
                 shutil.rmtree(isolated_home, ignore_errors=True)
+
+    def test_app_provider_environment_overrides_host_codex_provider(self):
+        with TemporaryDirectory() as temporary:
+            host_codex_home = Path(temporary) / "host-codex"
+            host_codex_home.mkdir()
+            (host_codex_home / "config.toml").write_text(
+                '\n'.join([
+                    'model_provider = "host-provider"',
+                    '[model_providers.host-provider]',
+                    'name = "host-provider"',
+                    'base_url = "https://host.invalid/v1"',
+                    'wire_api = "responses"',
+                    'env_key = "HOST_PROVIDER_KEY"',
+                    'requires_openai_auth = true',
+                ]) + '\n',
+                encoding="utf-8",
+            )
+            with patch("server.agent_runtime.service.load_stored_agent_provider_profile", return_value=None), patch.dict(os.environ, {
+                "CODEX_HOME": str(host_codex_home),
+                "HOST_PROVIDER_KEY": "host-secret",
+                "STORYBOARD_AGENT_API_KEY": "app-secret",
+                "STORYBOARD_AGENT_BASE_URL": "https://app.invalid/v1",
+                "STORYBOARD_AGENT_MODEL": "gpt-5.6-terra",
+                "STORYBOARD_AGENT_WIRE_API": "responses",
+                "STORYBOARD_AGENT_PROVIDER_NAME": "app-provider",
+            }, clear=True):
+                profile = load_host_provider_profile()
+                self.assertEqual(profile["providerName"], "app-provider")
+                self.assertEqual(profile["provider"]["base_url"], "https://app.invalid/v1")
+                self.assertFalse(profile["provider"]["requires_openai_auth"])
+                isolated_home, environment, _ = isolated_codex_environment("codex.exe")
+            try:
+                self.assertEqual(environment["STORYBOARD_AGENT_API_KEY"], "app-secret")
+                self.assertNotIn("HOST_PROVIDER_KEY", environment)
+            finally:
+                shutil.rmtree(isolated_home, ignore_errors=True)
+
+    def test_saved_app_provider_takes_priority_over_environment_and_host_provider(self):
+        stored = {
+            "providerName": "storyboard-app-provider",
+            "provider": {
+                "name": "Saved Provider",
+                "base_url": "https://saved.example/v1",
+                "wire_api": "responses",
+                "env_key": "STORYBOARD_AGENT_API_KEY",
+                "requires_openai_auth": False,
+            },
+            "model": "saved-model",
+            "reasoningEffort": "high",
+            "apiKey": "saved-secret",
+        }
+        with patch("server.agent_runtime.service.load_stored_agent_provider_profile", return_value=stored), patch.dict(
+            os.environ,
+            {"STORYBOARD_AGENT_API_KEY": "environment-secret"},
+            clear=True,
+        ):
+            profile = load_host_provider_profile()
+            isolated_home, environment, _ = isolated_codex_environment("codex.exe")
+        try:
+            self.assertEqual(profile["model"], "saved-model")
+            self.assertEqual(environment["STORYBOARD_AGENT_API_KEY"], "saved-secret")
+        finally:
+            shutil.rmtree(isolated_home, ignore_errors=True)
 
     def test_only_validated_run_can_be_human_confirmed(self):
         with TemporaryDirectory() as temporary:
@@ -1149,6 +1372,38 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertEqual(state["stages"]["series-art"]["status"], "confirmed")
             self.assertTrue(state["stages"]["series-art"]["updateSuggested"])
 
+    def test_user_can_keep_asset_catalog_after_reviewing_changed_upstream(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "options": {"visualStandard": "3d_guoman"}})
+            write_checked_episode(base, "EP01")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", minimal_screenplay_output())
+            write_json(base / "artifacts" / "series" / "project-art-direction.json", {
+                "schema_version": "series-project-art-direction/v3",
+                "art_direction_brief": "身份层级通过材质与轮廓表达。",
+            })
+            write_json(base / "artifacts" / "series" / "asset-catalog.json", {
+                "schema_version": "0.1", "project_id": "P", "source_history": [],
+                "assets": {"characters": [], "scenes": [], "props": []},
+                "confirmation": {"status": "confirmed", "confirmed_by": "user", "confirmed_at": "2026-01-01T00:00:00+00:00"},
+            })
+            write_json(base / "artifacts" / "series" / "asset-catalog.meta.json", {
+                "sourceManifestDigest": "old",
+                "sourceArtifactDigests": {"screenplay-analysis": "old", "project-art-direction": "old"},
+                "confirmedAt": "2026-01-01T00:00:00+00:00",
+            })
+
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                before = get_series_pipeline_state(base, "P")
+                after = acknowledge_current_asset_catalog(base, "P")
+
+            self.assertEqual(before["stages"]["series-assets"]["status"], "stale")
+            self.assertEqual(after["stages"]["series-assets"]["status"], "confirmed")
+            catalog = read_json(base / "artifacts" / "series" / "asset-catalog.json", {})
+            self.assertEqual(catalog["assets"], {"characters": [], "scenes": [], "props": []})
+            meta = read_json(base / "artifacts" / "series" / "asset-catalog.meta.json", {})
+            self.assertEqual(meta["compatibilityReviews"][-1]["decision"], "keep_current_catalog")
+
     def test_new_episode_is_incremental_instead_of_formal_revision(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -1230,6 +1485,23 @@ class AgentRuntimeTests(unittest.TestCase):
             self.assertEqual(state["source"]["chapterCount"], 2)
             self.assertEqual(state["source"]["sceneCount"], 3)
             self.assertEqual(state["source"]["assetCount"], 3)
+
+    def test_series_pipeline_state_exposes_new_episodes_for_asset_incremental_run(self):
+        with TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            write_json(base / "project.json", {"projectId": "P", "options": {"visualStandard": "3d_guoman"}})
+            write_checked_episode(base, "EP01")
+            write_checked_episode(base, "EP02")
+            write_json(base / "artifacts" / "series" / "screenplay-analysis.json", {"schema_version": "series-screenplay-analysis/v2"})
+            write_json(base / "artifacts" / "series" / "project-art-direction.json", {"schema_version": "series-project-art-direction/v3"})
+            write_json(base / "artifacts" / "series" / "asset-catalog.json", {
+                "project_id": "P",
+                "source_history": [{"episode_ids": ["EP01"]}],
+                "assets": {"characters": [], "scenes": [], "props": []},
+            })
+            with patch("server.agent_runtime.service.get_project_base", return_value=base):
+                state = get_series_pipeline_state(base, "P")
+            self.assertEqual(state["stages"]["series-assets"]["pendingEpisodeIds"], ["EP02"])
 
     def test_formal_series_artifact_only_reads_known_formal_outputs(self):
         with TemporaryDirectory() as temporary:
@@ -1497,7 +1769,7 @@ class AgentRuntimeTests(unittest.TestCase):
         )
         self.assertEqual(list(Draft202012Validator(schema).iter_errors(template)), [])
 
-    def test_formal_asset_revision_can_replace_existing_asset_with_same_ids(self):
+    def test_incremental_asset_update_preserves_existing_ids_and_images(self):
         with TemporaryDirectory() as temporary:
             base = Path(temporary)
             write_json(base / "project.json", {"projectId": "P"})
@@ -1509,7 +1781,10 @@ class AgentRuntimeTests(unittest.TestCase):
                 },
                 "source_history": [],
             })
-            replacement = {"asset_id": "CHAR-0001", "name": "团团", "versions": [{"version_id": "CHAR-0001-V01", "name": "修订版"}]}
+            existing = json.loads((base / "artifacts" / "series" / "asset-catalog.json").read_text(encoding="utf-8"))
+            existing["assets"]["characters"][0]["versions"][0]["reference_images"] = [{"id": "IMG-1", "label": "正式图", "url": "/ref.png"}]
+            existing["assets"]["characters"][0]["versions"][0]["selected_reference_image"] = "/ref.png"
+            write_json(base / "artifacts" / "series" / "asset-catalog.json", existing)
             candidate = {
                 "project_id": "P",
                 "mode": "incremental",
@@ -1518,7 +1793,7 @@ class AgentRuntimeTests(unittest.TestCase):
                     "current_coverage": ["EP01"],
                     "screenplay_files": ["artifacts/script_check/episodes/EP01.txt"],
                 },
-                "changes": {"characters": [{"action": "create_asset", "asset": replacement}], "scenes": [], "props": []},
+                "changes": {"characters": [{"action": "update_version", "target_asset_id": "CHAR-0001", "target_version_id": "CHAR-0001-V01", "updates": {"name": "修订版"}}], "scenes": [], "props": []},
             }
 
             with patch("server.agent_runtime.series_pipeline.Draft202012Validator.iter_errors", return_value=[]):
@@ -1526,7 +1801,10 @@ class AgentRuntimeTests(unittest.TestCase):
 
             self.assertEqual(errors, [])
             materialized = materialize_asset_catalog(candidate, json.loads((base / "artifacts" / "series" / "asset-catalog.json").read_text(encoding="utf-8")), "candidate.json", "now")
-            self.assertEqual(materialized["assets"]["characters"], [replacement])
+            version = materialized["assets"]["characters"][0]["versions"][0]
+            self.assertEqual(version["name"], "修订版")
+            self.assertEqual(version["reference_images"][0]["id"], "IMG-1")
+            self.assertEqual(version["selected_reference_image"], "/ref.png")
 
     def test_incremental_asset_run_still_rejects_existing_asset_id(self):
         with TemporaryDirectory() as temporary:
@@ -1701,7 +1979,7 @@ class AgentRuntimeTests(unittest.TestCase):
         kind, message = compact_event(line)
 
         self.assertEqual(kind, "error")
-        self.assertEqual(message, "模型 Provider 认证失败，请检查本机 Codex 配置中的 Base URL 与 Key。")
+        self.assertEqual(message, "模型 Provider 认证失败，请检查设置页 Agent API 中的 Base URL 与 Key。")
         self.assertNotIn("SECRET", sanitize_sensitive_message("failed sk-1234567890SECRET"))
 
 

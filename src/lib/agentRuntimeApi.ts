@@ -77,6 +77,8 @@ export interface AgentChatContext {
   versionId?: string;
   versionName?: string;
   sceneId?: string;
+  focusPath?: string;
+  focusLabel?: string;
 }
 
 export interface AgentChatMessage {
@@ -127,7 +129,7 @@ export interface AgentRunRecord {
   rawOutput?: AgentRunOutput | null;
   candidateOutput?: AgentRunOutput | null;
   runtimeCoverage?: AgentRuntimeCoverage | null;
-  validation?: { status: "not_run" | "passed" | "failed"; errors: string[]; validationProfile?: string };
+  validation?: { status: "not_run" | "passed" | "failed"; errors: string[]; warnings?: string[]; validationProfile?: string };
   formalArtifact?: string;
   conflictResolutions?: ContinuityConflictResolution[];
   conflictResolutionOptions?: Array<{ conflictId: string; targets: Array<{ ref: string; label: string }>; scenes: string[] }>;
@@ -187,6 +189,7 @@ export interface SeriesPipelineState {
     confirmedAt: string;
     latestRunId: string;
     updateSuggested?: boolean;
+    pendingEpisodeIds?: string[];
   }>;
   complete: boolean;
 }
@@ -203,6 +206,12 @@ export type SeriesArtifactName = "screenplay-analysis" | "project-direction" | "
 
 export function loadSeriesFormalArtifact<T extends Record<string, unknown>>(projectId: string, artifactName: SeriesArtifactName) {
   return backendRequest<T>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/series-artifacts/${artifactName}`);
+}
+
+export function acknowledgeCurrentAssetCatalog(projectId: string) {
+  return backendRequest<SeriesPipelineState>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/series-artifacts/asset-catalog/acknowledge-current`, {
+    method: "POST",
+  });
 }
 
 export function saveSeriesScreenplayAnalysis<T extends Record<string, unknown>>(projectId: string, artifact: T) {
@@ -235,7 +244,7 @@ export function loadAgentRun(projectId: string, stage: AgentRunStage, runId: str
   return backendRequest<AgentRunRecord>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/runs/${stage}/${encodeURIComponent(runId)}`);
 }
 
-export function createAgentRun(projectId: string, input: { stage: AgentRunStage; episodeId: string; panelId?: string; instruction?: string; model?: string; baseRunId?: string }) {
+export function createAgentRun(projectId: string, input: { stage: AgentRunStage; episodeId: string; panelId?: string; instruction?: string; model?: string; baseRunId?: string; freshStart?: boolean }) {
   return backendRequest<AgentRunRecord>(`/api/projects/${encodeURIComponent(projectId)}/agent-runtime/runs`, {
     method: "POST",
     body: JSON.stringify(input),

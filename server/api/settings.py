@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException
 from server.image_providers.registry import list_provider_catalogs
 from server.llm.models import ChatMessage, LlmChatRequest
 from server.llm.service import call_llm, fetch_llm_models
-from server.settings.service import create_llm_provider, delete_llm_provider, get_image_api_key, get_llm_api_key, preview_llm_settings, public_llm_provider_catalogs, public_settings, save_general_settings, save_image_settings, save_llm_settings
+from server.settings.service import create_llm_provider, delete_llm_provider, get_image_api_key, get_llm_api_key, preview_llm_settings, public_llm_provider_catalogs, public_settings, save_agent_settings, save_general_settings, save_image_settings, save_llm_settings
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -107,6 +107,24 @@ async def list_llm_models(payload: dict):
 @router.put("/general")
 async def put_general_settings(payload: dict):
     return save_general_settings(payload).model_dump()
+
+
+@router.put("/agent")
+async def put_agent_settings(payload: dict):
+    try:
+        return save_agent_settings(payload).model_dump()
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.post("/agent/test")
+async def test_agent_settings(payload: dict):
+    from server.agent_runtime.service import test_agent_provider
+
+    try:
+        return await test_agent_provider(payload)
+    except (RuntimeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @router.get("/image-providers")

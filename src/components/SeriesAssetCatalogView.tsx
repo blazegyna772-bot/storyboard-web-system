@@ -6,19 +6,21 @@ import {
   Info,
   LoaderCircle,
   Map,
+  Maximize2,
   Package,
   RefreshCcw,
-  Save,
   Search,
-  Sparkles,
+  TriangleAlert,
   Trash2,
   UserRound,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { toBackendAssetImageUrl, uploadProjectAssetImage, type AssetKind } from "../lib/assetApi";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { toBackendAssetImageUrl, type AssetKind } from "../lib/assetApi";
 import {
+  deleteSeriesAssetCatalogItem,
   loadSeriesAssetCatalog,
   saveSeriesAssetCatalog,
+  uploadSeriesAssetCatalogImage,
   type SeriesAssetCatalog,
   type SeriesAssetItem,
   type SeriesAssetReferenceImage,
@@ -30,30 +32,43 @@ const KINDS: Array<{ id: AssetKind; label: string; icon: typeof UserRound }> = [
   { id: "props", label: "道具", icon: Package },
 ];
 
-type DetailTab = "identity" | "version" | "source";
+type DetailTab = "details" | "source";
 
 export function SeriesAssetCatalogView({
   projectId,
   refreshToken = "",
+  runWarnings = [],
+  stale = false,
+  onAcknowledgeCurrent,
   onSelectionChange,
   toolbarActions,
 }: {
   projectId: string;
   refreshToken?: string;
+  runWarnings?: string[];
+  stale?: boolean;
+  onAcknowledgeCurrent?: () => void;
   onSelectionChange?: (selection: { assetId: string; assetName: string; versionId: string; versionName: string }) => void;
   toolbarActions?: ReactNode;
 }) {
   const [catalog, setCatalog] = useState<SeriesAssetCatalog | null>(null);
-  const [savedCatalog, setSavedCatalog] = useState<SeriesAssetCatalog | null>(null);
   const [kind, setKind] = useState<AssetKind>("characters");
   const [query, setQuery] = useState("");
   const [assetId, setAssetId] = useState("");
   const [versionId, setVersionId] = useState("");
-  const [detailTab, setDetailTab] = useState<DetailTab>("identity");
-  const [changeNote, setChangeNote] = useState("");
+  const [detailTab, setDetailTab] = useState<DetailTab>("details");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [saveStatus, setSaveStatus] = useState<"saved" | "dirty" | "saving" | "failed">("saved");
+  const [hoverZoom, setHoverZoom] = useState(false);
+  const [imageHovered, setImageHovered] = useState(false);
+  const [zoomOrigin, setZoomOrigin] = useState("50% 50%");
+  const latestCatalogRef = useRef<SeriesAssetCatalog | null>(null);
+  const savedCatalogRef = useRef<SeriesAssetCatalog | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const saveInFlightRef = useRef<Promise<void> | null>(null);
+  const saveRequestedRef = useRef(false);
 
   useEffect(() => { void reload(); }, [projectId, refreshToken]);
 
@@ -65,7 +80,18 @@ export function SeriesAssetCatalogView({
   }, [query, rows]);
   const selectedAsset = rows.find((row) => row.asset_id === assetId) ?? rows[0] ?? null;
   const selectedVersion = selectedAsset?.versions.find((row) => row.version_id === versionId) ?? selectedAsset?.versions[0] ?? null;
-  const dirty = Boolean(catalog && savedCatalog && JSON.stringify(catalog.assets) !== JSON.stringify(savedCatalog.assets));
+  const dirty = Boolean(catalog && savedCatalogRef.current && JSON.stringify(catalog.assets) !== JSON.stringify(savedCatalogRef.current.assets));
+
+  useEffect(() => {
+    const blockUnsafeRefresh = (event: BeforeUnloadEvent) => {
+      const latest = latestCatalogRef.current;
+      const saved = savedCatalogRef.current;
+      if (!latest || !saved || JSON.stringify(latest.assets) === JSON.stringify(saved.assets)) return;
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", blockUnsafeRefresh);
+    return () => window.removeEventListener("beforeunload", blockUnsafeRefresh);
+  }, []);
 
   useEffect(() => {
     if (!selectedAsset) {
@@ -94,7 +120,9 @@ export function SeriesAssetCatalogView({
     try {
       const loaded = await loadSeriesAssetCatalog(projectId);
       setCatalog(clone(loaded));
-      setSavedCatalog(clone(loaded));
+      latestCatalogRef.current = clone(loaded);
+      savedCatalogRef.current = clone(loaded);
+      setSaveStatus("saved");
       const first = loaded.assets[kind][0] ?? loaded.assets.characters[0] ?? loaded.assets.scenes[0] ?? loaded.assets.props[0];
       if (first) {
         const nextKind = KINDS.find((entry) => loaded.assets[entry.id].some((row) => row.asset_id === first.asset_id))?.id ?? kind;
@@ -109,38 +137,75 @@ export function SeriesAssetCatalogView({
     }
   }
 
-  function updateAsset(updater: (row: SeriesAssetItem) => void) {
+  function updateAsset(updater: (row: SeriesAssetItem) => void, saveImmediately = false) {
     if (!catalog || !selectedAsset) return;
     const next = clone(catalog);
     const target = next.assets[kind].find((row) => row.asset_id === selectedAsset.asset_id);
     if (!target) return;
     updater(target);
     setCatalog(next);
+    latestCatalogRef.current = next;
     setNotice("");
+    setSaveStatus("dirty");
+    scheduleSave(saveImmediately);
   }
 
-  function updateVersion(updater: (row: NonNullable<typeof selectedVersion>) => void) {
+  function updateVersion(updater: (row: NonNullable<typeof selectedVersion>) => void, saveImmediately = false) {
     updateAsset((asset) => {
       const target = asset.versions.find((row) => row.version_id === selectedVersion?.version_id);
       if (target) updater(target);
-    });
+    }, saveImmediately);
   }
 
-  async function save() {
-    if (!catalog) return;
-    setBusy(true);
+  function scheduleSave(immediate = false) {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => { void flushSave(); }, immediate ? 0 : 700);
+  }
+
+  async function flushSave(): Promise<void> {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    if (saveInFlightRef.current) {
+      saveRequestedRef.current = true;
+      await saveInFlightRef.current;
+      return;
+    }
+    const snapshot = latestCatalogRef.current ? clone(latestCatalogRef.current) : null;
+    const lastSaved = savedCatalogRef.current;
+    if (!snapshot || (lastSaved && JSON.stringify(snapshot.assets) === JSON.stringify(lastSaved.assets))) {
+      setSaveStatus("saved");
+      return;
+    }
+    setSaveStatus("saving");
     setError("");
-    setNotice("");
-    try {
-      const saved = await saveSeriesAssetCatalog(projectId, catalog, changeNote);
-      setCatalog(clone(saved));
-      setSavedCatalog(clone(saved));
-      setChangeNote("");
-      setNotice(`正式资产目录已保存为人工修订第 ${saved.revision} 版。`);
-    } catch (saveError) {
-      setError(errorMessage(saveError, "正式资产目录保存失败"));
-    } finally {
-      setBusy(false);
+    const task = (async () => {
+      try {
+        const saved = await saveSeriesAssetCatalog(projectId, snapshot, "自动保存资产目录维护");
+        savedCatalogRef.current = clone(saved);
+        const latest = latestCatalogRef.current;
+        if (latest && JSON.stringify(latest.assets) === JSON.stringify(snapshot.assets)) {
+          latestCatalogRef.current = clone(saved);
+          setCatalog(clone(saved));
+        } else if (latest) {
+          const rebased = { ...latest, revision: saved.revision, updatedAt: saved.updatedAt };
+          latestCatalogRef.current = rebased;
+          setCatalog(clone(rebased));
+          saveRequestedRef.current = true;
+        }
+        setSaveStatus("saved");
+      } catch (saveError) {
+        setSaveStatus("failed");
+        setError(errorMessage(saveError, "自动保存失败，本地修改仍保留"));
+      }
+    })();
+    saveInFlightRef.current = task;
+    await task;
+    saveInFlightRef.current = null;
+    if (saveRequestedRef.current) {
+      saveRequestedRef.current = false;
+      await flushSave();
     }
   }
 
@@ -149,21 +214,46 @@ export function SeriesAssetCatalogView({
     setBusy(true);
     setError("");
     try {
-      const uploaded = await uploadProjectAssetImage(projectId, kind, selectedAsset.asset_id, file.name, await fileAsDataUrl(file));
-      const image: SeriesAssetReferenceImage = {
-        id: uploaded.id,
-        label: uploaded.label,
-        url: uploaded.url,
-        path: uploaded.path,
-        added_at: new Date().toISOString(),
-      };
-      updateVersion((version) => {
-        version.reference_images = [image, ...(version.reference_images ?? [])];
-        if (!version.selected_reference_image) version.selected_reference_image = image.url;
-      });
-      setNotice("参考图已加入当前版本候选区，请保存正式资产目录。");
+      await flushSave();
+      const current = latestCatalogRef.current;
+      if (!current) return;
+      if (!savedCatalogRef.current || JSON.stringify(current.assets) !== JSON.stringify(savedCatalogRef.current.assets)) throw new Error("请先处理自动保存失败，再导入图片。");
+      const saved = await uploadSeriesAssetCatalogImage(projectId, current, kind, selectedAsset.asset_id, selectedVersion.version_id, file.name, await fileAsDataUrl(file));
+      applyServerCatalog(saved);
+      setNotice("参考图已导入并写入当前版本。");
     } catch (uploadError) {
       setError(errorMessage(uploadError, "参考图导入失败"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function applyServerCatalog(saved: SeriesAssetCatalog) {
+    const next = clone(saved);
+    latestCatalogRef.current = next;
+    savedCatalogRef.current = clone(next);
+    setCatalog(next);
+    setSaveStatus("saved");
+  }
+
+  async function deleteItem(target: "asset" | "version") {
+    if (!selectedAsset || !selectedVersion) return;
+    const label = target === "asset" ? `资产“${selectedAsset.name}”及其全部版本` : `版本“${selectedVersion.name}”`;
+    if (!window.confirm(`确定删除${label}？\n\n对应 ID、参考图和依赖它的场记/本集资产快照会一并清理，且无法撤销。`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await flushSave();
+      const current = latestCatalogRef.current;
+      if (!current) return;
+      if (!savedCatalogRef.current || JSON.stringify(current.assets) !== JSON.stringify(savedCatalogRef.current.assets)) throw new Error("请先处理自动保存失败，再删除资产记录。");
+      const saved = await deleteSeriesAssetCatalogItem(projectId, current, kind, selectedAsset.asset_id, target === "version" ? selectedVersion.version_id : "");
+      applyServerCatalog(saved);
+      setAssetId(saved.assets[kind][0]?.asset_id ?? "");
+      setVersionId("");
+      setNotice(`${label}已删除。`);
+    } catch (deleteError) {
+      setError(errorMessage(deleteError, "删除失败"));
     } finally {
       setBusy(false);
     }
@@ -175,46 +265,44 @@ export function SeriesAssetCatalogView({
 
   const referenceImages = selectedVersion?.reference_images ?? [];
   const selectedImage = selectedVersion ? findSelectedImage(selectedVersion.selected_reference_image, referenceImages) : null;
-  const categoryLabel = KINDS.find((entry) => entry.id === kind)?.label ?? "资产";
-
   return (
     <div className="series-catalog">
       <header className="series-catalog-toolbar">
-        <div className="series-catalog-kind-tabs">
-          {KINDS.map((entry) => {
-            const Icon = entry.icon;
-            return (
-              <button
-                key={entry.id}
-                className={kind === entry.id ? "active" : ""}
-                onClick={() => {
-                  setKind(entry.id);
-                  setQuery("");
-                  setAssetId(catalog.assets[entry.id][0]?.asset_id ?? "");
-                  setVersionId("");
-                  setDetailTab("identity");
-                }}
-              ><Icon size={15} />{entry.label}<span>{catalog.counts[entry.id].assets}</span></button>
-            );
-          })}
-        </div>
-        <label className="series-catalog-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、别名或 ID" /></label>
         {toolbarActions && <div className="series-catalog-toolbar-actions">{toolbarActions}</div>}
-        <button title="重新读取" disabled={busy || dirty} onClick={() => void reload()}><RefreshCcw size={16} /></button>
+        <div className={`series-catalog-edit-actions ${saveStatus}`}><span>{saveStatus === "saving" ? "正在保存" : saveStatus === "failed" ? "保存失败" : dirty ? "等待自动保存" : "已自动保存"}</span></div>
+        <button title="重新读取" disabled={busy || dirty || saveStatus === "saving"} onClick={() => void reload()}><RefreshCcw size={16} /></button>
       </header>
 
       {(error || notice) && <div className={`series-catalog-message ${error ? "error" : "success"}`}>{error || notice}</div>}
+      {(stale || runWarnings.length > 0) && <section className="series-catalog-notices" aria-label="资产工作台提醒">
+        {stale && <div className="warning"><TriangleAlert size={15} /><span><strong>上游内容已变化</strong> 当前仍显示上次确认的正式资产目录。</span>{onAcknowledgeCurrent && <button onClick={onAcknowledgeCurrent}>继续使用当前目录</button>}</div>}
+        {runWarnings.map((warning, index) => <div className="notice" key={`${warning}-${index}`}><Info size={15} /><span>{warning}</span></div>)}
+      </section>}
 
       <div className="series-catalog-layout">
         <aside className="series-catalog-list">
-          <header><strong>{categoryLabel}资产</strong><span>{filtered.length} / {rows.length}</span></header>
+          <div className="series-catalog-list-tools">
+            <label className="series-catalog-search"><Search size={14} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索资产" /></label>
+          </div>
+          <nav className="series-catalog-kind-tabs" aria-label="资产分类">
+            {KINDS.map((entry) => {
+              const Icon = entry.icon;
+              return <button key={entry.id} className={kind === entry.id ? "active" : ""} onClick={() => {
+                setKind(entry.id);
+                setQuery("");
+                setAssetId(catalog.assets[entry.id][0]?.asset_id ?? "");
+                setVersionId("");
+                setDetailTab("details");
+              }}><Icon size={15} /><span>{entry.label}</span><em>{catalog.counts[entry.id].assets}</em></button>;
+            })}
+          </nav>
           {filtered.map((row) => {
             const readyVersions = row.versions.filter(hasSelectedReference).length;
             return (
               <button
                 key={row.asset_id}
                 className={selectedAsset?.asset_id === row.asset_id ? "active" : ""}
-                onClick={() => { setAssetId(row.asset_id); setVersionId(row.versions[0]?.version_id ?? ""); setDetailTab("identity"); }}
+                onClick={() => { setAssetId(row.asset_id); setVersionId(row.versions[0]?.version_id ?? ""); setDetailTab("details"); }}
               >
                 <span className="series-catalog-thumb">{referenceUrl(row) ? <img src={toBackendAssetImageUrl(referenceUrl(row))} alt="" /> : row.name.slice(0, 1)}</span>
                 <span className="series-catalog-list-copy"><strong>{row.name}</strong><small>{row.versions.length} 个版本 · {readyVersions === row.versions.length && row.versions.length ? "图片齐备" : `${readyVersions} 个已定图`}</small></span>
@@ -229,46 +317,46 @@ export function SeriesAssetCatalogView({
           <main className="series-catalog-workbench">
             <header className="series-catalog-asset-head">
               <div className="series-catalog-asset-title">
-                <span>{categoryLabel}身份</span>
                 <h3>{selectedAsset.name}</h3>
-                <code>{selectedAsset.asset_id}</code>
+                <button title="删除整个资产" className="danger-button" disabled={busy} onClick={() => void deleteItem("asset")}><Trash2 size={14} /></button>
               </div>
-              <p>{selectedAsset.basic_description || "尚未填写资产身份说明"}</p>
-              <div className="series-catalog-asset-progress">
-                <strong>{selectedAsset.versions.filter(hasSelectedReference).length}/{selectedAsset.versions.length}</strong>
-                <span>版本已定图</span>
-              </div>
-            </header>
-
-            <section className="series-catalog-version-strip" aria-label="资产版本">
-              <header><span>版本</span><strong>{selectedAsset.versions.length}</strong></header>
-              <div>
+              <section className="series-catalog-version-strip" aria-label="资产版本">
                 {selectedAsset.versions.map((version, index) => {
                   const versionReference = versionReferenceUrl(version);
                   return (
-                    <button key={version.version_id} className={selectedVersion.version_id === version.version_id ? "active" : ""} onClick={() => { setVersionId(version.version_id); setDetailTab("version"); }}>
+                    <button key={version.version_id} className={selectedVersion.version_id === version.version_id ? "active" : ""} onClick={() => { setVersionId(version.version_id); setDetailTab("details"); }}>
                       <span className="series-catalog-version-thumb">{versionReference ? <img src={toBackendAssetImageUrl(versionReference)} alt="" /> : String(index + 1).padStart(2, "0")}</span>
                       <span><strong>{version.name}</strong><small>{version.version_trigger || "未填写切换条件"}</small></span>
                       {hasSelectedReference(version) && <Check size={14} />}
                     </button>
                   );
                 })}
-              </div>
-            </section>
+              </section>
+              <p>{selectedAsset.basic_description || "尚未填写资产身份说明"}</p>
+            </header>
 
             <div className="series-catalog-production">
               <section className="series-catalog-visual-stage">
                 <header className="series-catalog-section-head">
                   <div><strong>{selectedVersion.name}</strong><span>{selectedVersion.version_id} · 当前正式参考</span></div>
                   <div className="series-catalog-image-actions">
-                    <button disabled title="版本级生图接口接入后启用"><Sparkles size={15} />生成图片</button>
-                    <label className="series-catalog-upload"><ImagePlus size={15} />导入图片<input type="file" accept="image/*" onChange={(event) => { void importImage(event.target.files?.[0]); event.currentTarget.value = ""; }} /></label>
+                    <label className="series-catalog-upload"><ImagePlus size={15} />导入图片<input type="file" accept="image/*" disabled={busy || saveStatus === "saving"} onChange={(event) => { void importImage(event.target.files?.[0]); event.currentTarget.value = ""; }} /></label>
+                    <button className={hoverZoom ? "active" : ""} title="悬停放大正式图" onClick={() => setHoverZoom((value) => !value)}><Maximize2 size={15} />悬停放大</button>
+                    <button title={selectedAsset.versions.length <= 1 ? "资产至少保留一个版本；可删除整个资产" : "删除当前版本"} className="danger-button" disabled={busy || selectedAsset.versions.length <= 1} onClick={() => void deleteItem("version")}><Trash2 size={14} /></button>
                   </div>
                 </header>
-                <div className={`series-catalog-selected-image ${selectedImage ? "has-image" : ""}`}>
+                <div className={`series-catalog-selected-image ${selectedImage ? "has-image" : ""}`} onMouseEnter={() => setImageHovered(true)} onMouseLeave={() => setImageHovered(false)} onMouseMove={(event) => {
+                  if (!hoverZoom) return;
+                  const box = event.currentTarget.getBoundingClientRect();
+                  setZoomOrigin(`${((event.clientX - box.left) / box.width) * 100}% ${((event.clientY - box.top) / box.height) * 100}%`);
+                }}>
                   {selectedImage ? (
                     <>
-                      <img src={toBackendAssetImageUrl(selectedImage.url || selectedImage.path || "")} alt={selectedImage.label || selectedVersion.name} />
+                      <img
+                        src={toBackendAssetImageUrl(selectedImage.url || selectedImage.path || "")}
+                        alt={selectedImage.label || selectedVersion.name}
+                        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "contain", transform: hoverZoom && imageHovered ? "scale(2)" : "scale(1)", transformOrigin: zoomOrigin, transition: "transform 120ms ease", cursor: hoverZoom ? "zoom-in" : "default" }}
+                      />
                       <span><Check size={14} />正式参考图</span>
                     </>
                   ) : (
@@ -282,11 +370,11 @@ export function SeriesAssetCatalogView({
                       const selected = isSelectedImage(selectedVersion.selected_reference_image, image);
                       return (
                         <article key={image.id || image.url} className={selected ? "selected" : ""}>
-                          <button className="series-catalog-candidate-preview" title="设为正式参考图" onClick={() => updateVersion((row) => { row.selected_reference_image = image.url || image.path || ""; })}>
+                          <button className="series-catalog-candidate-preview" title="设为正式参考图" onClick={() => updateVersion((row) => { row.selected_reference_image = image.url || image.path || ""; }, true)}>
                             <img src={toBackendAssetImageUrl(image.url || image.path || "")} alt={image.label} />
                             {selected && <span><Check size={13} />已选</span>}
                           </button>
-                          <div><strong>{image.label || "参考图"}</strong><button title="从当前版本移除" onClick={() => updateVersion((row) => { row.reference_images = (row.reference_images ?? []).filter((item) => item.id !== image.id); if (isSelectedImage(row.selected_reference_image, image)) row.selected_reference_image = ""; })}><Trash2 size={14} /></button></div>
+                          <div><strong>{image.label || "参考图"}</strong></div>
                         </article>
                       );
                     })}
@@ -297,26 +385,23 @@ export function SeriesAssetCatalogView({
 
               <section className="series-catalog-details">
                 <nav>
-                  <button className={detailTab === "identity" ? "active" : ""} onClick={() => setDetailTab("identity")}><Info size={14} />身份资料</button>
-                  <button className={detailTab === "version" ? "active" : ""} onClick={() => setDetailTab("version")}><FileImage size={14} />版本设计</button>
+                  <button className={detailTab === "details" ? "active" : ""} onClick={() => setDetailTab("details")}><Info size={14} />身份与版本</button>
                   <button className={detailTab === "source" ? "active" : ""} onClick={() => setDetailTab("source")}><History size={14} />来源依据</button>
                 </nav>
 
-                {detailTab === "identity" && (
+                {detailTab === "details" && (
                   <div className="series-catalog-fields">
-                    <label><span>资产名称</span><input value={selectedAsset.name} onChange={(event) => updateAsset((row) => { row.name = event.target.value; })} /></label>
-                    <label><span>别名 <small>逗号分隔</small></span><input value={(selectedAsset.aliases ?? []).join("，")} onChange={(event) => updateAsset((row) => { row.aliases = splitAliases(event.target.value, row.name); })} /></label>
-                    <label><span>资产身份说明</span><textarea className="identity-description" value={selectedAsset.basic_description ?? ""} onChange={(event) => updateAsset((row) => { row.basic_description = event.target.value; })} /></label>
-                    <p className="series-catalog-field-note">这里描述跨版本不变的身份。服装、年龄阶段和状态变化写入对应版本。</p>
-                  </div>
-                )}
-
-                {detailTab === "version" && (
-                  <div className="series-catalog-fields">
-                    <label><span>版本名称</span><input value={selectedVersion.name} onChange={(event) => updateVersion((row) => { row.name = event.target.value; })} /></label>
-                    <label><span>版本切换条件</span><input value={selectedVersion.version_trigger ?? ""} onChange={(event) => updateVersion((row) => { row.version_trigger = event.target.value; })} placeholder="何时开始使用这个版本" /></label>
-                    <label><span>版本简述</span><textarea value={selectedVersion.brief_description ?? ""} onChange={(event) => updateVersion((row) => { row.brief_description = event.target.value; })} /></label>
-                    <label><span>生产设计说明</span><textarea className="production-description" value={selectedVersion.design_description ?? ""} onChange={(event) => updateVersion((row) => { row.design_description = event.target.value; })} /></label>
+                    <div className="series-catalog-field-row">
+                      <label><span>资产名称</span><input value={selectedAsset.name} onChange={(event) => updateAsset((row) => { row.name = event.target.value; })} onBlur={() => void flushSave()} /></label>
+                      <label><span>别名 <small>逗号分隔</small></span><input value={(selectedAsset.aliases ?? []).join("，")} onChange={(event) => updateAsset((row) => { row.aliases = splitAliases(event.target.value, row.name); })} onBlur={() => void flushSave()} /></label>
+                    </div>
+                    <label><span>稳定身份说明</span><textarea value={selectedAsset.basic_description ?? ""} onChange={(event) => updateAsset((row) => { row.basic_description = event.target.value; })} onBlur={() => void flushSave()} /></label>
+                    <div className="series-catalog-field-row">
+                      <label><span>版本名称</span><input value={selectedVersion.name} onChange={(event) => updateVersion((row) => { row.name = event.target.value; })} onBlur={() => void flushSave()} /></label>
+                      <label><span>版本切换条件</span><input value={selectedVersion.version_trigger ?? ""} onChange={(event) => updateVersion((row) => { row.version_trigger = event.target.value; })} onBlur={() => void flushSave()} placeholder="何时开始使用这个版本" /></label>
+                    </div>
+                    <label><span>版本简述</span><textarea value={selectedVersion.brief_description ?? ""} onChange={(event) => updateVersion((row) => { row.brief_description = event.target.value; })} onBlur={() => void flushSave()} /></label>
+                    <label><span>生产设计说明</span><textarea className="production-description" value={selectedVersion.design_description ?? ""} onChange={(event) => updateVersion((row) => { row.design_description = event.target.value; })} onBlur={() => void flushSave()} /></label>
                   </div>
                 )}
 
@@ -326,6 +411,10 @@ export function SeriesAssetCatalogView({
                     <section><span>稳定身份 ID</span><code>{selectedAsset.asset_id}</code></section>
                     <section><span>稳定版本 ID</span><code>{selectedVersion.version_id}</code></section>
                     <details><summary>查看版本来源记录</summary><pre>{readableSource(selectedVersion.sources ?? selectedAsset.sources)}</pre></details>
+                    <details open><summary>本目录覆盖历史</summary><div className="series-catalog-history">
+                      {(catalog.sourceHistory ?? []).map((entry, index) => <article key={`${entry.applied_candidate_ref ?? "source"}-${index}`}><strong>{(entry.episode_ids ?? []).join("、") || "未记录分集"}</strong><span>{entry.applied_candidate_ref || "未记录候选引用"}</span></article>)}
+                      {!catalog.sourceHistory?.length && <span>暂无覆盖记录</span>}
+                    </div></details>
                   </div>
                 )}
               </section>
@@ -334,12 +423,6 @@ export function SeriesAssetCatalogView({
         ) : <div className="series-catalog-empty"><Package size={24} /><strong>当前分类没有资产</strong></div>}
       </div>
 
-      <footer className="series-catalog-savebar">
-        <span className={dirty ? "dirty" : ""}>{dirty ? "存在尚未保存的人工修订" : `正式目录第 ${catalog.revision} 次人工修订`}</span>
-        <input value={changeNote} onChange={(event) => setChangeNote(event.target.value)} placeholder="本次修改说明（可选）" />
-        <button disabled={!dirty || busy} onClick={() => { if (savedCatalog) setCatalog(clone(savedCatalog)); }}><RefreshCcw size={15} />撤销</button>
-        <button className="primary-button" disabled={!dirty || busy} onClick={() => void save()}>{busy ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}保存正式目录</button>
-      </footer>
     </div>
   );
 }
@@ -364,6 +447,10 @@ function findSelectedImage(selectedReference: string | undefined, images: Series
   return images.find((image) => isSelectedImage(selectedReference, image)) ?? null;
 }
 
+function splitAliases(value: string, name: string) {
+  return Array.from(new Set(value.split(/[,，、;；\n]/).map((item) => item.trim()).filter((item) => item && item !== name)));
+}
+
 function sourceLocation(firstSeen: SeriesAssetItem["first_seen"] | undefined) {
   if (!firstSeen) return "未记录";
   return [firstSeen.episode_id, firstSeen.scene_id, firstSeen.source_ref].filter(Boolean).join(" · ") || "未记录";
@@ -372,10 +459,6 @@ function sourceLocation(firstSeen: SeriesAssetItem["first_seen"] | undefined) {
 function readableSource(sources: unknown[] | undefined) {
   if (!sources?.length) return "暂无来源记录";
   return JSON.stringify(sources, null, 2);
-}
-
-function splitAliases(value: string, name: string) {
-  return Array.from(new Set(value.split(/[,，、;；\n]/).map((item) => item.trim()).filter((item) => item && item !== name)));
 }
 
 function clone<T>(value: T): T {

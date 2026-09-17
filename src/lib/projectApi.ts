@@ -75,10 +75,10 @@ export function createBackendProject(name: string, options: AnalysisOptions) {
   });
 }
 
-export function saveBackendProject(project: StoryboardProject) {
+export function saveBackendProject(project: StoryboardProject, sourceUpdateMode: "replace" | "incremental" = "replace") {
   return backendRequest<{ project: StoryboardProject }>(`/api/projects/${encodeURIComponent(project.projectId)}`, {
     method: "PUT",
-    body: JSON.stringify({ project }),
+    body: JSON.stringify({ project, sourceUpdateMode }),
   });
 }
 

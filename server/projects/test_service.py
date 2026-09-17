@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 import tempfile
 import json
+import hashlib
 from pathlib import Path
 
 from server.projects.models import StoryboardProject
@@ -219,6 +220,53 @@ class ProjectSummaryTests(unittest.TestCase):
             self.assertEqual(list((checked_dir / "episodes").glob("*.txt")), [])
             stored = sorted((root / "truth-invalidation" / "input" / "episodes").glob("*.txt"))
             self.assertEqual([path.name for path in stored], ["EP01.txt", "EP02.txt", "EP03.txt"])
+
+    def test_incremental_append_preserves_existing_checked_episodes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            project = StoryboardProject(
+                projectId="PRJ-INCREMENTAL",
+                name="增量分集",
+                folderName="incremental-episodes",
+                updatedAt="2026-07-25T00:00:00+08:00",
+                analysis={"episodes": [
+                    {"episodeId": "EP01", "title": "第一集", "sourceText": "第1集\n正文一"},
+                    {"episodeId": "EP02", "title": "第二集", "sourceText": "第2集\n正文二"},
+                ]},
+            )
+            write_project(root, project)
+            checked_dir = root / "incremental-episodes" / "artifacts" / "script_check"
+            (checked_dir / "episodes").mkdir(parents=True)
+            (checked_dir / "episodes" / "EP01.txt").write_text("第1集\n人工校检稿一", encoding="utf-8")
+            (checked_dir / "episodes" / "EP02.txt").write_text("第2集\n人工校检稿二", encoding="utf-8")
+            write_json(checked_dir / "result.json", {
+                "status": "pass", "validationIssues": [], "sourceMode": "formatted", "checkPerformed": True,
+                "promptId": "prompt-1", "savedAt": "2026-07-25T00:00:00+08:00", "episodes": [
+                    {"episodeId": "EP01", "title": "第一集", "status": "pass", "changed": True,
+                     "validationIssues": [], "llmError": "", "sourceHash": hashlib.sha256("第1集\n正文一".encode()).hexdigest(),
+                     "manuallyEdited": True, "sourceMode": "formatted", "checkPerformed": True},
+                    {"episodeId": "EP02", "title": "第二集", "status": "pass", "changed": True,
+                     "validationIssues": [], "llmError": "", "sourceHash": hashlib.sha256("第2集\n正文二".encode()).hexdigest(),
+                     "manuallyEdited": True, "sourceMode": "formatted", "checkPerformed": True},
+                ],
+            })
+
+            project.analysis["episodes"].append({"episodeId": "EP03", "title": "第三集", "sourceText": "第3集\n正文三"})
+            write_project(root, project, "incremental")
+
+            self.assertEqual((checked_dir / "episodes" / "EP01.txt").read_text(encoding="utf-8"), "第1集\n人工校检稿一")
+            self.assertEqual((checked_dir / "episodes" / "EP02.txt").read_text(encoding="utf-8"), "第2集\n人工校检稿二")
+            self.assertEqual((checked_dir / "episodes" / "EP03.txt").read_text(encoding="utf-8"), "第3集\n正文三")
+            metadata = read_json(checked_dir / "result.json", {})
+            self.assertTrue(metadata["episodes"][0]["manuallyEdited"])
+            self.assertTrue(metadata["episodes"][0]["checkPerformed"])
+            self.assertFalse(metadata["episodes"][2]["checkPerformed"])
+            self.assertEqual(metadata["episodes"][2]["sourceMode"], "original")
+
+            project.analysis["episodes"] = project.analysis["episodes"][:2]
+            write_project(root, project, "incremental")
+            self.assertFalse((checked_dir / "episodes" / "EP03.txt").exists())
+            self.assertEqual((checked_dir / "episodes" / "EP01.txt").read_text(encoding="utf-8"), "第1集\n人工校检稿一")
 
     def test_unchanged_source_keeps_checked_truth(self):
         with tempfile.TemporaryDirectory() as temp_dir:

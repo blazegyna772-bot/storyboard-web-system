@@ -56,3 +56,19 @@ class SeriesAssetCatalogSaveRequest(BaseModel):
     revision: int = 0
     assets: dict[str, list[dict[str, Any]]] = Field(default_factory=dict)
     changeNote: str = "人工修订正式资产目录"
+
+
+class SeriesAssetCatalogDeleteRequest(BaseModel):
+    revision: int = 0
+    kind: str
+    assetId: str
+    versionId: str = ""
+
+
+class SeriesAssetReferenceImageUploadRequest(BaseModel):
+    revision: int = 0
+    kind: str
+    assetId: str
+    versionId: str
+    filename: str
+    dataUrl: str

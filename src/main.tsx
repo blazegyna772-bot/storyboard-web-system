@@ -100,6 +100,7 @@ import {
   updateBackendPromptVersion,
   deleteBackendPromptVersion,
   activateBackendPromptVersion,
+  saveBackendAgentSettings,
   saveBackendImageSettings,
   saveBackendGeneralSettings,
   saveBackendLlmSettings,
@@ -112,6 +113,7 @@ import {
   type BackendLlmLog,
   type BackendRulepack,
   type BackendPromptLibrary,
+  type AgentProviderConfig,
 } from "./lib/backendStatusApi";
 import {
   createProject,
@@ -239,6 +241,7 @@ function App() {
   const [backendLlmLogDetail, setBackendLlmLogDetail] = useState<BackendLlmLog | null>(null);
   const [backendImageLogDetail, setBackendImageLogDetail] = useState<BackendImageLog | null>(null);
   const [backendLlmHasApiKey, setBackendLlmHasApiKey] = useState(false);
+  const [agentConfig, setAgentConfig] = useState<AgentProviderConfig>({ enabled: false, name: "App Agent Provider", baseUrl: "", model: "", hasApiKey: false, reasoningEffort: "default", apiKey: "" });
   const [backendImageHasApiKey, setBackendImageHasApiKey] = useState(false);
   const runningTopTasks = useMemo(
     () => buildRunningTopTasks({
@@ -568,7 +571,7 @@ function App() {
 
   function openSeriesProject(projectId: string) {
     handleSelectProject(projectId);
-    setActivePage("series");
+    setActivePage("script");
   }
 
   async function handleUpdateProjectCover(projectId: string, file: File) {
@@ -926,7 +929,12 @@ function App() {
     }
   }
 
-  async function applyScriptToProject(nextScript: string, shouldPersist: boolean, message: string) {
+  async function applyScriptToProject(
+    nextScript: string,
+    shouldPersist: boolean,
+    message: string,
+    sourceUpdateMode: "replace" | "incremental" = "replace",
+  ) {
     const nextAnalysis = buildScriptIndex(nextScript, options);
     setScript(nextScript);
     setAnalysis(nextAnalysis);
@@ -952,7 +960,7 @@ function App() {
         analysis: nextAnalysis,
       });
       try {
-        await saveBackendProject({ ...savedProject, rootName: projectRoot.rootName });
+        await saveBackendProject({ ...savedProject, rootName: projectRoot.rootName }, sourceUpdateMode);
         appendLog("project-files", "success", "分集剧本已写入后端项目文件夹", `${projectRoot.rootName}/${savedProject.folderName || toSafeFolderName(savedProject.name)}/input/episodes`);
       } catch (error) {
         appendLog("project-files", "warning", "分集剧本写入后端失败", error instanceof Error ? error.message : "未知错误");
@@ -1090,6 +1098,7 @@ function App() {
       setBackendImageLogs(imageLogs.logs);
       setBackendImageTasks(imageTasks.tasks);
       setBackendLlmHasApiKey(settings.llm.hasApiKey);
+      setAgentConfig((current) => ({ ...settings.agent, apiKey: current.apiKey }));
       setBackendImageHasApiKey(settings.image.hasApiKey);
       setLlmConfig((current) =>
         normalizeLlmConfig({
@@ -1126,6 +1135,19 @@ function App() {
       void refreshBackendStatus();
     } catch (error) {
       appendLog("llm-config", "error", "LLM 配置保存到后端失败", error instanceof Error ? error.message : "未知错误");
+      throw error;
+    }
+  }
+
+  async function updateAgentConfig(config: AgentProviderConfig) {
+    const apiKey = config.apiKey === "******" ? "" : config.apiKey;
+    try {
+      const settings = await saveBackendAgentSettings({ ...config, apiKey });
+      setAgentConfig({ ...settings.agent, apiKey: "" });
+      appendLog("agent-config", "success", "Codex CLI Provider 已保存", `${settings.agent.name} / ${settings.agent.model}`);
+      void refreshBackendStatus();
+    } catch (error) {
+      appendLog("agent-config", "error", "Codex CLI Provider 保存失败", error instanceof Error ? error.message : "未知错误");
       throw error;
     }
   }
@@ -1275,6 +1297,7 @@ function App() {
             logIssueCount={devLogIssueCount}
             isScriptTruthReady={isScriptTruthReady === true}
             hasPendingScriptCheck={hasPendingScriptCheck}
+            hasActiveProject={Boolean(activeProject?.projectId)}
           />
         </aside>
 
@@ -1322,8 +1345,8 @@ function App() {
               episodeSplitRules={episodeSplitRules}
               onOpenRuleConfig={() => setIsScriptRuleDialogOpen(true)}
               onEpisodeSplitRulesChange={updateEpisodeSplitRules}
-              onConfirmSplitScript={async (nextScript) => {
-                await applyScriptToProject(nextScript, true, "合集分集已确认并保存");
+              onConfirmSplitScript={async (nextScript, updateMode) => {
+                await applyScriptToProject(nextScript, true, "合集分集已确认并保存", updateMode);
                 showToast("分集已确认并保存");
               }}
             />
@@ -1385,13 +1408,15 @@ function App() {
               onSelectScene={setSelectedWorkflowSceneId}
             />
           )}
-          {activePage === "series" && (
+          {["series", "series-analysis", "series-assets", "series-continuity", "series-episodes"].includes(activePage) && (
             <SeriesWorkspaceView
               key={activeProject.projectId || "empty-series-workspace"}
               project={activeProject}
               analysis={analysis}
               onBackToProjects={() => setActivePage("projects")}
               onOpenGlobalStage={setActivePage}
+              initialWorkspaceStage={activePage === "series-analysis" ? "analysis" : activePage === "series-assets" ? "assets" : activePage === "series-continuity" ? "continuity" : activePage === "series-episodes" ? "episodes" : "overview"}
+              onNavigateShellPage={setActivePage}
               onPipelineChange={setSeriesPipeline}
               onEnterEpisode={(episodeId) => { setSelectedEpisodeId(episodeId); setActivePage("episode"); }}
               onOpenDeployment={() => setActivePage("deployment")}
@@ -1436,6 +1461,7 @@ function App() {
               backendLlmLogs={backendLlmLogs}
               backendLlmLogDetail={backendLlmLogDetail}
               backendLlmHasApiKey={backendLlmHasApiKey}
+              agentConfig={agentConfig}
               llmProviders={backendLlmProviders}
               generalConfig={generalConfig}
               imageConfig={imageConfig}
@@ -1449,6 +1475,7 @@ function App() {
               onCloseBackendLlmLog={() => setBackendLlmLogDetail(null)}
               onGeneralConfigChange={updateGeneralConfig}
               onLlmConfigChange={updateLlmConfig}
+              onAgentConfigChange={updateAgentConfig}
               onCreateLlmProvider={() => createLlmProvider()}
               onDeleteLlmProvider={(providerId) => deleteLlmProvider(providerId)}
               onImageConfigChange={updateImageConfig}

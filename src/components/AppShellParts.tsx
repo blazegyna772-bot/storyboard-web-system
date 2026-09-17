@@ -1,5 +1,6 @@
 import {
   Film,
+  FileText,
   FolderKanban,
   Layers3,
   Menu,
@@ -160,6 +161,7 @@ export function AppNav({
   logIssueCount,
   isScriptTruthReady,
   hasPendingScriptCheck,
+  hasActiveProject,
 }: {
   activePage: string;
   isCollapsed: boolean;
@@ -169,10 +171,15 @@ export function AppNav({
   logIssueCount: number;
   isScriptTruthReady: boolean;
   hasPendingScriptCheck: boolean;
+  hasActiveProject: boolean;
 }) {
   const items = [
     { id: "projects", group: "工作区", label: "项目中心", icon: <FolderKanban size={18} /> },
-    { id: "series", group: "工作区", label: "全集工作区", icon: <Layers3 size={18} /> },
+    { id: "script", group: "当前项目", label: "剧本输入", icon: <FileText size={18} />, projectOnly: true },
+    { id: "series-analysis", group: "当前项目", label: "全集分析", icon: <Film size={18} />, projectOnly: true },
+    { id: "series-assets", group: "当前项目", label: "资产提取", icon: <FolderKanban size={18} />, projectOnly: true },
+    { id: "series-continuity", group: "当前项目", label: "场记", icon: <Terminal size={18} />, projectOnly: true },
+    { id: "series-episodes", group: "当前项目", label: "单集制作", icon: <Film size={18} />, projectOnly: true },
   ];
 
   return (
@@ -186,6 +193,7 @@ export function AppNav({
         {items.map((item, index) => {
           const requiresScriptTruth = ["planning", "assets", "storyboard", "video", "deployment"].includes(item.id);
           const isLocked = (requiresScriptTruth && !isScriptTruthReady) || (hasPendingScriptCheck && item.id !== "script");
+          const projectLocked = Boolean(item.projectOnly && !hasActiveProject);
           return (
             <div className="nav-group-item" key={item.id}>
               {(index === 0 || items[index - 1].group !== item.group) && <span className="nav-group-label">{!isCollapsed ? item.group : ""}</span>}
@@ -193,7 +201,7 @@ export function AppNav({
                 className={activePage === item.id ? "active" : ""}
                 onClick={() => setActivePage(item.id)}
                 title={isLocked ? hasPendingScriptCheck ? "请先采用或忽略当前校检结果" : "请先在剧本校检中确认后续真源" : item.label}
-                disabled={isLocked}
+                disabled={isLocked || projectLocked}
               >
                 {item.icon}
                 {!isCollapsed && <span>{item.label}</span>}

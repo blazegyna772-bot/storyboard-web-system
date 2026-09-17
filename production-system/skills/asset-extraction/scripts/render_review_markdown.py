@@ -11,7 +11,7 @@ from typing import Any
 
 KIND_LABELS = {"characters": "人物", "scenes": "场景", "props": "道具"}
 TYPE_LABELS = {"character": "人物", "scene": "场景", "prop": "道具"}
-ACTION_LABELS = {"create_asset": "新建资产", "add_aliases": "补充别名", "create_version": "新增版本"}
+ACTION_LABELS = {"create_asset": "新建资产", "add_aliases": "补充别名", "create_version": "新增版本", "update_asset": "更新资产内容", "update_version": "更新版本内容"}
 SOURCE_LABELS = {"explicit": "剧本明确", "certain_inference": "确定性推断", "art_design": "美术设计补足"}
 
 

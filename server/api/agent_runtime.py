@@ -5,8 +5,10 @@ import asyncio
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from server.agent_runtime.service import append_agent_chat_message, codex_capabilities, create_agent_chat_session, create_agent_run, execute_agent_chat_turn, execute_agent_run, get_agent_chat_session, get_agent_run, get_formal_series_artifact, get_series_pipeline_state, list_agent_chat_sessions, list_agent_runs, resolve_continuity_conflicts, review_agent_run, save_formal_project_art_direction, save_formal_project_direction, save_formal_screenplay_analysis
+from server.agent_runtime.service import acknowledge_current_asset_catalog, append_agent_chat_message, chat_session_path, codex_capabilities, create_agent_chat_session, create_agent_run, execute_agent_chat_turn, execute_agent_run, get_agent_chat_session, get_agent_run, get_formal_series_artifact, get_series_pipeline_state, list_agent_chat_sessions, list_agent_runs, resolve_continuity_conflicts, review_agent_run, save_formal_project_art_direction, save_formal_project_direction, save_formal_screenplay_analysis, utc_now
+from server.assets.service import get_project_base
 from server.projects.service import require_active_root
+from server.storage.json_io import write_json
 
 
 router = APIRouter(prefix="/api/projects/{project_id}/agent-runtime", tags=["agent-runtime"])
@@ -23,6 +25,7 @@ class CreateAgentRunBody(BaseModel):
     instruction: str = ""
     model: str = ""
     baseRunId: str = ""
+    freshStart: bool = False
 
 
 class ReviewAgentRunBody(BaseModel):
@@ -56,6 +59,8 @@ class ChatContextBody(BaseModel):
     versionId: str = ""
     versionName: str = ""
     sceneId: str = ""
+    focusPath: str = ""
+    focusLabel: str = ""
 
 
 class SendChatMessageBody(BaseModel):
@@ -107,6 +112,16 @@ async def get_series_artifact(project_id: str, artifact_name: str):
         raise HTTPException(status_code=404, detail="全集正式产物尚未生成")
 
 
+@router.post("/series-artifacts/asset-catalog/acknowledge-current")
+async def post_acknowledge_current_asset_catalog(project_id: str):
+    try:
+        return acknowledge_current_asset_catalog(require_active_root(), project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="正式资产目录尚未生成")
+
+
 @router.put("/series-artifacts/screenplay-analysis")
 async def put_screenplay_analysis(project_id: str, body: SaveScreenplayAnalysisBody):
     try:
@@ -156,7 +171,11 @@ async def post_chat_session(project_id: str, body: CreateChatSessionBody):
 @router.get("/chat/sessions/{session_id}")
 async def get_chat_session(project_id: str, session_id: str):
     try:
-        return get_agent_chat_session(require_active_root(), project_id, session_id)
+        record = get_agent_chat_session(require_active_root(), project_id, session_id)
+        if record.get("status") in {"queued", "running"} and session_id not in CHAT_TASKS:
+            record.update({"status": "failed", "updatedAt": utc_now(), "error": "上次 Agent 回答已中断，请重新发送。"})
+            write_json(chat_session_path(get_project_base(require_active_root(), project_id), session_id), record)
+        return record
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except FileNotFoundError:
@@ -227,6 +246,7 @@ async def post_agent_run(project_id: str, body: CreateAgentRunBody):
             body.instruction,
             body.model,
             base_run_id=body.baseRunId,
+            fresh_start=body.freshStart,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

@@ -1,4 +1,4 @@
-import { BookOpen, Bot, LoaderCircle, MessageSquarePlus, PanelRightClose, Send, Square } from "lucide-react";
+import { BookOpen, Bot, LoaderCircle, PanelRightClose, Send, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { EpisodeResult } from "../lib/storyboard";
 import {
@@ -11,12 +11,13 @@ import {
   type AgentChatSession,
 } from "../lib/agentRuntimeApi";
 
-export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, onModeChange, onClose, onChanged }: {
+export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, refreshToken = "", onModeChange, onClose, onChanged }: {
   projectId: string;
   open: boolean;
   mode: "script" | "agent";
   episodes: EpisodeResult[];
   context: AgentChatContext;
+  refreshToken?: string;
   onModeChange: (mode: "script" | "agent") => void;
   onClose: () => void;
   onChanged?: () => void;
@@ -42,7 +43,7 @@ export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, on
       if (!disposed) setError(messageOf(loadError, "聊天会话读取失败"));
     }).finally(() => { if (!disposed) setBusy(false); });
     return () => { disposed = true; };
-  }, [open, mode, projectId, context.stage]);
+  }, [open, mode, projectId, context.stage, refreshToken]);
 
   useEffect(() => {
     if (!episodes.some((episode) => episode.episodeId === selectedEpisodeId)) setSelectedEpisodeId(episodes[0]?.episodeId ?? "");
@@ -64,16 +65,6 @@ export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, on
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [session?.messages.length, session?.status]);
-
-  async function newSession() {
-    setBusy(true);
-    setError("");
-    try {
-      setSession(await createAgentChatSession(projectId, normalizedStage(context.stage), `${context.stageLabel}讨论`));
-    } catch (createError) {
-      setError(messageOf(createError, "新建对话失败"));
-    } finally { setBusy(false); }
-  }
 
   async function send() {
     const content = draft.trim();
@@ -113,8 +104,8 @@ export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, on
   return <aside className={`series-agent-drawer ${mode === "script" ? "script-mode" : ""}`} style={{ width }} aria-label="全集右侧工具">
     <button className="series-agent-resizer" aria-label="调整聊天栏宽度" onMouseDown={startResize} />
     <header className="series-agent-drawer-head">
-      <div><span>{mode === "script" ? <BookOpen size={17} /> : <Bot size={17} />}</span><div><strong>{mode === "script" ? "剧本查阅" : "全集 Agent"}</strong><small>{mode === "script" ? "正式分集剧本 · 只读" : "讨论与建议模式"}</small></div></div>
-      <div>{mode === "agent" && <button title="新建对话" onClick={() => void newSession()} disabled={busy || Boolean(running)}><MessageSquarePlus size={16} /></button>}<button title="关闭抽屉" onClick={onClose}><PanelRightClose size={17} /></button></div>
+      <div><span>{mode === "script" ? <BookOpen size={17} /> : <Bot size={17} />}</span><div><strong>{mode === "script" ? "剧本查阅" : `${context.stageLabel} Agent`}</strong><small>{mode === "script" ? "正式分集剧本 · 只读" : "讨论与修改正式结果"}</small></div></div>
+      <div><button title="关闭抽屉" onClick={onClose}><PanelRightClose size={17} /></button></div>
     </header>
     <div className="series-drawer-mode-tabs"><button className={mode === "script" ? "active" : ""} onClick={() => onModeChange("script")}><BookOpen size={14} />剧本</button><button className={mode === "agent" ? "active" : ""} onClick={() => onModeChange("agent")}><Bot size={14} />Agent</button></div>
     {mode === "script" ? <div className="series-script-reader">
@@ -122,12 +113,15 @@ export function SeriesAgentDrawer({ projectId, open, mode, episodes, context, on
       {selectedEpisode ? <article><header><strong>{selectedEpisode.episodeId} · {selectedEpisode.title}</strong><span>{selectedEpisode.characterCount.toLocaleString()} 字</span></header><pre>{selectedEpisode.sourceText}</pre></article> : <div className="series-agent-chat-empty"><BookOpen size={24} /><strong>尚无正式剧本</strong><span>导入并确认分集剧本后可在这里随时查阅。</span></div>}
       <footer><span>快捷修改与定位来源将在后续接入</span></footer>
     </div> : <>
-    <div className="series-agent-context">{contextItems.map((item) => <span key={item}>{item}</span>)}</div>
+    <div className="series-agent-context">
+      <div>{contextItems.map((item) => <span key={item}>{item}</span>)}</div>
+      {context.focusLabel && <strong title={context.focusPath}>正在讨论：{context.focusLabel}</strong>}
+    </div>
     <div className="series-agent-chat-messages" ref={scrollRef}>
       {busy && !session && <div className="series-agent-chat-empty"><LoaderCircle className="spin" size={22} /><span>正在打开项目对话</span></div>}
       {session && !session.messages.length && <div className="series-agent-chat-empty"><Bot size={25} /><strong>可以开始讨论</strong><span>{chatHint(normalizedStage(context.stage))}</span></div>}
       {session?.messages.map((message) => <article key={message.messageId} className={`series-agent-message ${message.role}`}><span>{message.role === "user" ? "你" : "Agent"}</span><div>{message.content}{Boolean(message.appliedUpdates?.length) && <small className="series-agent-applied">已更新：{message.appliedUpdates?.join("、")}</small>}</div></article>)}
-      {running && <article className="series-agent-message assistant pending"><span>Agent</span><div><LoaderCircle className="spin" size={15} />正在读取项目资料并回答...</div></article>}
+      {running && <article className="series-agent-message assistant pending"><span>Agent</span><div><LoaderCircle className="spin" size={15} />正在回答...</div></article>}
     </div>
     {(error || session?.error) && <div className="series-agent-chat-error">{error || session?.error}</div>}
     <footer className="series-agent-composer">
@@ -150,5 +144,6 @@ function chatHint(stage: string) {
   if (stage === "series-screenplay") return "明确要求时可修改正式分析";
   if (stage === "series-direction") return "明确要求时可修改正式导演指导";
   if (stage === "series-art") return "明确要求时可修改正式美术总指导";
+  if (stage === "series-assets") return "明确要求时可维护资产文字，不修改 ID 和图片";
   return "默认不修改正式数据";
 }

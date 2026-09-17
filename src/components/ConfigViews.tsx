@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ClipboardList, Edit3, Eye, FolderOpen, HardDrive, Image, Layers3, Play, Plus, RefreshCcw, Save, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { ImageApiHealthPanel, RunHealthPanel } from "./HealthPanels";
 import { getBackendPromptDescription, getBackendPromptTitle } from "../lib/promptStageCopy";
-import { getBackendImageApiKey, getBackendLlmApiKey, listBackendLlmModels, testBackendLlmSettings, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type LlmProviderCatalog } from "../lib/backendStatusApi";
+import { getBackendImageApiKey, getBackendLlmApiKey, listBackendLlmModels, testBackendAgentSettings, testBackendLlmSettings, type AgentProviderConfig, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type LlmProviderCatalog } from "../lib/backendStatusApi";
 import { normalizeImageConfig } from "../lib/imageConfig";
 import { normalizeLlmConfig } from "../lib/llmConfig";
 import type { ImageGenerationConfig, LlmExecutorConfig } from "../lib/providerConfig";
@@ -227,6 +227,7 @@ export function PipelineConfigView({
   backendLlmLogs,
   backendLlmLogDetail,
   backendLlmHasApiKey,
+  agentConfig,
   llmProviders,
   generalConfig,
   imageConfig,
@@ -240,6 +241,7 @@ export function PipelineConfigView({
   onCloseBackendLlmLog,
   onGeneralConfigChange,
   onLlmConfigChange,
+  onAgentConfigChange,
   onCreateLlmProvider,
   onDeleteLlmProvider,
   onImageConfigChange,
@@ -259,6 +261,7 @@ export function PipelineConfigView({
   backendLlmLogs: BackendLlmLog[];
   backendLlmLogDetail: BackendLlmLog | null;
   backendLlmHasApiKey: boolean;
+  agentConfig: AgentProviderConfig;
   llmProviders: LlmProviderCatalog[];
   generalConfig: BackendSettings["general"];
   imageConfig: ImageGenerationConfig;
@@ -272,6 +275,7 @@ export function PipelineConfigView({
   onCloseBackendLlmLog: () => void;
   onGeneralConfigChange: (config: BackendSettings["general"]) => void;
   onLlmConfigChange: (config: LlmExecutorConfig) => Promise<void>;
+  onAgentConfigChange: (config: AgentProviderConfig) => Promise<void>;
   onCreateLlmProvider: () => Promise<void>;
   onDeleteLlmProvider: (providerId: string) => Promise<void>;
   onImageConfigChange: (config: ImageGenerationConfig) => void;
@@ -285,8 +289,8 @@ export function PipelineConfigView({
   onDeletePromptVersion: (versionId: string) => void;
   onActivatePromptVersion: (promptId: string, versionId: string) => void;
 }) {
-  const [activeConfigTab, setActiveConfigTab] = useState<"basic" | "storage" | "llm" | "image" | "prompts">("basic");
-  function selectConfigTab(tab: "basic" | "storage" | "llm" | "image" | "prompts") {
+  const [activeConfigTab, setActiveConfigTab] = useState<"basic" | "storage" | "llm" | "agent" | "image" | "prompts">("basic");
+  function selectConfigTab(tab: "basic" | "storage" | "llm" | "agent" | "image" | "prompts") {
     if (tab === "llm") onCloseBackendLlmLog();
     setActiveConfigTab(tab);
   }
@@ -314,6 +318,10 @@ export function PipelineConfigView({
         <button className={activeConfigTab === "llm" ? "active" : ""} onClick={() => selectConfigTab("llm")} role="tab">
           <Sparkles size={17} />
           文本 API
+        </button>
+        <button className={activeConfigTab === "agent" ? "active" : ""} onClick={() => selectConfigTab("agent")} role="tab">
+          <Terminal size={17} />
+          Agent API
         </button>
         <button className={activeConfigTab === "image" ? "active" : ""} onClick={() => selectConfigTab("image")} role="tab">
           <Image size={17} />
@@ -362,6 +370,12 @@ export function PipelineConfigView({
             onInspectLog={onInspectBackendLlmLog}
             onCloseLogDetail={onCloseBackendLlmLog}
           />
+        </section>
+      )}
+
+      {activeConfigTab === "agent" && (
+        <section className="settings-layout" role="tabpanel">
+          <AgentProviderConfigForm config={agentConfig} onChange={onAgentConfigChange} />
         </section>
       )}
 
@@ -1267,6 +1281,118 @@ function LlmConfigForm({
           <Play size={16} />
           {isTesting ? "测试中" : "测试连接"}
         </button>
+        {message && <span>{message}</span>}
+      </div>
+    </article>
+  );
+}
+
+function AgentProviderConfigForm({
+  config,
+  onChange,
+}: {
+  config: AgentProviderConfig;
+  onChange: (config: AgentProviderConfig) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<AgentProviderConfig>(config);
+  const [message, setMessage] = useState("");
+  const [isKeyVisible, setIsKeyVisible] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isTesting, setIsTesting] = useState(false);
+
+  useEffect(() => {
+    setDraft({ ...config, apiKey: "" });
+    setIsKeyVisible(false);
+  }, [config]);
+
+  function update(next: Partial<AgentProviderConfig>) {
+    setDraft((current) => ({ ...current, ...next }));
+    setMessage("");
+  }
+
+  async function saveConfig() {
+    const apiKey = draft.apiKey;
+    setIsSaving(true);
+    setMessage("正在保存 Agent Provider……");
+    try {
+      await onChange({ ...draft, apiKey, hasApiKey: draft.hasApiKey || Boolean(apiKey?.trim()) });
+      setMessage("Agent Provider 已保存；后续全集 Agent 将使用这份配置。");
+      setIsKeyVisible(false);
+    } catch (error) {
+      setMessage(error instanceof Error ? `保存失败：${error.message}` : "保存失败");
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  async function testConfig() {
+    const apiKey = draft.apiKey;
+    setIsTesting(true);
+    setMessage("正在启动隔离 Codex CLI 测试……");
+    try {
+      const result = await testBackendAgentSettings({ ...draft, enabled: true, apiKey, hasApiKey: draft.hasApiKey || Boolean(apiKey?.trim()) });
+      setMessage(`测试成功：${result.provider} / ${result.model} · ${result.response}`);
+    } catch (error) {
+      setMessage(error instanceof Error ? `测试失败：${error.message}` : "测试失败");
+    } finally {
+      setIsTesting(false);
+    }
+  }
+
+  async function toggleKeyVisible() {
+    setIsKeyVisible((current) => !current);
+  }
+
+  return (
+    <article className="panel config-editor-panel">
+      <div className="panel-title">
+        <Terminal size={18} />
+        <span>Codex CLI Provider</span>
+        <strong>{draft.enabled ? (draft.hasApiKey || draft.apiKey?.trim() ? "已启用" : "缺少 Key") : "使用本机配置"}</strong>
+      </div>
+      <p className="config-description">全集 Agent 运行会在隔离的 Codex 环境中使用这里的 Responses Provider。关闭时回退到本机 Codex Provider。</p>
+      <div className="llm-config-form">
+        <label className="checkbox-line wide-field">
+          <input type="checkbox" checked={draft.enabled} onChange={(event) => update({ enabled: event.target.checked })} />
+          使用 App Provider（推荐）
+        </label>
+        <label>
+          配置名称
+          <input value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="例如：公司 OpenAI 兼容线路" />
+        </label>
+        <label>
+          Model
+          <input value={draft.model} onChange={(event) => update({ model: event.target.value })} placeholder="例如：gpt-5.6-terra" />
+        </label>
+        <label className="wide-field">
+          Base URL
+          <input value={draft.baseUrl} onChange={(event) => update({ baseUrl: event.target.value })} placeholder="https://api.example.com/v1" />
+          <small>Codex CLI 使用 Responses 协议；填写 Provider 的 API 基础地址，不要填 `/responses`。</small>
+        </label>
+        <label className="wide-field">
+          API Key
+          <div className="key-input-row">
+            <input type={isKeyVisible ? "text" : "password"} value={draft.apiKey ?? ""} onChange={(event) => update({ apiKey: event.target.value })} placeholder={draft.hasApiKey ? "已保存，留空不修改" : "保存到本机后端设置"} />
+            <button type="button" title={isKeyVisible ? "隐藏本次输入" : "显示本次输入"} onClick={() => void toggleKeyVisible()}><Eye size={16} /></button>
+          </div>
+          <small className={draft.hasApiKey ? "field-status success" : "field-status warning"}>{draft.hasApiKey ? "Key 已保存到本机；不会返回到页面或写入项目文件。" : "尚未保存 API Key。"}</small>
+        </label>
+        <label>
+          思考强度
+          <select value={draft.reasoningEffort} onChange={(event) => update({ reasoningEffort: event.target.value as AgentProviderConfig["reasoningEffort"] })}>
+            <option value="default">默认</option>
+            <option value="minimal">最小</option>
+            <option value="low">低</option>
+            <option value="medium">中</option>
+            <option value="high">高</option>
+            <option value="xhigh">很高</option>
+          </select>
+        </label>
+      </div>
+      <div className="provider-model-note"><span>协议：OpenAI Responses</span><span>运行方式：隔离 Codex CLI</span><span>{draft.enabled ? "全集 Agent 将优先使用 App 配置" : "当前回退到本机 Provider"}</span></div>
+      <div className="config-actions">
+        <button className="primary-button" onClick={() => void saveConfig()} disabled={isSaving || isTesting}><Save size={16} />保存配置</button>
+        <button onClick={() => void testConfig()} disabled={isSaving || isTesting}><Play size={16} />{isTesting ? "测试中" : "测试 Codex CLI"}</button>
         {message && <span>{message}</span>}
       </div>
     </article>

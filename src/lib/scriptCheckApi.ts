@@ -22,6 +22,8 @@ export type ScriptFormatEpisodeResult = {
   originalScript: string;
   formattedScript: string;
   manuallyEdited: boolean;
+  sourceMode: "formatted" | "original";
+  checkPerformed: boolean;
 };
 
 export function runScriptFormatCheck(script: string) {

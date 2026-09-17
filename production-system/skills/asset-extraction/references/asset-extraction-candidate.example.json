@@ -14,17 +14,24 @@
   "changes": {
     "characters": [
       {
-        "action": "add_aliases",
+        "action": "update_asset",
         "target_asset_id": "CHAR-0001",
-        "aliases": ["露娜小姐"],
-        "reason": "EP04 的佣人稳定使用该称呼，身份和上下文明确指向 Luna，可作为后续剧本匹配别名。",
-        "source_locations": [
-          {
-            "source_ref": "artifacts/script_check/episodes/EP04.txt",
-            "episode_id": "EP04",
-            "scene_id": "EP04-SC01"
-          }
-        ]
+        "reason": "EP04 明确补充了 Luna 在庄园的公开身份称呼和稳定身份信息。",
+        "updates": {
+          "aliases": ["露娜小姐"],
+          "basic_description": "成年猫族女性，当前以受保护客人身份居住在 Blackwood 庄园；真实王室身份仍未公开。",
+          "sources": [
+            {
+              "source_type": "explicit",
+              "location": {
+                "source_ref": "artifacts/script_check/episodes/EP04.txt",
+                "episode_id": "EP04",
+                "scene_id": "EP04-SC01"
+              },
+              "note": "佣人稳定称呼她为露娜小姐，并明确其庄园客人身份。"
+            }
+          ]
+        }
       },
       {
         "action": "create_version",

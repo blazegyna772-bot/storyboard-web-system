@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from server.assets.models import AssetImageGenerateRequest, AssetProductionSaveRequest, AssetPromptGenerateRequest, AssetReviewBundle, AssetUsageSuggestRequest, EpisodeAssetCompileRequest, SeriesAssetCatalogSaveRequest
+from server.assets.models import AssetImageGenerateRequest, AssetProductionSaveRequest, AssetPromptGenerateRequest, AssetReviewBundle, AssetUsageSuggestRequest, EpisodeAssetCompileRequest, SeriesAssetCatalogDeleteRequest, SeriesAssetCatalogSaveRequest, SeriesAssetReferenceImageUploadRequest
 from server.assets.production import compile_episode_asset_snapshot, read_asset_production_slice, save_asset_production_documents, suggest_episode_asset_usage
-from server.assets.series_catalog import read_series_asset_catalog, save_series_asset_catalog
-from server.assets.service import delete_asset_candidate_image, extract_chapter_asset_records, generate_asset_image, generate_character_asset_prompts, get_asset_image_path, read_asset_bundle, select_asset_image_and_confirm, store_asset_image, write_asset_bundle
+from server.assets.series_catalog import attach_series_asset_reference_image, delete_series_asset_item, read_series_asset_catalog, save_series_asset_catalog
+from server.assets.service import delete_asset_candidate_image, extract_chapter_asset_records, generate_asset_image, generate_character_asset_prompts, get_asset_image_path, get_project_base, read_asset_bundle, select_asset_image_and_confirm, store_asset_image, write_asset_bundle
 from server.image_providers.service import ImageProviderError
 from server.projects.service import require_active_root
 
@@ -79,6 +80,50 @@ async def put_series_asset_catalog(project_id: str, body: SeriesAssetCatalogSave
             body.changeNote,
         )
     except ValueError as exc:
+        raise HTTPException(status_code=409 if "已被其他修改" in str(exc) else 400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="正式资产目录尚未生成")
+
+
+@router.post("/series-catalog/delete")
+async def delete_series_asset_catalog_item(project_id: str, body: SeriesAssetCatalogDeleteRequest):
+    try:
+        return delete_series_asset_item(
+            require_active_root(),
+            project_id,
+            body.kind,
+            body.assetId,
+            body.versionId,
+            body.revision,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409 if "已被其他修改" in str(exc) else 400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="正式资产目录尚未生成")
+
+
+@router.post("/series-catalog/images")
+async def upload_series_asset_catalog_image(project_id: str, body: SeriesAssetReferenceImageUploadRequest):
+    root = require_active_root()
+    stored = None
+    try:
+        stored = store_asset_image(root, project_id, body.kind, body.assetId, body.filename, body.dataUrl)
+        stored["added_at"] = datetime.now(timezone.utc).isoformat()
+        return attach_series_asset_reference_image(
+            root,
+            project_id,
+            body.kind,
+            body.assetId,
+            body.versionId,
+            stored,
+            body.revision,
+        )
+    except ValueError as exc:
+        if stored and stored.get("path"):
+            try:
+                (get_project_base(root, project_id) / str(stored["path"])).unlink(missing_ok=True)
+            except (OSError, ValueError):
+                pass
         raise HTTPException(status_code=409 if "已被其他修改" in str(exc) else 400, detail=str(exc))
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="正式资产目录尚未生成")
