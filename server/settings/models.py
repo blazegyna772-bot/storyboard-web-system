@@ -43,9 +43,25 @@ class ImageSettings(BaseModel):
     model: str = "gemini-3.1-flash-image-preview"
     aspectRatio: str = "16:9"
     imageSize: str = "1K"
+    quality: str = "high"
     size: str = "1920x1080"
     requestTimeout: int = 300
     downloadTimeout: int = 300
+    profiles: dict[str, "ImageProviderProfile"] = Field(default_factory=dict)
+
+
+class ImageProviderProfile(BaseModel):
+    """Credentials are stored per site; provider is selected per generation run."""
+    name: str = ""
+    baseUrl: str = ""
+    runtimeBaseUrl: str = ""
+    apiKey: str = ""
+    hasApiKey: bool = False
+    templateId: str = ""
+    protocol: str = "openai-images"
+    model: str = ""
+    models: list[str] = Field(default_factory=list)
+    builtin: bool = False
 
 
 class ImageSettingsPublic(BaseModel):
@@ -56,9 +72,45 @@ class ImageSettingsPublic(BaseModel):
     model: str = "gemini-3.1-flash-image-preview"
     aspectRatio: str = "16:9"
     imageSize: str = "1K"
+    quality: str = "high"
     size: str = "1920x1080"
     requestTimeout: int = 300
     downloadTimeout: int = 300
+    profiles: dict[str, ImageProviderProfile] = Field(default_factory=dict)
+
+
+class VideoProviderProfile(BaseModel):
+    name: str = ""
+    baseUrl: str = ""
+    apiKey: str = ""
+    hasApiKey: bool = False
+    protocol: str = "openai-videos"
+    model: str = ""
+    models: list[str] = Field(default_factory=list)
+    builtin: bool = False
+
+
+class VideoSettings(BaseModel):
+    provider: str = "geeknow"
+    baseUrl: str = "https://api.geeknow.ai"
+    apiKey: str = ""
+    hasApiKey: bool = False
+    model: str = ""
+    aspectRatio: str = "16:9"
+    durationSeconds: int = 5
+    quality: str = "standard"
+    profiles: dict[str, VideoProviderProfile] = Field(default_factory=dict)
+
+
+class VideoSettingsPublic(BaseModel):
+    provider: str = "geeknow"
+    baseUrl: str = "https://api.geeknow.ai"
+    hasApiKey: bool = False
+    model: str = ""
+    aspectRatio: str = "16:9"
+    durationSeconds: int = 5
+    quality: str = "standard"
+    profiles: dict[str, VideoProviderProfile] = Field(default_factory=dict)
 
 
 class GeneralSettings(BaseModel):
@@ -103,6 +155,7 @@ class AppSettings(BaseModel):
     general: GeneralSettings = GeneralSettings()
     llm: LlmSettings = LlmSettings()
     image: ImageSettings = ImageSettings()
+    video: VideoSettings = VideoSettings()
     agent: AgentProviderSettings = AgentProviderSettings()
 
 
@@ -110,4 +163,5 @@ class AppSettingsPublic(BaseModel):
     general: GeneralSettings = GeneralSettings()
     llm: LlmSettingsPublic = LlmSettingsPublic()
     image: ImageSettingsPublic = ImageSettingsPublic()
+    video: VideoSettingsPublic = VideoSettingsPublic()
     agent: AgentProviderSettingsPublic = AgentProviderSettingsPublic()

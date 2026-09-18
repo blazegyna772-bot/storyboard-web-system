@@ -85,7 +85,7 @@ async def execute_image_generation(task_id: str, settings: Any, base_url: str, p
         if protocol == "gemini-generate-content":
             results = await call_gemini_generate_content(task_id, base_url, settings.apiKey, settings.model, prompt, settings.aspectRatio, settings.imageSize, settings.requestTimeout)
         elif protocol == "openai-images":
-            results = await call_openai_images(task_id, base_url, settings.apiKey, settings.model, prompt, settings.size, settings.requestTimeout)
+            results = await call_openai_images(task_id, base_url, settings.apiKey, settings.model, prompt, settings.size, settings.quality, settings.requestTimeout)
         else:
             raise ImageProviderError(f"暂不支持的生图协议: {protocol}")
         images = await materialize_provider_images(results, settings.downloadTimeout)
@@ -112,14 +112,14 @@ async def execute_image_generation(task_id: str, settings: Any, base_url: str, p
         raise
 
 
-async def call_openai_images(task_id: str, base_url: str, api_key: str, model: str, prompt: str, size: str, timeout: int) -> list[dict[str, Any]]:
+async def call_openai_images(task_id: str, base_url: str, api_key: str, model: str, prompt: str, size: str, quality: str, timeout: int) -> list[dict[str, Any]]:
     url = f"{base_url}/v1/images/generations"
     payload = {
         "model": model,
         "prompt": prompt,
         "n": 1,
         "size": size,
-        "quality": "high",
+        "quality": quality,
         "response_format": "url",
     }
     data = await post_json(task_id, url, api_key, payload, timeout)

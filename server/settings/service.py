@@ -3,9 +3,9 @@ from __future__ import annotations
 from uuid import uuid4
 
 from server.core.config import APP_SETTINGS_FILE
-from server.image_providers.registry import get_model_catalog, get_provider_catalog
+from server.image_providers.registry import get_model_catalog, get_provider_catalog, list_provider_catalogs
 from server.llm_providers.registry import SUPPORTED_LLM_PROTOCOLS, SUPPORTED_REASONING_EFFORTS, get_llm_provider_catalog, list_llm_provider_catalogs
-from server.settings.models import AgentProviderProfile, AgentProviderSettings, AgentProviderSettingsPublic, AppSettings, AppSettingsPublic, GeneralSettings, ImageSettings, ImageSettingsPublic, LlmProviderProfile, LlmSettings, LlmSettingsPublic
+from server.settings.models import AgentProviderProfile, AgentProviderSettings, AgentProviderSettingsPublic, AppSettings, AppSettingsPublic, GeneralSettings, ImageProviderProfile, ImageSettings, ImageSettingsPublic, LlmProviderProfile, LlmSettings, LlmSettingsPublic, VideoProviderProfile, VideoSettings, VideoSettingsPublic
 from server.storage.json_io import read_json, write_json
 
 
@@ -93,11 +93,41 @@ def normalize_llm_settings(data: dict | None) -> LlmSettings:
 
 def normalize_image_settings(data: dict | None) -> ImageSettings:
     incoming = data or {}
-    settings = ImageSettings(**incoming)
-    provider = get_provider_catalog(settings.provider) or get_provider_catalog("geeknow")
+    raw_profiles = incoming.get("profiles") if isinstance(incoming.get("profiles"), dict) else {}
+    profiles: dict[str, ImageProviderProfile] = {}
+    for provider_id, raw_profile in raw_profiles.items():
+        if not isinstance(raw_profile, dict):
+            continue
+        profile = ImageProviderProfile(**raw_profile)
+        profile.name = profile.name.strip() or str(provider_id)
+        profile.baseUrl = profile.baseUrl.strip().rstrip("/")
+        profile.runtimeBaseUrl = profile.runtimeBaseUrl.strip().rstrip("/")
+        profile.apiKey = profile.apiKey.strip()
+        profile.hasApiKey = bool(profile.apiKey)
+        profile.templateId = profile.templateId.strip()
+        profile.protocol = profile.protocol if profile.protocol in {"openai-images", "gemini-generate-content"} else "openai-images"
+        profile.model = profile.model.strip()
+        profile.models = [str(item).strip() for item in profile.models if str(item).strip()]
+        profiles[str(provider_id)] = profile
+
+    settings = ImageSettings(**{key: value for key, value in incoming.items() if key != "profiles"})
+    provider = get_provider_catalog(settings.provider)
+    if provider is None and settings.provider in profiles:
+        stored_profile = profiles[settings.provider]
+        provider = {
+            "id": settings.provider,
+            "name": stored_profile.name or settings.provider,
+            "models": [],
+            "baseUrls": [],
+            "defaultModel": stored_profile.model,
+        }
+    provider = provider or get_provider_catalog("geeknow")
     if provider:
         settings.provider = provider["id"]
-        if not any(model["id"] == settings.model for model in provider["models"]):
+        selected_profile = profiles.get(settings.provider)
+        if selected_profile and selected_profile.models and settings.model not in selected_profile.models:
+            settings.model = selected_profile.models[0]
+        if provider["models"] and not any(model["id"] == settings.model for model in provider["models"]):
             settings.model = provider["defaultModel"]
         model = get_model_catalog(settings.provider, settings.model)
         if model:
@@ -107,6 +137,9 @@ def normalize_image_settings(data: dict | None) -> ImageSettings:
                 settings.imageSize = settings.imageSize if settings.imageSize in image_sizes else model.get("defaultImageSize", image_sizes[0])
             else:
                 settings.imageSize = ""
+            qualities = model.get("qualities", [])
+            if qualities:
+                settings.quality = settings.quality if settings.quality in qualities else model.get("defaultQuality", qualities[0])
             size_map = model.get("sizeMap") or {}
             if size_map:
                 settings.size = size_map.get(settings.aspectRatio, model.get("defaultSize", settings.size))
@@ -116,9 +149,23 @@ def normalize_image_settings(data: dict | None) -> ImageSettings:
                 settings.baseUrl = provider["baseUrls"][0]["url"]
             if settings.runtimeBaseUrl and not any(item.get("url") == settings.runtimeBaseUrl for item in provider.get("baseUrls", [])):
                 settings.runtimeBaseUrl = ""
+        # Keep the selected site credentials in the profile map. The selected
+        # provider is only the current run target, not a globally activated site.
+        profile = profiles.get(settings.provider, ImageProviderProfile(name=str(provider.get("name") or settings.provider)))
+        profile.name = profile.name.strip() or str(provider.get("name") or settings.provider)
+        profile.templateId = str(provider.get("id") or settings.provider)
+        profile.protocol = str((get_model_catalog(settings.provider, settings.model) or {}).get("protocol") or profile.protocol)
+        profile.model = settings.model
+        profile.baseUrl = settings.baseUrl
+        profile.runtimeBaseUrl = settings.runtimeBaseUrl
+        if settings.apiKey.strip():
+            profile.apiKey = settings.apiKey.strip()
+        profile.hasApiKey = bool(profile.apiKey)
+        profiles[settings.provider] = profile
     settings.requestTimeout = max(30, min(int(settings.requestTimeout), 900))
     settings.downloadTimeout = max(30, min(int(settings.downloadTimeout), 900))
     settings.hasApiKey = bool(settings.apiKey.strip())
+    settings.profiles = profiles
     return settings
 
 
@@ -172,8 +219,9 @@ def get_settings() -> AppSettings:
     general = normalize_general_settings(parsed.get("general") if isinstance(parsed, dict) else {})
     llm = normalize_llm_settings(parsed.get("llm") if isinstance(parsed, dict) else {})
     image = normalize_image_settings(parsed.get("image") if isinstance(parsed, dict) else {})
+    video = normalize_video_settings(parsed.get("video") if isinstance(parsed, dict) else {})
     agent = normalize_agent_settings(parsed.get("agent") if isinstance(parsed, dict) else {})
-    return AppSettings(general=general, llm=llm, image=image, agent=agent)
+    return AppSettings(general=general, llm=llm, image=image, video=video, agent=agent)
 
 
 def write_settings(settings: AppSettings) -> None:
@@ -181,8 +229,79 @@ def write_settings(settings: AppSettings) -> None:
         "general": settings.general.model_dump(),
         "llm": settings.llm.model_dump(),
         "image": settings.image.model_dump(),
+        "video": settings.video.model_dump(),
         "agent": settings.agent.model_dump(),
     })
+
+
+def normalize_video_settings(data: dict | None) -> VideoSettings:
+    incoming = data or {}
+    raw_profiles = incoming.get("profiles") if isinstance(incoming.get("profiles"), dict) else {}
+    profiles: dict[str, VideoProviderProfile] = {}
+    for provider_id, raw in raw_profiles.items():
+        if not isinstance(raw, dict):
+            continue
+        profile = VideoProviderProfile(**raw)
+        profile.name = profile.name.strip() or str(provider_id)
+        profile.baseUrl = profile.baseUrl.strip().rstrip("/")
+        profile.apiKey = profile.apiKey.strip()
+        profile.hasApiKey = bool(profile.apiKey)
+        profile.model = profile.model.strip()
+        profile.models = list(dict.fromkeys(str(item).strip() for item in profile.models if str(item).strip()))
+        profiles[str(provider_id)] = profile
+    geeknow = profiles.get("geeknow") or VideoProviderProfile(name="Geeknow 视频", baseUrl="https://api.geeknow.ai", protocol="openai-videos", builtin=True)
+    geeknow.builtin = True
+    geeknow.name = geeknow.name or "Geeknow 视频"
+    geeknow.baseUrl = geeknow.baseUrl or "https://api.geeknow.ai"
+    profiles["geeknow"] = geeknow
+    provider = str(incoming.get("provider") or "geeknow")
+    if provider not in profiles:
+        provider = "geeknow"
+    active = profiles[provider]
+    model = str(incoming.get("model") or active.model or (active.models[0] if active.models else ""))
+    if active.models and model not in active.models:
+        model = active.models[0]
+    return VideoSettings(provider=provider, baseUrl=str(incoming.get("baseUrl") or active.baseUrl), apiKey=str(incoming.get("apiKey") or active.apiKey), hasApiKey=bool(str(incoming.get("apiKey") or active.apiKey).strip()), model=model, aspectRatio=str(incoming.get("aspectRatio") or "16:9"), durationSeconds=max(1, min(int(incoming.get("durationSeconds") or 5), 60)), quality=str(incoming.get("quality") or "standard"), profiles=profiles)
+
+
+def save_video_settings(data: dict) -> AppSettingsPublic:
+    current = get_settings()
+    selected = str(data.get("provider") or current.video.provider)
+    profiles = {key: value.model_dump() for key, value in current.video.profiles.items()}
+    if selected not in profiles:
+        raise ValueError("视频供应商不存在")
+    active = profiles[selected]
+    for field in ("name", "baseUrl", "protocol", "model", "models"):
+        if field in data and not active.get("builtin"):
+            active[field] = data[field]
+    for field in ("baseUrl", "model", "aspectRatio", "durationSeconds", "quality"):
+        if field in data:
+            data[field] = data[field]
+    submitted_key = str(data.get("apiKey") or "")
+    if submitted_key and submitted_key != "******":
+        active["apiKey"] = submitted_key
+    profiles[selected] = active
+    video = normalize_video_settings({**current.video.model_dump(), **data, "provider": selected, "profiles": profiles, "apiKey": active.get("apiKey", "")})
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, video=video, agent=current.agent)
+    write_settings(next_settings)
+    return public_settings(next_settings)
+
+
+def create_video_provider(data: dict | None = None) -> AppSettingsPublic:
+    current = get_settings(); payload = data or {}; provider_id = f"video-custom-{uuid4().hex[:8]}"
+    profile = VideoProviderProfile(name=str(payload.get("name") or "自定义视频站点"), protocol=str(payload.get("protocol") or "openai-videos"), builtin=False)
+    profiles = {key: value.model_dump() for key, value in current.video.profiles.items()}; profiles[provider_id] = profile.model_dump()
+    video = normalize_video_settings({**current.video.model_dump(), "provider": provider_id, "profiles": profiles})
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, video=video, agent=current.agent); write_settings(next_settings); return public_settings(next_settings)
+
+
+def delete_video_provider(provider_id: str) -> AppSettingsPublic:
+    current = get_settings(); profile = current.video.profiles.get(provider_id)
+    if not profile: raise ValueError("视频供应商不存在")
+    if profile.builtin: raise ValueError("内置视频供应商不能删除")
+    profiles = {key: value.model_dump() for key, value in current.video.profiles.items() if key != provider_id}
+    video = normalize_video_settings({**current.video.model_dump(), "provider": "geeknow" if current.video.provider == provider_id else current.video.provider, "profiles": profiles})
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, video=video, agent=current.agent); write_settings(next_settings); return public_settings(next_settings)
 
 
 def save_llm_settings(data: dict) -> AppSettingsPublic:
@@ -206,7 +325,7 @@ def save_llm_settings(data: dict) -> AppSettingsPublic:
         active["apiKey"] = submitted_key
     profiles[provider_id] = active
     llm = normalize_llm_settings({"provider": provider_id, "profiles": profiles})
-    next_settings = AppSettings(general=current.general, llm=llm, image=current.image, agent=current.agent)
+    next_settings = AppSettings(general=current.general, llm=llm, image=current.image, video=current.video, agent=current.agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -231,7 +350,7 @@ def create_llm_provider(data: dict | None = None) -> AppSettingsPublic:
     profiles = {provider: stored.model_dump() for provider, stored in current.llm.profiles.items()}
     profiles[provider_id] = normalize_llm_profile(provider_id, profile).model_dump()
     llm = normalize_llm_settings({"provider": provider_id, "profiles": profiles})
-    next_settings = AppSettings(general=current.general, llm=llm, image=current.image, agent=current.agent)
+    next_settings = AppSettings(general=current.general, llm=llm, image=current.image, video=current.video, agent=current.agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -248,7 +367,7 @@ def delete_llm_provider(provider_id: str) -> AppSettingsPublic:
     if not next_provider:
         raise ValueError("至少需要保留一个文本供应商")
     llm = normalize_llm_settings({"provider": next_provider, "profiles": profiles})
-    next_settings = AppSettings(general=current.general, llm=llm, image=current.image, agent=current.agent)
+    next_settings = AppSettings(general=current.general, llm=llm, image=current.image, video=current.video, agent=current.agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -304,10 +423,15 @@ def public_llm_provider_catalogs() -> list[dict]:
 def save_image_settings(data: dict) -> AppSettingsPublic:
     current = get_settings()
     incoming = {**current.image.model_dump(), **data}
-    if "apiKey" not in data and current.image.apiKey:
+    selected_provider = str(data.get("provider") or current.image.provider)
+    # A provider switch selects that site's stored credential. Do not leak the
+    # previous site's key into the new request when the UI omits apiKey.
+    if "apiKey" not in data and selected_provider in current.image.profiles:
+        incoming["apiKey"] = current.image.profiles[selected_provider].apiKey
+    elif "apiKey" not in data and current.image.apiKey:
         incoming["apiKey"] = current.image.apiKey
     image = normalize_image_settings(incoming)
-    next_settings = AppSettings(general=current.general, llm=current.llm, image=image, agent=current.agent)
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=image, video=current.video, agent=current.agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -315,7 +439,7 @@ def save_image_settings(data: dict) -> AppSettingsPublic:
 def save_general_settings(data: dict) -> AppSettingsPublic:
     current = get_settings()
     general = normalize_general_settings({**current.general.model_dump(), **data})
-    next_settings = AppSettings(general=general, llm=current.llm, image=current.image, agent=current.agent)
+    next_settings = AppSettings(general=general, llm=current.llm, image=current.image, video=current.video, agent=current.agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -360,7 +484,7 @@ def save_agent_settings(data: dict) -> AppSettingsPublic:
     current = get_settings()
     agent = preview_agent_settings(data)
     validate_agent_settings(agent)
-    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, agent=agent)
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, video=current.video, agent=agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -380,7 +504,7 @@ def create_agent_provider(data: dict | None = None) -> AppSettingsPublic:
     profiles = {key: value.model_dump() for key, value in current.agent.profiles.items()}
     profiles[provider_id] = profile.model_dump()
     next_agent = normalize_agent_settings({"provider": provider_id, "profiles": profiles})
-    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, agent=next_agent)
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, video=current.video, agent=next_agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -395,7 +519,7 @@ def delete_agent_provider(provider_id: str) -> AppSettingsPublic:
     profiles = {key: value.model_dump() for key, value in current.agent.profiles.items() if key != provider_id}
     next_provider = current.agent.provider if current.agent.provider in profiles else next(iter(profiles), "deepseek")
     next_agent = normalize_agent_settings({"provider": next_provider, "profiles": profiles})
-    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, agent=next_agent)
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=current.image, video=current.video, agent=next_agent)
     write_settings(next_settings)
     return public_settings(next_settings)
 
@@ -423,9 +547,21 @@ def public_settings(settings: AppSettings | None = None) -> AppSettingsPublic:
             hasApiKey=current.image.hasApiKey,
             aspectRatio=current.image.aspectRatio,
             imageSize=current.image.imageSize,
+            quality=current.image.quality,
             size=current.image.size,
             requestTimeout=current.image.requestTimeout,
             downloadTimeout=current.image.downloadTimeout,
+            profiles=current.image.profiles,
+        ),
+        video=VideoSettingsPublic(
+            provider=current.video.provider,
+            baseUrl=current.video.baseUrl,
+            hasApiKey=current.video.hasApiKey,
+            model=current.video.model,
+            aspectRatio=current.video.aspectRatio,
+            durationSeconds=current.video.durationSeconds,
+            quality=current.video.quality,
+            profiles=current.video.profiles,
         ),
         agent=AgentProviderSettingsPublic(
             enabled=current.agent.enabled,
@@ -448,5 +584,91 @@ def get_llm_api_key(provider_id: str | None = None) -> str:
     return profile.apiKey if profile else ""
 
 
-def get_image_api_key() -> str:
-    return get_settings().image.apiKey
+def get_image_api_key(provider_id: str | None = None) -> str:
+    image = get_settings().image
+    if provider_id:
+        profile = image.profiles.get(provider_id)
+        return profile.apiKey if profile else ""
+    return image.apiKey
+
+
+def public_image_provider_catalogs() -> list[dict]:
+    current = get_settings().image
+    catalogs = list_provider_catalogs()
+    for provider_id, profile in current.profiles.items():
+        existing = next((item for item in catalogs if item.get("id") == provider_id), None)
+        if existing is not None:
+            existing["selectedModelIds"] = profile.models or ([profile.model] if profile.model else [existing.get("defaultModel", "")])
+            continue
+        model_ids = profile.models or ([profile.model] if profile.model else [])
+        protocol = profile.protocol
+        template = get_provider_catalog(profile.templateId) or {}
+        template_models = [item for item in template.get("models", []) if item.get("id") in model_ids]
+        if not template_models:
+            template_models = [{
+                "id": model_id,
+                "label": model_id,
+                "protocol": protocol,
+                "endpointTemplate": "{baseUrl}/v1/images/generations" if protocol == "openai-images" else "{baseUrl}/v1beta/models/{model}:generateContent",
+                "aspectRatios": ["1:1", "16:9", "9:16", "4:3", "3:4"],
+                "imageSizes": [] if protocol == "openai-images" else ["1K", "2K"],
+                "sizeMap": {"1:1": "1024x1024", "16:9": "1920x1080", "9:16": "1080x1920"},
+                "defaultAspectRatio": "16:9",
+                "defaultImageSize": "" if protocol == "openai-images" else "1K",
+                "defaultSize": "1920x1080",
+                "supportsReferenceImages": True,
+                "supportsMultipleImages": False,
+            } for model_id in model_ids]
+        catalogs.append({
+            "id": provider_id,
+            "name": profile.name or provider_id,
+            "description": "用户配置的生图 Provider。",
+            "baseUrls": ([{"label": "当前地址", "url": profile.baseUrl}] if profile.baseUrl else []),
+            "defaultModel": profile.model or (model_ids[0] if model_ids else ""),
+            "fields": [],
+            "models": template_models,
+            "selectedModelIds": model_ids,
+        })
+    return catalogs
+
+
+def create_image_provider(data: dict | None = None) -> AppSettingsPublic:
+    current = get_settings()
+    payload = data or {}
+    provider_id = f"image-custom-{uuid4().hex[:8]}"
+    profile = ImageProviderProfile(
+        name=str(payload.get("name") or "自定义生图站点").strip(),
+        protocol=str(payload.get("protocol") or "openai-images"),
+        builtin=False,
+    )
+    profiles = {key: value.model_dump() for key, value in current.image.profiles.items()}
+    profiles[provider_id] = profile.model_dump()
+    image = normalize_image_settings({
+        **current.image.model_dump(),
+        "provider": provider_id,
+        "baseUrl": "",
+        "apiKey": "",
+        "model": "",
+        "profiles": profiles,
+    })
+    image.profiles[provider_id] = profile
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=image, video=current.video, agent=current.agent)
+    write_settings(next_settings)
+    return public_settings(next_settings)
+
+
+def delete_image_provider(provider_id: str) -> AppSettingsPublic:
+    current = get_settings()
+    profile = current.image.profiles.get(provider_id)
+    if not profile:
+        raise ValueError("生图 Provider 不存在")
+    if profile.builtin:
+        raise ValueError("内置生图 Provider 不能删除")
+    profiles = {key: value.model_dump() for key, value in current.image.profiles.items() if key != provider_id}
+    image = normalize_image_settings({**current.image.model_dump(), "profiles": profiles})
+    if image.provider == provider_id:
+        image.provider = "geeknow"
+        image.apiKey = image.profiles.get("geeknow", ImageProviderProfile()).apiKey
+    next_settings = AppSettings(general=current.general, llm=current.llm, image=image, video=current.video, agent=current.agent)
+    write_settings(next_settings)
+    return public_settings(next_settings)

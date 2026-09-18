@@ -93,6 +93,10 @@ import {
   getBackendSettings,
   listBackendLlmProviders,
   listBackendImageProviders,
+  listBackendVideoProviders,
+  createBackendVideoProvider,
+  deleteBackendVideoProvider,
+  saveBackendVideoSettings,
   listBackendImageLogs,
   listBackendImageTasks,
   listBackendLlmLogs,
@@ -111,6 +115,8 @@ import {
   type BackendImageLog,
   type BackendImageTask,
   type ImageProviderCatalog,
+  type VideoProviderCatalog,
+  type VideoGenerationConfig,
   type LlmProviderCatalog,
   type BackendLlmLog,
   type BackendRulepack,
@@ -237,6 +243,8 @@ function App() {
   const [backendPromptLibrary, setBackendPromptLibrary] = useState<BackendPromptLibrary>({ groups: [] });
   const [backendLlmProviders, setBackendLlmProviders] = useState<LlmProviderCatalog[]>([]);
   const [backendImageProviders, setBackendImageProviders] = useState<ImageProviderCatalog[]>([]);
+  const [backendVideoProviders, setBackendVideoProviders] = useState<VideoProviderCatalog[]>([]);
+  const [videoConfig, setVideoConfig] = useState<VideoGenerationConfig>({ provider: "geeknow", baseUrl: "https://api.geeknow.ai", hasApiKey: false, model: "", aspectRatio: "16:9", durationSeconds: 5, quality: "standard", profiles: {} });
   const [backendLlmLogs, setBackendLlmLogs] = useState<BackendLlmLog[]>([]);
   const [backendImageLogs, setBackendImageLogs] = useState<BackendImageLog[]>([]);
   const [backendImageTasks, setBackendImageTasks] = useState<BackendImageTask[]>([]);
@@ -641,6 +649,10 @@ function App() {
 
   function updateImageConfig(config: ImageGenerationConfig) {
     const normalized = normalizeImageConfig(config);
+    // Apply the user's current selection immediately; backend persistence may
+    // take a round trip and must not delay the right-hand generation panel.
+    setImageConfig(normalized);
+    saveImageGenerationConfig(normalized);
     void saveBackendImageSettings(normalized)
       .then((settings) => {
         const stored = normalizeImageConfig({ ...settings.image, apiKey: "" });
@@ -1079,13 +1091,14 @@ function App() {
 
   async function refreshBackendStatus() {
     try {
-      const [health, settings, rulepacks, promptLibraryResult, llmProviders, imageProviders, logs, imageLogs, imageTasks] = await Promise.all([
+      const [health, settings, rulepacks, promptLibraryResult, llmProviders, imageProviders, videoProviders, logs, imageLogs, imageTasks] = await Promise.all([
         getBackendHealth(),
         getBackendSettings(),
         listBackendRulepacks(),
         loadBackendPromptLibrary(),
         listBackendLlmProviders(),
         listBackendImageProviders(),
+        listBackendVideoProviders(),
         listBackendLlmLogs(80),
         listBackendImageLogs(120),
         listBackendImageTasks(120),
@@ -1096,12 +1109,14 @@ function App() {
       setBackendPromptLibrary(promptLibraryResult);
       setBackendLlmProviders(llmProviders.providers);
       setBackendImageProviders(imageProviders.providers);
+      setBackendVideoProviders(videoProviders.providers);
       setBackendLlmLogs(logs.logs);
       setBackendImageLogs(imageLogs.logs);
       setBackendImageTasks(imageTasks.tasks);
       setBackendLlmHasApiKey(settings.llm.hasApiKey);
       setAgentConfig({ ...settings.agent });
       setBackendImageHasApiKey(settings.image.hasApiKey);
+      setVideoConfig((current) => ({ ...settings.video, apiKey: current.apiKey } as VideoGenerationConfig));
       setLlmConfig((current) =>
         normalizeLlmConfig({
           ...current,
@@ -1152,6 +1167,24 @@ function App() {
       appendLog("agent-config", "error", "Codex CLI Provider 保存失败", error instanceof Error ? error.message : "未知错误");
       throw error;
     }
+  }
+
+  async function updateVideoConfig(config: VideoGenerationConfig & { apiKey?: string }) {
+    const settings = await saveBackendVideoSettings(config);
+    setVideoConfig((current) => ({ ...settings.video, apiKey: config.apiKey?.trim() ? "" : current.apiKey } as VideoGenerationConfig));
+    setBackendVideoProviders((await listBackendVideoProviders()).providers);
+  }
+
+  async function createVideoProvider() {
+    const result = await createBackendVideoProvider({ name: "新视频 Provider", protocol: "openai-videos" });
+    setVideoConfig((result.settings.video as unknown) as VideoGenerationConfig);
+    setBackendVideoProviders(result.providers);
+  }
+
+  async function deleteVideoProvider(providerId: string) {
+    const result = await deleteBackendVideoProvider(providerId);
+    setVideoConfig((result.settings.video as unknown) as VideoGenerationConfig);
+    setBackendVideoProviders(result.providers);
   }
 
   async function createAgentProvider() {
@@ -1480,6 +1513,8 @@ function App() {
               generalConfig={generalConfig}
               imageConfig={imageConfig}
               imageProviders={backendImageProviders}
+              videoConfig={videoConfig}
+              videoProviders={backendVideoProviders}
               backendImageHasApiKey={backendImageHasApiKey}
               projectRoots={projectRoots}
               activeProjectRoot={projectRoot}
@@ -1495,6 +1530,9 @@ function App() {
               onCreateLlmProvider={() => createLlmProvider()}
               onDeleteLlmProvider={(providerId) => deleteLlmProvider(providerId)}
               onImageConfigChange={updateImageConfig}
+              onVideoConfigChange={updateVideoConfig}
+              onCreateVideoProvider={createVideoProvider}
+              onDeleteVideoProvider={deleteVideoProvider}
               onPickProjectRoot={() => void handlePickProjectRoot()}
               onOpenManualProjectRoot={() => setIsRootDialogOpen(true)}
               onSelectProjectRoot={(root) => void handleSelectProjectRoot(root)}
@@ -1511,11 +1549,16 @@ function App() {
       {isToolDrawerOpen && (
         <ToolDrawer
           imageConfig={imageConfig}
+          videoConfig={videoConfig}
           imageProviders={backendImageProviders}
+          videoProviders={backendVideoProviders}
           backendHasApiKey={backendImageHasApiKey}
           onClose={() => setIsToolDrawerOpen(false)}
           onRefresh={() => void refreshBackendStatus()}
           onImageConfigChange={updateImageConfig}
+          onVideoConfigChange={updateVideoConfig}
+          onCreateVideoProvider={createVideoProvider}
+          onDeleteVideoProvider={deleteVideoProvider}
         />
       )}
       {isCreateProjectDialogOpen && (

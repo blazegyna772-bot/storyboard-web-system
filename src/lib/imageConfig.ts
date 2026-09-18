@@ -11,9 +11,11 @@ export const defaultImageGenerationConfig: ImageGenerationConfig = {
   hasApiKey: false,
   aspectRatio: "16:9",
   imageSize: "1K",
+  quality: "high",
   size: "1920x1080",
   requestTimeout: 300,
   downloadTimeout: 300,
+  profiles: {},
 };
 
 export function loadImageGenerationConfig(): ImageGenerationConfig {
@@ -41,5 +43,7 @@ export function normalizeImageConfig(config: Partial<ImageGenerationConfig>): Im
     hasApiKey: Boolean(apiKey.trim()),
     requestTimeout: Number(config.requestTimeout ?? defaultImageGenerationConfig.requestTimeout),
     downloadTimeout: Number(config.downloadTimeout ?? defaultImageGenerationConfig.downloadTimeout),
+    profiles: config.profiles ?? defaultImageGenerationConfig.profiles,
+    quality: String(config.quality ?? defaultImageGenerationConfig.quality),
   };
 }

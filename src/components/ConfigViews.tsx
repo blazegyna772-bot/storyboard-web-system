@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, ClipboardList, Edit3, Eye, FolderOpen, HardDrive, Image, Layers3, Play, Plus, RefreshCcw, Save, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
+import { CheckCircle2, ClipboardList, Edit3, Eye, Film, FolderOpen, HardDrive, Image, Layers3, Play, Plus, RefreshCcw, Save, SlidersHorizontal, Sparkles, Terminal, Trash2, X } from "lucide-react";
 import { ImageApiHealthPanel, RunHealthPanel } from "./HealthPanels";
 import { getBackendPromptDescription, getBackendPromptTitle } from "../lib/promptStageCopy";
-import { getBackendImageApiKey, getBackendLlmApiKey, listBackendAgentModels, listBackendLlmModels, testBackendAgentSettings, testBackendLlmSettings, type AgentProviderConfig, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type LlmProviderCatalog } from "../lib/backendStatusApi";
+import { createBackendImageProvider, deleteBackendImageProvider, getBackendImageApiKey, getBackendLlmApiKey, listBackendAgentModels, listBackendImageModels, listBackendLlmModels, testBackendAgentSettings, testBackendImageSettings, testBackendLlmSettings, type AgentProviderConfig, type BackendHealth, type BackendSettings, type BackendLlmLog, type BackendPromptLibrary, type BackendPromptTemplateGroup, type BackendPromptVersion, type ImageProviderCatalog, type ImageProviderModel, type LlmProviderCatalog, type VideoGenerationConfig, type VideoProviderCatalog } from "../lib/backendStatusApi";
+import { createBackendVideoProvider, deleteBackendVideoProvider, listBackendVideoModels, testBackendVideoSettings } from "../lib/backendStatusApi";
 import { normalizeImageConfig } from "../lib/imageConfig";
 import { normalizeLlmConfig } from "../lib/llmConfig";
 import type { ImageGenerationConfig, LlmExecutorConfig } from "../lib/providerConfig";
@@ -10,18 +11,28 @@ import type { BackendRoot } from "../lib/projectApi";
 
 export function ToolDrawer({
   imageConfig,
+  videoConfig,
   imageProviders,
+  videoProviders,
   backendHasApiKey,
   onClose,
   onRefresh,
   onImageConfigChange,
+  onVideoConfigChange,
+  onCreateVideoProvider,
+  onDeleteVideoProvider,
 }: {
   imageConfig: ImageGenerationConfig;
+  videoConfig: VideoGenerationConfig;
   imageProviders: ImageProviderCatalog[];
+  videoProviders: VideoProviderCatalog[];
   backendHasApiKey: boolean;
   onClose: () => void;
   onRefresh: () => void;
   onImageConfigChange: (config: ImageGenerationConfig) => void;
+  onVideoConfigChange: (config: VideoGenerationConfig & { apiKey?: string }) => Promise<void>;
+  onCreateVideoProvider: () => Promise<void>;
+  onDeleteVideoProvider: (providerId: string) => Promise<void>;
 }) {
   return (
     <div className="tool-overlay" role="dialog" aria-modal="true" aria-label="全局工具">
@@ -39,6 +50,7 @@ export function ToolDrawer({
           onRefresh={onRefresh}
           onChange={onImageConfigChange}
         />
+        <VideoConfigPanel config={videoConfig} providers={videoProviders} onChange={onVideoConfigChange} />
       </aside>
     </div>
   );
@@ -63,19 +75,46 @@ function ImageConfigPanel({
   }, [config]);
 
   const activeProvider = providers.find((provider) => provider.id === draft.provider) ?? providers[0];
-  const activeModel = activeProvider?.models.find((model) => model.id === draft.model) ?? activeProvider?.models[0];
+  const configuredModelIds = config.profiles?.[draft.provider]?.models;
+  const selectedModelIds = configuredModelIds?.length ? configuredModelIds : activeProvider?.selectedModelIds;
+  const catalogModels = activeProvider?.models ?? [];
+  const selectedCatalogModels = catalogModels.filter((model) => !selectedModelIds?.length || selectedModelIds.includes(model.id));
+  const missingSelectedModels = (selectedModelIds ?? [])
+    .filter((modelId) => !catalogModels.some((model) => model.id === modelId))
+    .map((modelId): ImageProviderModel => ({
+      id: modelId,
+      label: modelId,
+      protocol: "openai-images",
+      endpointTemplate: "",
+      aspectRatios: ["1:1", "16:9", "9:16", "4:3", "3:4"],
+      imageSizes: [],
+      defaultAspectRatio: "16:9",
+      defaultImageSize: "",
+      defaultSize: "1920x1080",
+      supportsReferenceImages: false,
+      supportsMultipleImages: false,
+    }));
+  const availableModels = [...selectedCatalogModels, ...missingSelectedModels];
+  const activeModel = availableModels.find((model) => model.id === draft.model) ?? availableModels[0];
   const canChooseRuntimeBaseUrl = (activeProvider?.baseUrls.length ?? 0) > 1;
 
   function withProviderDefaults(provider: ImageProviderCatalog, current: ImageGenerationConfig): ImageGenerationConfig {
-    const model = provider.models.find((item) => item.id === current.model) ?? provider.models.find((item) => item.id === provider.defaultModel) ?? provider.models[0];
+    const providerSelectedIds = current.profiles?.[provider.id]?.models?.length ? current.profiles[provider.id].models : provider.selectedModelIds;
+    const providerModels = provider.models.filter((item) => !providerSelectedIds?.length || providerSelectedIds.includes(item.id));
+    const model = providerModels.find((item) => item.id === current.model) ?? providerModels.find((item) => item.id === provider.defaultModel) ?? providerModels[0] ?? provider.models[0];
     return normalizeImageConfig({
       ...current,
       provider: provider.id,
+      apiKey: current.profiles?.[provider.id]?.apiKey || "",
+      hasApiKey: Boolean(current.profiles?.[provider.id]?.apiKey),
       baseUrl: current.baseUrl && provider.baseUrls.some((item) => item.url === current.baseUrl) ? current.baseUrl : provider.baseUrls[0]?.url ?? current.baseUrl,
-      runtimeBaseUrl: provider.baseUrls.length > 1 ? current.runtimeBaseUrl || provider.baseUrls[0]?.url || "" : "",
+      runtimeBaseUrl: provider.baseUrls.length > 1 && provider.baseUrls.some((item) => item.url === current.runtimeBaseUrl)
+        ? current.runtimeBaseUrl
+        : provider.baseUrls.length > 1 ? provider.baseUrls[0]?.url || "" : "",
       model: model?.id ?? current.model,
       aspectRatio: model?.defaultAspectRatio ?? current.aspectRatio,
       imageSize: model?.defaultImageSize ?? "",
+      quality: model?.defaultQuality ?? current.quality,
       size: model?.defaultSize ?? current.size,
     });
   }
@@ -88,23 +127,26 @@ function ImageConfigPanel({
       model: model.id,
       aspectRatio: model.defaultAspectRatio,
       imageSize: model.defaultImageSize,
+      quality: model.defaultQuality ?? current.quality,
       size: model.defaultSize,
     });
   }
 
   function update(next: Partial<ImageGenerationConfig>) {
     setDraft((current) => {
+      let nextConfig: ImageGenerationConfig;
       if (next.provider) {
         const provider = providers.find((item) => item.id === next.provider);
-        return provider ? withProviderDefaults(provider, { ...current, ...next }) : normalizeImageConfig({ ...current, ...next });
+        nextConfig = provider ? withProviderDefaults(provider, { ...current, ...next }) : normalizeImageConfig({ ...current, ...next });
+      } else if (next.model) {
+        nextConfig = withModelDefaults(next.model, { ...current, ...next });
+      } else {
+        nextConfig = normalizeImageConfig({ ...current, ...next });
+        const model = activeProvider?.models.find((item) => item.id === nextConfig.model);
+        if (next.aspectRatio && model?.sizeMap) nextConfig = normalizeImageConfig({ ...nextConfig, size: model.sizeMap[next.aspectRatio] ?? nextConfig.size });
       }
-      if (next.model) return withModelDefaults(next.model, { ...current, ...next });
-      const merged = normalizeImageConfig({ ...current, ...next });
-      const model = activeProvider?.models.find((item) => item.id === merged.model);
-      if (next.aspectRatio && model?.sizeMap) {
-        return normalizeImageConfig({ ...merged, size: model.sizeMap[next.aspectRatio] ?? merged.size });
-      }
-      return merged;
+      onChange(nextConfig);
+      return nextConfig;
     });
   }
 
@@ -134,11 +176,11 @@ function ImageConfigPanel({
       </div>
       <div className="image-provider-summary">
         <strong>{activeProvider?.name ?? draft.provider}</strong>
-        <span>{activeProvider?.description ?? "provider 配置来自后端"}</span>
+        <span>{activeProvider?.description ?? "Provider 配置来自设置页；此处仅选择本次生图"}</span>
       </div>
       <div className="image-config-grid provider-config-grid">
         <label>
-          商家
+          本次使用站点
           <select value={draft.provider} onChange={(event) => update({ provider: event.target.value })}>
             {providers.map((provider) => (
               <option value={provider.id} key={provider.id}>
@@ -150,7 +192,7 @@ function ImageConfigPanel({
         <label>
           模型
           <select value={draft.model} onChange={(event) => update({ model: event.target.value })}>
-            {activeProvider?.models.map((model) => (
+            {availableModels.map((model) => (
               <option value={model.id} key={model.id}>
                 {model.label}
               </option>
@@ -191,6 +233,14 @@ function ImageConfigPanel({
             </select>
           </label>
         )}
+        {(activeModel?.qualities?.length ?? 0) > 0 && (
+          <label>
+            质量
+            <select value={draft.quality} onChange={(event) => update({ quality: event.target.value })}>
+              {activeModel?.qualities?.map((quality) => <option value={quality} key={quality}>{quality}</option>)}
+            </select>
+          </label>
+        )}
         <label>
           请求超时
           <input type="number" min={30} max={900} value={draft.requestTimeout} onChange={(event) => update({ requestTimeout: Number(event.target.value) })} />
@@ -211,10 +261,6 @@ function ImageConfigPanel({
           <RefreshCcw size={16} />
           重新读取
         </button>
-        <button className="primary-button" onClick={() => onChange(draft)}>
-          <Save size={16} />
-          保存配置
-        </button>
       </div>
     </section>
   );
@@ -232,6 +278,8 @@ export function PipelineConfigView({
   generalConfig,
   imageConfig,
   imageProviders,
+  videoConfig,
+  videoProviders,
   backendImageHasApiKey,
   projectRoots,
   activeProjectRoot,
@@ -247,6 +295,9 @@ export function PipelineConfigView({
   onCreateLlmProvider,
   onDeleteLlmProvider,
   onImageConfigChange,
+  onVideoConfigChange,
+  onCreateVideoProvider,
+  onDeleteVideoProvider,
   onPickProjectRoot,
   onOpenManualProjectRoot,
   onSelectProjectRoot,
@@ -268,6 +319,8 @@ export function PipelineConfigView({
   generalConfig: BackendSettings["general"];
   imageConfig: ImageGenerationConfig;
   imageProviders: ImageProviderCatalog[];
+  videoConfig: VideoGenerationConfig;
+  videoProviders: VideoProviderCatalog[];
   backendImageHasApiKey: boolean;
   projectRoots: BackendRoot[];
   activeProjectRoot: BackendRoot | null;
@@ -283,6 +336,9 @@ export function PipelineConfigView({
   onCreateLlmProvider: () => Promise<void>;
   onDeleteLlmProvider: (providerId: string) => Promise<void>;
   onImageConfigChange: (config: ImageGenerationConfig) => void;
+  onVideoConfigChange: (config: VideoGenerationConfig & { apiKey?: string }) => Promise<void>;
+  onCreateVideoProvider: () => Promise<void>;
+  onDeleteVideoProvider: (providerId: string) => Promise<void>;
   onPickProjectRoot: () => void;
   onOpenManualProjectRoot: () => void;
   onSelectProjectRoot: (root: BackendRoot) => void;
@@ -293,8 +349,8 @@ export function PipelineConfigView({
   onDeletePromptVersion: (versionId: string) => void;
   onActivatePromptVersion: (promptId: string, versionId: string) => void;
 }) {
-  const [activeConfigTab, setActiveConfigTab] = useState<"basic" | "storage" | "llm" | "agent" | "image" | "prompts">("basic");
-  function selectConfigTab(tab: "basic" | "storage" | "llm" | "agent" | "image" | "prompts") {
+  const [activeConfigTab, setActiveConfigTab] = useState<"workspace" | "llm" | "agent" | "image" | "video" | "prompts">("workspace");
+  function selectConfigTab(tab: "workspace" | "llm" | "agent" | "image" | "video" | "prompts") {
     if (tab === "llm") onCloseBackendLlmLog();
     setActiveConfigTab(tab);
   }
@@ -311,13 +367,9 @@ export function PipelineConfigView({
       </div>
 
       <div className="config-tab-bar" role="tablist" aria-label="流程配置分类">
-        <button className={activeConfigTab === "basic" ? "active" : ""} onClick={() => selectConfigTab("basic")} role="tab">
+        <button className={activeConfigTab === "workspace" ? "active" : ""} onClick={() => selectConfigTab("workspace")} role="tab">
           <ClipboardList size={17} />
-          基本配置
-        </button>
-        <button className={activeConfigTab === "storage" ? "active" : ""} onClick={() => selectConfigTab("storage")} role="tab">
-          <HardDrive size={17} />
-          存储与工程
+          工作区
         </button>
         <button className={activeConfigTab === "llm" ? "active" : ""} onClick={() => selectConfigTab("llm")} role="tab">
           <Sparkles size={17} />
@@ -331,28 +383,29 @@ export function PipelineConfigView({
           <Image size={17} />
           生图 API
         </button>
+        <button className={activeConfigTab === "video" ? "active" : ""} onClick={() => selectConfigTab("video")} role="tab">
+          <Film size={17} />
+          视频 API
+        </button>
         <button className={activeConfigTab === "prompts" ? "active" : ""} onClick={() => selectConfigTab("prompts")} role="tab">
           <Edit3 size={17} />
           提示词模板
         </button>
       </div>
 
-      {activeConfigTab === "basic" && (
-        <section className="settings-layout" role="tabpanel">
+      {activeConfigTab === "workspace" && (
+        <section className="settings-layout workspace-settings-layout" role="tabpanel">
           <BasicConfigForm config={generalConfig} onChange={onGeneralConfigChange} />
+          <StorageConfigPanel
+            roots={projectRoots}
+            activeRoot={activeProjectRoot}
+            onPickRoot={onPickProjectRoot}
+            onOpenManualRoot={onOpenManualProjectRoot}
+            onSelectRoot={onSelectProjectRoot}
+            onRemoveRoot={onRemoveProjectRoot}
+            onRefresh={onRefreshProjectRoot}
+          />
         </section>
-      )}
-
-      {activeConfigTab === "storage" && (
-        <StorageConfigPanel
-          roots={projectRoots}
-          activeRoot={activeProjectRoot}
-          onPickRoot={onPickProjectRoot}
-          onOpenManualRoot={onOpenManualProjectRoot}
-          onSelectRoot={onSelectProjectRoot}
-          onRemoveRoot={onRemoveProjectRoot}
-          onRefresh={onRefreshProjectRoot}
-        />
       )}
 
       {activeConfigTab === "llm" && (
@@ -384,14 +437,20 @@ export function PipelineConfigView({
       )}
 
       {activeConfigTab === "image" && (
-        <section className="settings-layout" role="tabpanel">
+        <section className="settings-layout image-settings-layout" role="tabpanel">
           <ImageProviderCredentialForm
             config={imageConfig}
             providers={imageProviders}
             backendHasApiKey={backendImageHasApiKey}
             onChange={onImageConfigChange}
+            onRefresh={onRefreshBackendStatus}
           />
-          <ImageApiHealthPanel config={imageConfig} providers={imageProviders} backendHasApiKey={backendImageHasApiKey} onRefresh={onRefreshBackendStatus} />
+        </section>
+      )}
+
+      {activeConfigTab === "video" && (
+        <section className="settings-layout image-settings-layout" role="tabpanel">
+          <VideoProviderCredentialForm config={videoConfig} providers={videoProviders} onChange={onVideoConfigChange} onCreateProvider={onCreateVideoProvider} onDeleteProvider={onDeleteVideoProvider} />
         </section>
       )}
 
@@ -771,23 +830,49 @@ function ImageProviderCredentialForm({
   providers,
   backendHasApiKey,
   onChange,
+  onRefresh,
 }: {
   config: ImageGenerationConfig;
   providers: ImageProviderCatalog[];
   backendHasApiKey: boolean;
   onChange: (config: ImageGenerationConfig) => void;
+  onRefresh: () => void | Promise<void>;
 }) {
   const [draft, setDraft] = useState(config);
   const [message, setMessage] = useState("");
   const [isKeyVisible, setIsKeyVisible] = useState(false);
   const [isLoadingKey, setIsLoadingKey] = useState(false);
+  const [isManaging, setIsManaging] = useState(false);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [isTesting, setIsTesting] = useState(false);
+  const [remoteModels, setRemoteModels] = useState<string[]>([]);
+  const [remoteModelCategories, setRemoteModelCategories] = useState<Record<string, "image" | "video" | "llm" | "other">>({});
+  const [selectedModelIds, setSelectedModelIds] = useState<string[]>([]);
+  const [modelCategory, setModelCategory] = useState<"all" | "image" | "video" | "llm" | "other">("all");
+  const [modelSearch, setModelSearch] = useState("");
+  const [deleteArmedProvider, setDeleteArmedProvider] = useState("");
 
   useEffect(() => {
-    setDraft({ ...config, apiKey: backendHasApiKey ? "******" : "" });
+    const selectedProfile = config.profiles?.[config.provider];
+    setDraft({ ...config, apiKey: selectedProfile?.apiKey || (backendHasApiKey ? "******" : "") });
+    setSelectedModelIds(selectedProfile?.models?.length ? selectedProfile.models : (providers.find((provider) => provider.id === config.provider)?.models.map((model) => model.id) ?? []));
     setIsKeyVisible(false);
   }, [config, backendHasApiKey]);
 
   const activeProvider = providers.find((provider) => provider.id === draft.provider) ?? providers[0];
+  const configuredProviderIds = providers.filter((provider) => Boolean(config.profiles?.[provider.id]?.hasApiKey || config.profiles?.[provider.id]?.apiKey)).map((provider) => provider.id);
+  const activeProfile = config.profiles?.[draft.provider];
+  const activeProtocol = activeProfile?.protocol || activeProvider?.models.find((model) => model.id === draft.model)?.protocol || "openai-images";
+  const allModelIds = Array.from(new Set([...((activeProvider?.models ?? []).map((model) => model.id)), ...remoteModels]));
+  const classifyModel = (modelId: string) => {
+    if (remoteModelCategories[modelId]) return remoteModelCategories[modelId];
+    const value = modelId.toLowerCase();
+    if (/image|nano.?banana|gemini.*flash.*image|seedream|grok-imagine|flux|sdxl|dall|midjourney/.test(value)) return "image";
+    if (/video|seedance|veo|sora|wan-|kling|hailuo|minimax-h3/.test(value)) return "video";
+    if (/gpt|claude|deepseek|gemini|qwen|llama|mistral|doubao|ernie/.test(value)) return "llm";
+    return "other";
+  };
+  const visibleModelIds = allModelIds.filter((modelId) => (modelCategory === "all" || classifyModel(modelId) === modelCategory) && modelId.toLowerCase().includes(modelSearch.trim().toLowerCase()));
 
   function update(next: Partial<ImageGenerationConfig>) {
     setDraft((current) => {
@@ -798,6 +883,8 @@ function ImageProviderCredentialForm({
         return normalizeImageConfig({
           ...merged,
           provider: provider.id,
+          apiKey: current.profiles?.[provider.id]?.apiKey || "",
+          hasApiKey: Boolean(current.profiles?.[provider.id]?.apiKey),
           baseUrl: provider.baseUrls[0]?.url ?? merged.baseUrl,
           runtimeBaseUrl: "",
           model: provider.defaultModel,
@@ -808,9 +895,47 @@ function ImageProviderCredentialForm({
     setMessage("");
   }
 
+  function updateProfile(next: Partial<NonNullable<ImageGenerationConfig["profiles"]>[string]>) {
+    setDraft((current) => ({
+      ...current,
+      profiles: {
+        ...(current.profiles || {}),
+        [current.provider]: {
+          name: activeProvider?.name || current.provider,
+          baseUrl: current.baseUrl || "",
+          runtimeBaseUrl: current.runtimeBaseUrl || "",
+          apiKey: current.apiKey || "",
+          hasApiKey: current.hasApiKey,
+          protocol: activeProtocol,
+          model: current.model,
+          models: [],
+          ...(current.profiles?.[current.provider] || {}),
+          ...next,
+        },
+      },
+    }));
+    setMessage("");
+  }
+
   function saveConfig() {
     const apiKey = draft.apiKey === "******" ? "" : draft.apiKey;
-    onChange(normalizeImageConfig({ ...draft, apiKey, hasApiKey: backendHasApiKey || Boolean(apiKey?.trim()) }));
+    const nextModel = selectedModelIds.includes(draft.model)
+      ? draft.model
+      : selectedModelIds[0] || draft.model;
+    const profiles = {
+      ...(draft.profiles || {}),
+      [draft.provider]: {
+        ...(draft.profiles?.[draft.provider] || { name: activeProvider?.name || draft.provider, baseUrl: draft.baseUrl || "", runtimeBaseUrl: "", apiKey: "", hasApiKey: false }),
+        name: draft.profiles?.[draft.provider]?.name || activeProvider?.name || draft.provider,
+        baseUrl: draft.baseUrl || "",
+        apiKey: apiKey || draft.profiles?.[draft.provider]?.apiKey || "",
+        hasApiKey: Boolean(apiKey || draft.profiles?.[draft.provider]?.apiKey),
+        protocol: activeProtocol,
+        model: nextModel,
+        models: selectedModelIds,
+      },
+    };
+    onChange(normalizeImageConfig({ ...draft, apiKey, model: nextModel, profiles, hasApiKey: backendHasApiKey || Boolean(apiKey?.trim()) }));
     setMessage("配置已保存");
     if (apiKey?.trim()) setIsKeyVisible(false);
   }
@@ -828,7 +953,7 @@ function ImageProviderCredentialForm({
     setIsLoadingKey(true);
     setMessage("");
     try {
-      const result = await getBackendImageApiKey();
+      const result = await getBackendImageApiKey(draft.provider);
       setDraft((current) => ({ ...current, apiKey: result.apiKey }));
       setIsKeyVisible(true);
     } catch (error) {
@@ -837,6 +962,26 @@ function ImageProviderCredentialForm({
       setIsLoadingKey(false);
     }
   }
+
+  async function createProvider() {
+    setIsManaging(true);
+    try {
+      const result = await createBackendImageProvider({ name: "自定义生图站点", protocol: "openai-images" });
+      const stored = normalizeImageConfig({ ...result.settings.image, apiKey: "" });
+      setDraft(stored);
+      setSelectedModelIds([]);
+      await onRefresh();
+      setMessage("已新增并切换到新 Provider，请填写配置。");
+    } catch (error) {
+      setMessage(error instanceof Error ? `新增失败：${error.message}` : "新增 Provider 失败");
+    } finally {
+      setIsManaging(false);
+    }
+  }
+  async function deleteProvider() { if (!activeProvider || activeProvider.id === "geeknow") return; if (deleteArmedProvider !== activeProvider.id) { setDeleteArmedProvider(activeProvider.id); setMessage(`再次点击删除按钮，确认删除“${activeProvider.name}”。`); return; } setIsManaging(true); try { await deleteBackendImageProvider(activeProvider.id); setDeleteArmedProvider(""); await onRefresh(); setMessage("Provider 已删除。"); } catch (error) { setMessage(error instanceof Error ? `删除失败：${error.message}` : "删除 Provider 失败"); } finally { setIsManaging(false); } }
+  async function resolveApiKey() { if (draft.apiKey && draft.apiKey !== "******") return draft.apiKey; return (await getBackendImageApiKey(draft.provider)).apiKey; }
+  async function loadImageModels() { setIsLoadingModels(true); setMessage("正在拉取 Provider 模型……"); try { const result = await listBackendImageModels({ protocol: activeProtocol, baseUrl: draft.baseUrl, apiKey: await resolveApiKey() }); setRemoteModels(result.models); setRemoteModelCategories(result.categories || {}); setMessage(result.models.length ? `已拉取 ${result.models.length} 个模型，已根据 Provider 元数据分类，请选择后保存。` : "Provider 未返回模型列表，可手动填写模型。"); } catch (error) { setRemoteModels([]); setRemoteModelCategories({}); setMessage(error instanceof Error ? `拉取模型失败：${error.message}` : "拉取模型失败"); } finally { setIsLoadingModels(false); } }
+  async function testProvider() { setIsTesting(true); setMessage("正在验证 Provider 协议……"); try { const result = await testBackendImageSettings({ protocol: activeProtocol, baseUrl: draft.baseUrl, apiKey: await resolveApiKey() }); setMessage(`协议验证成功：${activeProtocol}，发现 ${result.modelCount} 个模型。`); } catch (error) { setMessage(error instanceof Error ? `协议验证失败：${error.message}` : "协议验证失败"); } finally { setIsTesting(false); } }
 
   if (!providers.length) {
     return (
@@ -859,24 +1004,43 @@ function ImageProviderCredentialForm({
         <strong>{backendHasApiKey || draft.apiKey?.trim() ? "Key 已填" : "未填 Key"}</strong>
       </div>
       <div className="llm-config-form">
+        <p className="config-description">设置页维护站点凭据和可用模型；右上角只选择本次生图使用的站点、模型和参数。{configuredProviderIds.length ? ` 当前已配置 ${configuredProviderIds.length} 个站点。` : ""}</p>
         <label>
-          商家
-          <select value={draft.provider} onChange={(event) => update({ provider: event.target.value })}>
+          配置名称
+          <input
+            value={draft.profiles?.[draft.provider]?.name ?? activeProvider?.name ?? ""}
+            onChange={(event) => updateProfile({ name: event.target.value })}
+            placeholder="例如：公司生图线路"
+          />
+        </label>
+        <label>
+          Provider 站点
+          <div className="provider-select-row">
+          <select value={draft.provider} onChange={(event) => { const nextProvider = providers.find((item) => item.id === event.target.value); update({ provider: event.target.value }); setSelectedModelIds(config.profiles?.[event.target.value]?.models?.length ? (config.profiles[event.target.value].models ?? []) : (nextProvider?.models.map((model) => model.id) ?? [])); }}>
             {providers.map((provider) => (
               <option value={provider.id} key={provider.id}>
-                {provider.name}
+                {config.profiles?.[provider.id]?.name || provider.name}
               </option>
             ))}
           </select>
+          <button type="button" title="新增 Provider" onClick={() => void createProvider()} disabled={isManaging}><Plus size={16} /></button>
+          <button type="button" title={deleteArmedProvider === activeProvider?.id ? "再次点击确认删除" : "删除当前 Provider"} className={deleteArmedProvider === activeProvider?.id ? "delete-armed" : ""} onClick={() => void deleteProvider()} disabled={isManaging || activeProvider?.id === "geeknow"}><Trash2 size={16} /></button>
+          </div>
         </label>
         <label>
           默认 Base URL
-          <select value={draft.baseUrl ?? ""} onChange={(event) => update({ baseUrl: event.target.value })}>
+          <input list="image-base-url-options" value={draft.baseUrl ?? ""} onChange={(event) => update({ baseUrl: event.target.value })} placeholder="https://api.example.com" />
+          <datalist id="image-base-url-options">
             {activeProvider?.baseUrls.map((item) => (
-              <option value={item.url} key={item.url}>
-                {item.label} / {item.url}
-              </option>
+              <option value={item.url} key={item.url}>{item.label}</option>
             ))}
+          </datalist>
+        </label>
+        <label>
+          协议
+          <select value={activeProtocol} disabled={Boolean(activeProvider?.models.length)} onChange={(event) => setDraft((current) => ({ ...current, profiles: { ...current.profiles, [current.provider]: { ...(current.profiles?.[current.provider] || { name: activeProvider?.name || current.provider, baseUrl: current.baseUrl || "", runtimeBaseUrl: "", apiKey: "", hasApiKey: false }), protocol: event.target.value } } }))}>
+            <option value="openai-images">OpenAI Images</option>
+            <option value="gemini-generate-content">Gemini Image / Nano Banana</option>
           </select>
         </label>
         <label className="key-input-field">
@@ -894,16 +1058,82 @@ function ImageProviderCredentialForm({
           </div>
           <small>API Key 只保存到本机后端配置，不写入 providerpack。</small>
         </label>
-        <div className="actions-row">
-          <button className="primary-button" onClick={saveConfig}>
+        <label className="wide-field image-model-field">
+          模型
+          <div className="model-input-row">
+            <button type="button" onClick={() => void loadImageModels()} disabled={isLoadingModels || isManaging || isTesting}>{isLoadingModels ? "拉取中" : "拉取模型"}</button>
+            <span className="field-status">已选 {selectedModelIds.length} 个模型</span>
+          </div>
+          <div className="model-filter-row">
+            {([['all', '全部'], ['image', '图像'], ['video', '视频'], ['llm', 'LLM'], ['other', '其他']] as const).map(([id, label]) => <button type="button" className={modelCategory === id ? "active" : ""} onClick={() => setModelCategory(id)} key={id}>{label}</button>)}
+            <input value={modelSearch} onChange={(event) => setModelSearch(event.target.value)} placeholder="搜索模型" aria-label="搜索模型" />
+          </div>
+          <div className="model-capability-list" aria-label="选择该站点可用的生图模型">
+            {visibleModelIds.map((modelId) => (
+              <label className="checkbox-line" key={modelId}>
+                <input type="checkbox" checked={selectedModelIds.includes(modelId)} onChange={(event) => setSelectedModelIds((current) => event.target.checked ? Array.from(new Set([...current, modelId])) : current.filter((id) => id !== modelId))} />
+                {modelId}
+              </label>
+            ))}
+          </div>
+        </label>
+        <div className="config-actions image-config-actions">
+          <button className="primary-button" onClick={saveConfig} disabled={isManaging || isTesting}>
             <Save size={16} />
             保存配置
           </button>
+          <button onClick={() => void testProvider()} disabled={isTesting || isManaging}>{isTesting ? "验证中" : "协议验证"}</button>
         </div>
         {message && <p className="form-message">{message}</p>}
       </div>
     </article>
   );
+}
+
+function VideoProviderCredentialForm({
+  config,
+  providers,
+  onChange,
+  onCreateProvider,
+  onDeleteProvider,
+}: {
+  config: VideoGenerationConfig;
+  providers: VideoProviderCatalog[];
+  onChange: (config: VideoGenerationConfig & { apiKey?: string }) => Promise<void>;
+  onCreateProvider: () => Promise<void>;
+  onDeleteProvider: (providerId: string) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState({ ...config, apiKey: "" });
+  const [message, setMessage] = useState("");
+  const [remoteModels, setRemoteModels] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const activeProvider = providers.find((item) => item.id === draft.provider) ?? providers[0];
+  useEffect(() => setDraft({ ...config, apiKey: config.hasApiKey ? "******" : "" }), [config]);
+  function update(next: Partial<typeof draft>) { setDraft((current) => ({ ...current, ...next })); setMessage(""); }
+  async function save() { setBusy(true); try { await onChange(draft); setMessage("视频 API 配置已保存"); } catch (error) { setMessage(error instanceof Error ? `保存失败：${error.message}` : "保存失败"); } finally { setBusy(false); } }
+  async function loadModels() { setBusy(true); try { const result = await listBackendVideoModels({ baseUrl: draft.baseUrl, apiKey: draft.apiKey }); setRemoteModels(result.models); setMessage(`已读取 ${result.models.length} 个视频模型`); } catch (error) { setMessage(error instanceof Error ? `读取模型失败：${error.message}` : "读取模型失败"); } finally { setBusy(false); } }
+  async function test() { setBusy(true); try { await testBackendVideoSettings({ baseUrl: draft.baseUrl, apiKey: draft.apiKey }); setMessage("视频接口验证通过"); } catch (error) { setMessage(error instanceof Error ? `验证失败：${error.message}` : "验证失败"); } finally { setBusy(false); } }
+  return <article className="panel config-editor-panel">
+    <div className="panel-title"><Film size={18} /><span>视频 API</span><strong>{draft.hasApiKey ? "Key 已配置" : "缺少 Key"}</strong></div>
+    <div className="llm-config-form">
+      <label>配置名称<input value={draft.profiles?.[draft.provider]?.name ?? activeProvider?.name ?? ""} onChange={(event) => update({ profiles: { ...draft.profiles, [draft.provider]: { ...(draft.profiles?.[draft.provider] ?? { name: "", baseUrl: draft.baseUrl, apiKey: "", hasApiKey: false, protocol: "openai-videos", model: "", models: [], builtin: false }), name: event.target.value } } })} /></label>
+      <label>Provider 站点<div className="provider-select-row"><select value={draft.provider} onChange={(event) => { const id = event.target.value; const provider = providers.find((item) => item.id === id); update({ provider: id, baseUrl: provider?.baseUrls[0]?.url ?? "", model: provider?.defaultModel ?? "", apiKey: provider?.hasApiKey ? "******" : "" }); }} >{providers.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</select><button type="button" title="新增 Provider" onClick={() => void onCreateProvider()}><Plus size={16} /></button><button type="button" title="删除当前 Provider" disabled={activeProvider?.builtin} onClick={() => void onDeleteProvider(draft.provider)}><Trash2 size={16} /></button></div></label>
+      <label>Base URL<input value={draft.baseUrl} onChange={(event) => update({ baseUrl: event.target.value })} placeholder="https://api.example.com" /></label>
+      <label>API Key<input type="text" value={draft.apiKey} onChange={(event) => update({ apiKey: event.target.value })} placeholder="填写视频 API Key" /></label>
+      <label>协议<select value={draft.profiles?.[draft.provider]?.protocol ?? "openai-videos"} onChange={(event) => update({ profiles: { ...draft.profiles, [draft.provider]: { ...(draft.profiles?.[draft.provider] ?? {}), protocol: event.target.value } } })}><option value="openai-videos">OpenAI 视频兼容</option><option value="geeknow-videos">Geeknow 视频</option></select></label>
+      <label className="wide-field">已选模型<div className="model-input-row"><button type="button" onClick={() => void loadModels()} disabled={busy}>拉取模型</button><span className="field-status">已选 {draft.profiles?.[draft.provider]?.models?.length ?? 0} 个</span></div><div className="model-capability-list">{(remoteModels.length ? remoteModels : activeProvider?.models ?? []).map((model) => <label className="checkbox-line" key={model}><input type="checkbox" checked={draft.profiles?.[draft.provider]?.models?.includes(model) ?? false} onChange={(event) => { const current = draft.profiles?.[draft.provider]?.models ?? []; update({ profiles: { ...draft.profiles, [draft.provider]: { ...(draft.profiles?.[draft.provider] ?? {}), models: event.target.checked ? [...new Set([...current, model])] : current.filter((id) => id !== model) } } }); }} />{model}</label>)}</div></label>
+      <div className="config-actions"><button className="primary-button" onClick={() => void save()} disabled={busy}><Save size={16} />保存配置</button><button onClick={() => void test()} disabled={busy}>协议验证</button></div>
+      {message && <p className="form-message">{message}</p>}
+    </div>
+  </article>;
+}
+
+function VideoConfigPanel({ config, providers, onChange }: { config: VideoGenerationConfig; providers: VideoProviderCatalog[]; onChange: (config: VideoGenerationConfig & { apiKey?: string }) => Promise<void> }) {
+  const [draft, setDraft] = useState(config);
+  useEffect(() => setDraft(config), [config]);
+  const active = providers.find((item) => item.id === draft.provider);
+  function update(next: Partial<VideoGenerationConfig>) { const value = { ...draft, ...next }; setDraft(value); void onChange(value); }
+  return <section className="panel image-config-panel"><div className="panel-title"><Film size={18} /><span>视频生成参数</span><strong>{active?.name ?? draft.provider}</strong></div><div className="image-config-grid provider-config-grid"><label>站点<select value={draft.provider} onChange={(event) => update({ provider: event.target.value })}>{providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>模型<select value={draft.model} onChange={(event) => update({ model: event.target.value })}>{(active?.models ?? []).map((model) => <option key={model} value={model}>{model}</option>)}</select></label><label>画幅<select value={draft.aspectRatio} onChange={(event) => update({ aspectRatio: event.target.value })}><option>16:9</option><option>9:16</option><option>1:1</option></select></label><label>时长<input type="number" min={1} max={60} value={draft.durationSeconds} onChange={(event) => update({ durationSeconds: Number(event.target.value) })} /></label><label>质量<select value={draft.quality} onChange={(event) => update({ quality: event.target.value })}><option value="standard">标准</option><option value="high">高</option></select></label></div></section>;
 }
 
 function BasicConfigForm({

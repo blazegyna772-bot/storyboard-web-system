@@ -3687,6 +3687,10 @@ textarea {
   align-self: start;
 }
 
+.workspace-settings-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .config-description {
   margin: 10px 0 0;
   color: var(--text-muted);
@@ -3817,13 +3821,24 @@ textarea {
 
 .model-input-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 8px;
 }
 
 .model-input-row button {
   min-height: 40px;
   white-space: nowrap;
+}
+
+.key-input-field > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42px;
+  gap: 8px;
+}
+
+.key-input-field > div button {
+  min-height: 38px;
+  padding: 0;
 }
 
 .checkbox-line {
@@ -10177,6 +10192,108 @@ blockquote {
   border-color: var(--bg-active);
   background: var(--bg-active);
   color: #fff;
+}
+
+.model-capability-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 14px;
+  max-height: 220px;
+  overflow: auto;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface-muted);
+}
+
+.image-model-field {
+  grid-column: 1 / -1;
+}
+
+.image-settings-layout .config-description {
+  grid-column: 1 / -1;
+}
+
+.image-config-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.image-config-actions button {
+  min-height: 40px;
+  width: auto;
+  flex: 0 0 auto;
+}
+
+.image-model-field .model-capability-list .checkbox-line {
+  display: flex;
+  align-items: center;
+  grid-column: auto;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  background: var(--surface, transparent);
+}
+
+.image-model-field .model-capability-list .checkbox-line:hover {
+  border-color: var(--accent);
+}
+
+.image-settings-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.image-settings-layout > .config-editor-panel {
+  width: 100%;
+}
+
+.model-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.model-filter-row button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.model-filter-row button.active {
+  border-color: var(--accent);
+  color: var(--accent-strong, var(--accent));
+  background: var(--accent-soft, rgba(96, 165, 250, .12));
+}
+
+.model-filter-row input {
+  flex: 1 1 180px;
+  min-width: 140px;
+}
+
+@media (max-width: 1100px) {
+  .model-capability-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .model-capability-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.model-capability-list .checkbox-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .formal-overview-tabs .formal-overview-actions .primary-button:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--bg-active) 88%, #000);

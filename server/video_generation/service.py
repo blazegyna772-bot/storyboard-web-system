@@ -62,7 +62,15 @@ def unregister_video_provider(provider_id: str) -> None:
 
 
 def list_video_providers() -> list[dict[str, str]]:
-    return [{"id": provider_id, "name": "手动/外部生成" if provider_id == "manual" else provider_id} for provider_id in sorted(_providers)]
+    providers = [{"id": provider_id, "name": "手动/外部生成" if provider_id == "manual" else provider_id} for provider_id in sorted(_providers)]
+    try:
+        from server.settings.service import get_settings
+        for provider_id, profile in get_settings().video.profiles.items():
+            if provider_id not in _providers:
+                providers.append({"id": provider_id, "name": profile.name or provider_id})
+    except Exception:
+        pass
+    return providers
 
 
 def video_tasks_path(base: Path, episode_id: str) -> Path:
@@ -97,7 +105,10 @@ async def create_video_task(
     if not prompt:
         raise ValueError("当前 panel 尚未生成视频提示词。")
     if provider_id not in _providers:
-        raise ValueError(f"视频 Provider 不存在：{provider_id}")
+        # Configured providers are accepted as external/manual adapters until a
+        # provider-specific submit/poll implementation is enabled.
+        _providers[provider_id] = ManualVideoProvider()
+        _providers[provider_id].id = provider_id
     document = load_video_tasks(root_path, project_id, episode_id)
     if any(str(row.get("panelId")) == panel_id and str(row.get("status")) in ACTIVE_STATUSES for row in document["tasks"]):
         raise ValueError("当前 panel 已有进行中的视频任务。")

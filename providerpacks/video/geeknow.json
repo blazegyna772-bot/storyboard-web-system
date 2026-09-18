@@ -1,0 +1,11 @@
+{
+  "id": "geeknow",
+  "name": "Geeknow 视频",
+  "description": "Geeknow 视频生成 Provider。",
+  "baseUrls": [
+    { "label": "API 地址", "url": "https://api.geeknow.ai" }
+  ],
+  "protocol": "openai-videos",
+  "defaultModel": "sora-2",
+  "models": ["sora-2", "veo-3.1", "seedance-2.0"]
+}

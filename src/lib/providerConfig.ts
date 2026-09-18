@@ -25,7 +25,22 @@ export interface ImageGenerationConfig {
   hasApiKey: boolean;
   aspectRatio: string;
   imageSize: string;
+  quality: string;
   size: string;
   requestTimeout: number;
   downloadTimeout: number;
+  profiles?: Record<string, ImageProviderProfile>;
+}
+
+export interface ImageProviderProfile {
+  name: string;
+  baseUrl: string;
+  runtimeBaseUrl: string;
+  apiKey: string;
+  hasApiKey: boolean;
+  templateId?: string;
+  protocol?: string;
+  model?: string;
+  models?: string[];
+  builtin?: boolean;
 }

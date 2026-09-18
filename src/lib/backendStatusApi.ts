@@ -12,7 +12,44 @@ export interface BackendSettings {
   };
   llm: Omit<LlmExecutorConfig, "mode" | "apiKey">;
   image: Omit<ImageGenerationConfig, "mode" | "apiKey">;
+  video: VideoGenerationConfig;
   agent: AgentProviderConfigPublic;
+}
+
+export interface VideoGenerationConfig {
+  apiKey?: string;
+  provider: string;
+  baseUrl: string;
+  hasApiKey: boolean;
+  model: string;
+  aspectRatio: string;
+  durationSeconds: number;
+  quality: string;
+  profiles: Record<string, VideoProviderProfile>;
+}
+
+export interface VideoProviderProfile {
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  hasApiKey: boolean;
+  protocol: string;
+  model: string;
+  models: string[];
+  builtin: boolean;
+}
+
+export interface VideoProviderCatalog {
+  id: string;
+  name: string;
+  description: string;
+  baseUrls: Array<{ label: string; url: string }>;
+  protocol: string;
+  builtin: boolean;
+  hasApiKey: boolean;
+  models: string[];
+  selectedModelIds: string[];
+  defaultModel: string;
 }
 
 export interface AgentProviderConfigPublic {
@@ -58,6 +95,8 @@ export interface ImageProviderModel {
   endpointTemplate: string;
   aspectRatios: string[];
   imageSizes: string[];
+  qualities?: string[];
+  defaultQuality?: string;
   sizeMap?: Record<string, string>;
   defaultAspectRatio: string;
   defaultImageSize: string;
@@ -72,6 +111,7 @@ export interface ImageProviderCatalog {
   description: string;
   baseUrls: Array<{ label: string; url: string }>;
   models: ImageProviderModel[];
+  selectedModelIds?: string[];
   defaultModel: string;
   fields: ImageProviderField[];
 }
@@ -337,6 +377,22 @@ export function listBackendImageProviders() {
   return backendRequest<{ providers: ImageProviderCatalog[] }>("/api/settings/image-providers");
 }
 
+export function createBackendImageProvider(input: { name?: string; protocol?: string } = {}) {
+  return backendRequest<{ settings: BackendSettings }>("/api/settings/image-providers", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function deleteBackendImageProvider(providerId: string) {
+  return backendRequest<{ settings: BackendSettings }>(`/api/settings/image-providers/${encodeURIComponent(providerId)}`, { method: "DELETE" });
+}
+
+export function listBackendImageModels(config: { protocol: string; baseUrl?: string; apiKey?: string }) {
+  return backendRequest<{ endpoint: string; models: string[]; categories: Record<string, "image" | "video" | "llm" | "other"> }>("/api/settings/image/models", { method: "POST", body: JSON.stringify(config) });
+}
+
+export function testBackendImageSettings(config: { protocol: string; baseUrl?: string; apiKey?: string }) {
+  return backendRequest<{ ok: boolean; protocol: string; endpoint: string; modelCount: number; models: string[]; categories: Record<string, "image" | "video" | "llm" | "other"> }>("/api/settings/image/test", { method: "POST", body: JSON.stringify(config) });
+}
+
 export function saveBackendImageSettings(config: ImageGenerationConfig) {
   const { apiKey, ...rest } = config;
   const body = apiKey?.trim() ? { ...rest, apiKey } : rest;
@@ -346,8 +402,35 @@ export function saveBackendImageSettings(config: ImageGenerationConfig) {
   });
 }
 
-export function getBackendImageApiKey() {
-  return backendRequest<{ apiKey: string }>("/api/settings/image/key");
+export function getBackendImageApiKey(provider?: string) {
+  const query = provider ? `?provider=${encodeURIComponent(provider)}` : "";
+  return backendRequest<{ apiKey: string }>(`/api/settings/image/key${query}`);
+}
+
+export function listBackendVideoProviders() {
+  return backendRequest<{ providers: VideoProviderCatalog[] }>("/api/settings/video-providers");
+}
+
+export function createBackendVideoProvider(input: { name?: string; protocol?: string } = {}) {
+  return backendRequest<{ settings: BackendSettings; providers: VideoProviderCatalog[] }>("/api/settings/video-providers", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function deleteBackendVideoProvider(providerId: string) {
+  return backendRequest<{ settings: BackendSettings; providers: VideoProviderCatalog[] }>(`/api/settings/video-providers/${encodeURIComponent(providerId)}`, { method: "DELETE" });
+}
+
+export function saveBackendVideoSettings(config: VideoGenerationConfig & { apiKey?: string }) {
+  const { apiKey, ...rest } = config;
+  const body = apiKey?.trim() && apiKey !== "******" ? { ...rest, apiKey } : rest;
+  return backendRequest<BackendSettings>("/api/settings/video", { method: "PUT", body: JSON.stringify(body) });
+}
+
+export function listBackendVideoModels(config: { baseUrl: string; apiKey?: string }) {
+  return backendRequest<{ endpoint: string; models: string[] }>("/api/settings/video/models", { method: "POST", body: JSON.stringify(config) });
+}
+
+export function testBackendVideoSettings(config: { baseUrl: string; apiKey?: string }) {
+  return backendRequest<{ ok: boolean; endpoint: string; modelCount: number }>("/api/settings/video/test", { method: "POST", body: JSON.stringify(config) });
 }
 
 export function getBackendLlmApiKey(provider?: string) {
