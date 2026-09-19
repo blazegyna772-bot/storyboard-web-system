@@ -3,6 +3,7 @@ import {
   FileImage,
   History,
   ImagePlus,
+  Sparkles,
   Info,
   LoaderCircle,
   Map,
@@ -16,11 +17,15 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toBackendAssetImageUrl, type AssetKind } from "../lib/assetApi";
+import { getBackendSettings, listBackendImageTasks, type BackendImageTask } from "../lib/backendStatusApi";
+import type { ImageGenerationPreset } from "../lib/providerConfig";
 import {
   deleteSeriesAssetCatalogItem,
   loadSeriesAssetCatalog,
   saveSeriesAssetCatalog,
   uploadSeriesAssetCatalogImage,
+  generateSeriesAssetPrompt,
+  generateSeriesAssetImage,
   type SeriesAssetCatalog,
   type SeriesAssetItem,
   type SeriesAssetReferenceImage,
@@ -63,6 +68,9 @@ export function SeriesAssetCatalogView({
   const [saveStatus, setSaveStatus] = useState<"saved" | "dirty" | "saving" | "failed">("saved");
   const [hoverZoom, setHoverZoom] = useState(false);
   const [imageHovered, setImageHovered] = useState(false);
+  const [operationStatus, setOperationStatus] = useState<"idle" | "prompt" | "image">("idle");
+  const [generationState, setGenerationState] = useState<Record<string, string>>({});
+  const [imagePresets, setImagePresets] = useState<ImageGenerationPreset[]>([]);
   const [zoomOrigin, setZoomOrigin] = useState("50% 50%");
   const latestCatalogRef = useRef<SeriesAssetCatalog | null>(null);
   const savedCatalogRef = useRef<SeriesAssetCatalog | null>(null);
@@ -70,7 +78,22 @@ export function SeriesAssetCatalogView({
   const saveInFlightRef = useRef<Promise<void> | null>(null);
   const saveRequestedRef = useRef(false);
 
-  useEffect(() => { void reload(); }, [projectId, refreshToken]);
+  useEffect(() => { void reload(); void getBackendSettings().then((settings) => setImagePresets(settings.image.presets ?? [])).catch(() => setImagePresets([])); }, [projectId, refreshToken]);
+
+  useEffect(() => {
+    let disposed = false;
+    void listBackendImageTasks(120).then(({ tasks }) => {
+      if (disposed) return;
+      const next: Record<string, string> = {};
+      tasks.filter((task: BackendImageTask) => task.projectId === projectId && task.assetKind && task.assetId && task.versionId)
+        .forEach((task: BackendImageTask) => {
+          const key = `${task.assetKind}/${task.assetId}/${task.versionId}`;
+          next[key] = task.status === "running" ? "生成中" : task.status === "success" ? "完成" : "失败";
+        });
+      setGenerationState((current) => ({ ...current, ...next }));
+    }).catch(() => undefined);
+    return () => { disposed = true; };
+  }, [projectId, refreshToken]);
 
   const rows = catalog?.assets[kind] ?? [];
   const filtered = useMemo(() => {
@@ -228,6 +251,62 @@ export function SeriesAssetCatalogView({
     }
   }
 
+  async function runPromptGeneration() {
+    if (!selectedAsset || !selectedVersion || !catalog) return;
+    if (selectedVersion.image_prompt?.trim() && !window.confirm("当前版本已有生图提示词，重新生成会覆盖它。确定继续吗？")) return;
+    setOperationStatus("prompt");
+    setError("");
+    try {
+      await flushSave();
+      const current = latestCatalogRef.current;
+      if (!current) return;
+      const saved = await generateSeriesAssetPrompt(projectId, current, kind, selectedAsset.asset_id, selectedVersion.version_id);
+      applyServerCatalog(saved);
+      setNotice("生图提示词已生成并保存。");
+    } catch (operationError) {
+      setError(errorMessage(operationError, "生图提示词生成失败"));
+    } finally {
+      setOperationStatus("idle");
+    }
+  }
+
+  async function runImageGeneration(targetVersion = selectedVersion, targetAsset = selectedAsset) {
+    if (!targetAsset || !targetVersion || !catalog) return;
+    const key = String(kind) + "/" + targetAsset.asset_id + "/" + targetVersion.version_id;
+    setGenerationState((current) => ({ ...current, [key]: "生成中" }));
+    setOperationStatus("image");
+    setError("");
+    try {
+      await flushSave();
+      const current = latestCatalogRef.current;
+      if (!current) return;
+      const saved = await generateSeriesAssetImage(projectId, current, kind, targetAsset.asset_id, targetVersion.version_id, targetVersion.image_preset_id || "");
+      applyServerCatalog(saved);
+      setNotice("候选图已生成并保存。");
+      setGenerationState((state) => ({ ...state, [key]: "完成" }));
+    } catch (operationError) {
+      setGenerationState((state) => ({ ...state, [key]: "失败" }));
+      setError(errorMessage(operationError, "生图失败"));
+    } finally {
+      setOperationStatus("idle");
+    }
+  }
+
+  async function runBatchGeneration() {
+    if (!catalog) return;
+    const targets = rows.flatMap((row) => row.versions.filter((version) => version.image_prompt?.trim()).map((version) => ({ row, version })));
+    if (!targets.length) {
+      setNotice("当前类别没有已填写生图提示词的版本。");
+      return;
+    }
+    if (!window.confirm("将按当前参数依次生成当前类别的 " + targets.length + " 个版本。缺少提示词的版本会跳过。继续吗？")) return;
+    for (const target of targets) {
+      setAssetId(target.row.asset_id);
+      setVersionId(target.version.version_id);
+      await runImageGeneration(target.version, target.row);
+    }
+  }
+
   function applyServerCatalog(saved: SeriesAssetCatalog) {
     const next = clone(saved);
     latestCatalogRef.current = next;
@@ -342,6 +421,8 @@ export function SeriesAssetCatalogView({
                   <div className="series-catalog-image-actions">
                     <label className="series-catalog-upload"><ImagePlus size={15} />导入图片<input type="file" accept="image/*" disabled={busy || saveStatus === "saving"} onChange={(event) => { void importImage(event.target.files?.[0]); event.currentTarget.value = ""; }} /></label>
                     <button className={hoverZoom ? "active" : ""} title="悬停放大正式图" onClick={() => setHoverZoom((value) => !value)}><Maximize2 size={15} />悬停放大</button>
+                    <button onClick={() => void runImageGeneration()} disabled={busy || operationStatus !== "idle" || !selectedVersion.image_prompt?.trim()}><Sparkles size={15} />{operationStatus === "image" ? "生成中" : "生成图片"}</button>
+                    <button onClick={() => void runBatchGeneration()} disabled={busy || operationStatus !== "idle"}><Sparkles size={15} />批量生成{KINDS.find((entry) => entry.id === kind)?.label}</button>
                     <button title={selectedAsset.versions.length <= 1 ? "资产至少保留一个版本；可删除整个资产" : "删除当前版本"} className="danger-button" disabled={busy || selectedAsset.versions.length <= 1} onClick={() => void deleteItem("version")}><Trash2 size={14} /></button>
                   </div>
                 </header>
@@ -402,6 +483,8 @@ export function SeriesAssetCatalogView({
                     </div>
                     <label><span>版本简述</span><textarea value={selectedVersion.brief_description ?? ""} onChange={(event) => updateVersion((row) => { row.brief_description = event.target.value; })} onBlur={() => void flushSave()} /></label>
                     <label><span>生产设计说明</span><textarea className="production-description" value={selectedVersion.design_description ?? ""} onChange={(event) => updateVersion((row) => { row.design_description = event.target.value; })} onBlur={() => void flushSave()} /></label>
+                    <label><span>生图提示词</span><textarea className="production-description" value={selectedVersion.image_prompt ?? ""} onChange={(event) => updateVersion((row) => { row.image_prompt = event.target.value; })} onBlur={() => void flushSave()} placeholder="可手动维护，也可由生产设计说明生成" /><button onClick={() => void runPromptGeneration()} disabled={operationStatus !== "idle"}><Sparkles size={14} />{operationStatus === "prompt" ? "生成中" : "生成/重生成提示词"}</button></label>
+                    <label><span>生图参数预设 <small>不选则使用工具抽屉当前参数</small></span><select value={selectedVersion.image_preset_id ?? ""} onChange={(event) => updateVersion((row) => { row.image_preset_id = event.target.value; }, true)}><option value="">当前工具抽屉参数</option>{imagePresets.map((preset) => <option value={preset.id} key={preset.id}>{preset.name}</option>)}</select></label>
                   </div>
                 )}
 

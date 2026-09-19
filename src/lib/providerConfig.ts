@@ -30,6 +30,22 @@ export interface ImageGenerationConfig {
   requestTimeout: number;
   downloadTimeout: number;
   profiles?: Record<string, ImageProviderProfile>;
+  presets?: ImageGenerationPreset[];
+}
+
+export interface ImageGenerationPreset {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  baseUrl?: string;
+  runtimeBaseUrl?: string;
+  aspectRatio: string;
+  imageSize: string;
+  quality: string;
+  size: string;
+  requestTimeout: number;
+  downloadTimeout: number;
 }
 
 export interface ImageProviderProfile {

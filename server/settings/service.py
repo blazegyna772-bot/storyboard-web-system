@@ -173,6 +173,7 @@ def normalize_general_settings(data: dict | None) -> GeneralSettings:
     incoming = data or {}
     settings = GeneralSettings(**incoming)
     settings.imageConcurrency = max(1, min(int(settings.imageConcurrency), 8))
+    settings.assetImageSelectionRule = settings.assetImageSelectionRule if settings.assetImageSelectionRule in {"first", "latest"} else "first"
     return settings
 
 
@@ -551,6 +552,7 @@ def public_settings(settings: AppSettings | None = None) -> AppSettingsPublic:
             size=current.image.size,
             requestTimeout=current.image.requestTimeout,
             downloadTimeout=current.image.downloadTimeout,
+            presets=current.image.presets,
             profiles=current.image.profiles,
         ),
         video=VideoSettingsPublic(

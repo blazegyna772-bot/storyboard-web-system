@@ -47,6 +47,7 @@ class ImageSettings(BaseModel):
     size: str = "1920x1080"
     requestTimeout: int = 300
     downloadTimeout: int = 300
+    presets: list[dict] = Field(default_factory=list)
     profiles: dict[str, "ImageProviderProfile"] = Field(default_factory=dict)
 
 
@@ -76,6 +77,7 @@ class ImageSettingsPublic(BaseModel):
     size: str = "1920x1080"
     requestTimeout: int = 300
     downloadTimeout: int = 300
+    presets: list[dict] = Field(default_factory=list)
     profiles: dict[str, ImageProviderProfile] = Field(default_factory=dict)
 
 
@@ -99,6 +101,7 @@ class VideoSettings(BaseModel):
     aspectRatio: str = "16:9"
     durationSeconds: int = 5
     quality: str = "standard"
+    presets: list[dict] = Field(default_factory=list)
     profiles: dict[str, VideoProviderProfile] = Field(default_factory=dict)
 
 
@@ -110,11 +113,13 @@ class VideoSettingsPublic(BaseModel):
     aspectRatio: str = "16:9"
     durationSeconds: int = 5
     quality: str = "standard"
+    presets: list[dict] = Field(default_factory=list)
     profiles: dict[str, VideoProviderProfile] = Field(default_factory=dict)
 
 
 class GeneralSettings(BaseModel):
     imageConcurrency: int = 2
+    assetImageSelectionRule: str = "first"
 
 
 class AgentProviderSettings(BaseModel):

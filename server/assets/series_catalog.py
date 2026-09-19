@@ -7,7 +7,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from server.assets.service import ASSET_KINDS, get_project_base
+from server.assets.service import ASSET_KINDS, get_project_base, store_asset_image_bytes
+from server.image_providers.service import generate_image_bytes
+from server.llm.models import ChatMessage, LlmChatRequest
+from server.llm.service import call_llm
+from server.settings.service import get_settings
 from server.storage.json_io import read_json, write_json
 
 
@@ -161,9 +165,77 @@ def attach_series_asset_reference_image(
     if version is None:
         raise ValueError(f"资产 {asset_id} 中不存在版本：{version_id}。")
     version["reference_images"] = [image, *(version.get("reference_images") or [])]
-    if not version.get("selected_reference_image"):
+    rule = get_settings().general.assetImageSelectionRule
+    if rule == "latest" or len(version["reference_images"]) == 1:
         version["selected_reference_image"] = str(image.get("url") or image.get("path") or "")
     return save_series_asset_catalog(root_path, project_id, view["assets"], expected_revision, "导入资产参考图")
+
+
+async def generate_series_asset_prompt(root_path: Path, project_id: str, kind: str, asset_id: str, version_id: str, expected_revision: int) -> dict[str, Any]:
+    view, asset, version = _require_series_version(root_path, project_id, kind, asset_id, version_id, expected_revision)
+    base = get_project_base(root_path, project_id)
+    art = read_json(base / "artifacts" / "series" / "project-art-direction.json", {})
+    kind_label = {"characters": "人物", "scenes": "场景", "props": "道具"}[kind]
+    system = f"""你是资产图片提示词编译器。只输出可直接用于图片生成的中文提示词，不要标题、解释或 JSON。
+以生产设计说明为核心事实，结合项目美术总指导，将当前{kind_label}资产版本编译为清晰、具体、可执行的生图提示词。不得改写资产身份，不得增加无依据剧情状态、镜头动作或临时持有关系。
+项目美术总指导：
+{str(art.get('art_direction_brief') or '')}
+资产：{asset['name']}
+版本：{version['name']}
+版本简述：{str(version.get('brief_description') or '')}
+生产设计说明：{str(version.get('design_description') or '')}"""
+    response = await call_llm(LlmChatRequest(stageId=f"asset_image_prompt_{kind}", label=f"生成{kind_label}生图提示词", jsonMode=False, messages=[ChatMessage(role="system", content=system), ChatMessage(role="user", content="输出最终生图提示词。")]))
+    prompt = str(((response.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+    if not prompt:
+        raise ValueError("文本模型未返回生图提示词")
+    version["image_prompt"] = prompt
+    return save_series_asset_catalog(root_path, project_id, view["assets"], expected_revision, "生成资产生图提示词")
+
+
+async def generate_series_asset_image(root_path: Path, project_id: str, kind: str, asset_id: str, version_id: str, expected_revision: int, preset_id: str = "") -> dict[str, Any]:
+    view, _asset, version = _require_series_version(root_path, project_id, kind, asset_id, version_id, expected_revision)
+    prompt = str(version.get("image_prompt") or "").strip()
+    if not prompt:
+        raise ValueError("当前资产版本缺少生图提示词")
+    image_settings = get_settings().image
+    selected_preset_id = preset_id or str(version.get("image_preset_id") or "")
+    preset = next((row for row in image_settings.presets if isinstance(row, dict) and str(row.get("id") or "") == selected_preset_id), None)
+    images = await generate_image_bytes(
+        prompt,
+        parameter_override=preset,
+        task_context={
+            "projectId": project_id,
+            "assetKind": kind,
+            "assetId": asset_id,
+            "versionId": version_id,
+            "message": f"正在生成资产 {asset_id} / {version_id}",
+        },
+    )
+    now = datetime.now(timezone.utc).isoformat()
+    for index, image_bytes in enumerate(images):
+        mime = str(image_bytes.get("mimeType") or "image/png")
+        suffix = ".jpg" if "jpeg" in mime else ".webp" if "webp" in mime else ".png"
+        stored = store_asset_image_bytes(root_path, project_id, kind, asset_id, f"{asset_id}_{version_id}_{index + 1}{suffix}", image_bytes["bytes"])
+        stored["added_at"] = now
+        version.setdefault("reference_images", []).insert(0, stored)
+        if get_settings().general.assetImageSelectionRule == "latest" or len(version["reference_images"]) == 1:
+            version["selected_reference_image"] = stored.get("url") or stored.get("path") or ""
+    return save_series_asset_catalog(root_path, project_id, view["assets"], expected_revision, "生成资产候选图")
+
+
+def _require_series_version(root_path: Path, project_id: str, kind: str, asset_id: str, version_id: str, expected_revision: int):
+    if kind not in ASSET_KINDS:
+        raise ValueError("不支持的资产类别。")
+    view = read_series_asset_catalog(root_path, project_id)
+    if int(view["revision"]) != expected_revision:
+        raise ValueError("正式资产目录已被其他修改，请刷新后再操作。")
+    asset = next((row for row in view["assets"][kind] if row["asset_id"] == asset_id), None)
+    if not asset:
+        raise ValueError("资产不存在。")
+    version = next((row for row in asset.get("versions") or [] if row["version_id"] == version_id), None)
+    if not version:
+        raise ValueError("资产版本不存在。")
+    return view, asset, version
 
 
 def flatten_series_asset_catalog(base: Path) -> list[dict[str, Any]]:
@@ -237,9 +309,10 @@ def _validate_assets(value: Any, current: dict[str, list[dict[str, Any]]] | None
                     raise ValueError(f"资产版本 ID 重复：{version_id}")
                 all_version_ids.add(version_id)
                 version["name"] = version_name
-                for key in ("brief_description", "design_description", "version_trigger", "selected_reference_image"):
+                for key in ("brief_description", "design_description", "version_trigger", "image_prompt", "image_preset_id", "selected_reference_image"):
                     if key in version:
                         version[key] = str(version.get(key) or "").strip()
+                version.setdefault("image_prompt", "")
                 images = version.get("reference_images")
                 if images is not None and not isinstance(images, list):
                     raise ValueError(f"资产版本 {version_id} 的 reference_images 必须是列表。")

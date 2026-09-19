@@ -16,6 +16,7 @@ export const defaultImageGenerationConfig: ImageGenerationConfig = {
   requestTimeout: 300,
   downloadTimeout: 300,
   profiles: {},
+  presets: [],
 };
 
 export function loadImageGenerationConfig(): ImageGenerationConfig {
@@ -44,6 +45,7 @@ export function normalizeImageConfig(config: Partial<ImageGenerationConfig>): Im
     requestTimeout: Number(config.requestTimeout ?? defaultImageGenerationConfig.requestTimeout),
     downloadTimeout: Number(config.downloadTimeout ?? defaultImageGenerationConfig.downloadTimeout),
     profiles: config.profiles ?? defaultImageGenerationConfig.profiles,
+    presets: config.presets ?? defaultImageGenerationConfig.presets,
     quality: String(config.quality ?? defaultImageGenerationConfig.quality),
   };
 }

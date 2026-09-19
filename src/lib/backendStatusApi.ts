@@ -9,6 +9,7 @@ export interface BackendHealth {
 export interface BackendSettings {
   general: {
     imageConcurrency: number;
+    assetImageSelectionRule: "first" | "latest";
   };
   llm: Omit<LlmExecutorConfig, "mode" | "apiKey">;
   image: Omit<ImageGenerationConfig, "mode" | "apiKey">;
@@ -26,6 +27,18 @@ export interface VideoGenerationConfig {
   durationSeconds: number;
   quality: string;
   profiles: Record<string, VideoProviderProfile>;
+  presets?: VideoGenerationPreset[];
+}
+
+export interface VideoGenerationPreset {
+  id: string;
+  name: string;
+  provider: string;
+  model: string;
+  baseUrl: string;
+  aspectRatio: string;
+  durationSeconds: number;
+  quality: string;
 }
 
 export interface VideoProviderProfile {
@@ -276,6 +289,7 @@ export interface BackendImageTask {
   candidates?: Array<{ id?: string; label?: string; url?: string; path?: string }>;
   assetId?: string;
   assetKind?: string;
+  versionId?: string;
   projectId?: string;
 }
 

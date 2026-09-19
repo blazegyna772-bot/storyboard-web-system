@@ -801,6 +801,9 @@ def preserve_asset_reference_images(existing: dict[str, Any], replacement: dict[
             version["reference_images"] = json.loads(json.dumps(previous["reference_images"], ensure_ascii=False))
         if "selected_reference_image" in previous:
             version["selected_reference_image"] = str(previous.get("selected_reference_image") or "")
+        for key in ("image_prompt", "image_preset_id"):
+            if key in previous:
+                version[key] = str(previous.get(key) or "")
     return result
 
 

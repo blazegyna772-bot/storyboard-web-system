@@ -34,6 +34,7 @@ export function ToolDrawer({
   onCreateVideoProvider: () => Promise<void>;
   onDeleteVideoProvider: (providerId: string) => Promise<void>;
 }) {
+  const [activeToolTab, setActiveToolTab] = useState<"image" | "video">("image");
   return (
     <div className="tool-overlay" role="dialog" aria-modal="true" aria-label="全局工具">
       <aside className="tool-drawer">
@@ -43,14 +44,18 @@ export function ToolDrawer({
             <X size={17} />
           </button>
         </div>
-        <ImageConfigPanel
+        <nav className="tool-drawer-tabs" aria-label="生成工具类型">
+          <button className={activeToolTab === "image" ? "active" : ""} onClick={() => setActiveToolTab("image")}><Image size={15} />生图配置</button>
+          <button className={activeToolTab === "video" ? "active" : ""} onClick={() => setActiveToolTab("video")}><Film size={15} />视频参数</button>
+        </nav>
+        {activeToolTab === "image" && <ImageConfigPanel
           config={imageConfig}
           providers={imageProviders}
           backendHasApiKey={backendHasApiKey}
           onRefresh={onRefresh}
           onChange={onImageConfigChange}
-        />
-        <VideoConfigPanel config={videoConfig} providers={videoProviders} onChange={onVideoConfigChange} />
+        />}
+        {activeToolTab === "video" && <VideoConfigPanel config={videoConfig} providers={videoProviders} onChange={onVideoConfigChange} />}
       </aside>
     </div>
   );
@@ -70,6 +75,9 @@ function ImageConfigPanel({
   onChange: (config: ImageGenerationConfig) => void;
 }) {
   const [draft, setDraft] = useState(config);
+  const [selectedPresetId, setSelectedPresetId] = useState("");
+  const [isCreatingPreset, setIsCreatingPreset] = useState(false);
+  const [newPresetName, setNewPresetName] = useState("");
   useEffect(() => {
     setDraft(config);
   }, [config]);
@@ -150,6 +158,51 @@ function ImageConfigPanel({
     });
   }
 
+  function presetFromCurrent(id: string, name: string) {
+    return { id, name, provider: draft.provider, model: draft.model, baseUrl: draft.baseUrl, runtimeBaseUrl: draft.runtimeBaseUrl, aspectRatio: draft.aspectRatio, imageSize: draft.imageSize, quality: draft.quality, size: draft.size, requestTimeout: draft.requestTimeout, downloadTimeout: draft.downloadTimeout };
+  }
+
+  function applyPreset(id: string) {
+    setSelectedPresetId(id);
+    const preset = draft.presets?.find((item) => item.id === id);
+    if (!preset) return;
+    // A preset is a complete parameter snapshot. Apply it in one merge so
+    // provider/model defaults cannot overwrite the saved aspect ratio.
+    const nextConfig = normalizeImageConfig({ ...draft, provider: preset.provider, model: preset.model, baseUrl: preset.baseUrl, runtimeBaseUrl: preset.runtimeBaseUrl, aspectRatio: preset.aspectRatio, imageSize: preset.imageSize, quality: preset.quality, size: preset.size, requestTimeout: preset.requestTimeout, downloadTimeout: preset.downloadTimeout });
+    setDraft(nextConfig);
+    onChange(nextConfig);
+  }
+
+  function beginCreatePreset() {
+    setNewPresetName("");
+    setIsCreatingPreset(true);
+  }
+
+  function createPreset() {
+    const name = newPresetName.trim();
+    if (!name) return;
+    const id = `preset-${Date.now().toString(36)}`;
+    setSelectedPresetId(id);
+    update({ presets: [...(draft.presets ?? []), presetFromCurrent(id, name)] });
+    setNewPresetName("");
+    setIsCreatingPreset(false);
+  }
+
+  function updatePreset() {
+    if (!selectedPresetId) return;
+    const current = draft.presets?.find((item) => item.id === selectedPresetId);
+    if (!current) return;
+    update({ presets: (draft.presets ?? []).map((item) => item.id === selectedPresetId ? presetFromCurrent(item.id, item.name) : item) });
+  }
+
+  function deletePreset() {
+    if (!selectedPresetId) return;
+    const current = draft.presets?.find((item) => item.id === selectedPresetId);
+    if (!current || !window.confirm(`确定删除参数预设“${current.name}”？`)) return;
+    update({ presets: (draft.presets ?? []).filter((item) => item.id !== selectedPresetId) });
+    setSelectedPresetId("");
+  }
+
   if (!providers.length) {
     return (
       <section className="panel image-config-panel">
@@ -177,6 +230,11 @@ function ImageConfigPanel({
       <div className="image-provider-summary">
         <strong>{activeProvider?.name ?? draft.provider}</strong>
         <span>{activeProvider?.description ?? "Provider 配置来自设置页；此处仅选择本次生图"}</span>
+      </div>
+      <div className="image-config-grid provider-config-grid">
+        <label>参数预设<select value={selectedPresetId} onChange={(event) => applyPreset(event.target.value)}><option value="">未选择预设</option>{(draft.presets ?? []).map((preset) => <option value={preset.id} key={preset.id}>{preset.name}</option>)}</select></label>
+        <div className="actions-row"><button type="button" onClick={beginCreatePreset}><Plus size={15} />另存新预设</button><button type="button" onClick={updatePreset} disabled={!selectedPresetId}><Save size={15} />更新预设</button><button type="button" onClick={deletePreset} disabled={!selectedPresetId}><Trash2 size={15} />删除预设</button></div>
+        {isCreatingPreset && <div className="preset-create-row"><input autoFocus value={newPresetName} onChange={(event) => setNewPresetName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") createPreset(); if (event.key === "Escape") setIsCreatingPreset(false); }} placeholder="输入预设名称" aria-label="新预设名称" /><button type="button" className="primary-button" onClick={createPreset} disabled={!newPresetName.trim()}><CheckCircle2 size={15} />确认</button><button type="button" onClick={() => setIsCreatingPreset(false)}>取消</button></div>}
       </div>
       <div className="image-config-grid provider-config-grid">
         <label>
@@ -1107,6 +1165,7 @@ function VideoProviderCredentialForm({
   const [message, setMessage] = useState("");
   const [remoteModels, setRemoteModels] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [selectedPresetId, setSelectedPresetId] = useState("");
   const activeProvider = providers.find((item) => item.id === draft.provider) ?? providers[0];
   useEffect(() => setDraft({ ...config, apiKey: config.hasApiKey ? "******" : "" }), [config]);
   function update(next: Partial<typeof draft>) { setDraft((current) => ({ ...current, ...next })); setMessage(""); }
@@ -1130,10 +1189,18 @@ function VideoProviderCredentialForm({
 
 function VideoConfigPanel({ config, providers, onChange }: { config: VideoGenerationConfig; providers: VideoProviderCatalog[]; onChange: (config: VideoGenerationConfig & { apiKey?: string }) => Promise<void> }) {
   const [draft, setDraft] = useState(config);
+  const [selectedPresetId, setSelectedPresetId] = useState("");
+  const [isCreatingPreset, setIsCreatingPreset] = useState(false);
+  const [newPresetName, setNewPresetName] = useState("");
   useEffect(() => setDraft(config), [config]);
   const active = providers.find((item) => item.id === draft.provider);
   function update(next: Partial<VideoGenerationConfig>) { const value = { ...draft, ...next }; setDraft(value); void onChange(value); }
-  return <section className="panel image-config-panel"><div className="panel-title"><Film size={18} /><span>视频生成参数</span><strong>{active?.name ?? draft.provider}</strong></div><div className="image-config-grid provider-config-grid"><label>站点<select value={draft.provider} onChange={(event) => update({ provider: event.target.value })}>{providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>模型<select value={draft.model} onChange={(event) => update({ model: event.target.value })}>{(active?.models ?? []).map((model) => <option key={model} value={model}>{model}</option>)}</select></label><label>画幅<select value={draft.aspectRatio} onChange={(event) => update({ aspectRatio: event.target.value })}><option>16:9</option><option>9:16</option><option>1:1</option></select></label><label>时长<input type="number" min={1} max={60} value={draft.durationSeconds} onChange={(event) => update({ durationSeconds: Number(event.target.value) })} /></label><label>质量<select value={draft.quality} onChange={(event) => update({ quality: event.target.value })}><option value="standard">标准</option><option value="high">高</option></select></label></div></section>;
+  function presetFromCurrent(id: string, name: string) { return { id, name, provider: draft.provider, model: draft.model, baseUrl: draft.baseUrl, aspectRatio: draft.aspectRatio, durationSeconds: draft.durationSeconds, quality: draft.quality }; }
+  function applyPreset(id: string) { setSelectedPresetId(id); const preset = draft.presets?.find((item) => item.id === id); if (preset) update({ provider: preset.provider, model: preset.model, baseUrl: preset.baseUrl, aspectRatio: preset.aspectRatio, durationSeconds: preset.durationSeconds, quality: preset.quality }); }
+  function createPreset() { const name = newPresetName.trim(); if (!name) return; const id = `video-preset-${Date.now().toString(36)}`; setSelectedPresetId(id); update({ presets: [...(draft.presets ?? []), presetFromCurrent(id, name)] }); setNewPresetName(""); setIsCreatingPreset(false); }
+  function updatePreset() { if (!selectedPresetId) return; const current = draft.presets?.find((item) => item.id === selectedPresetId); if (current) update({ presets: (draft.presets ?? []).map((item) => item.id === selectedPresetId ? presetFromCurrent(item.id, item.name) : item) }); }
+  function deletePreset() { if (!selectedPresetId) return; const current = draft.presets?.find((item) => item.id === selectedPresetId); if (!current || !window.confirm(`确定删除视频参数预设“${current.name}”？`)) return; update({ presets: (draft.presets ?? []).filter((item) => item.id !== selectedPresetId) }); setSelectedPresetId(""); }
+  return <section className="panel image-config-panel"><div className="panel-title"><Film size={18} /><span>视频生成参数</span><strong>{active?.name ?? draft.provider}</strong></div><div className="image-config-grid provider-config-grid"><label>参数预设<select value={selectedPresetId} onChange={(event) => applyPreset(event.target.value)}><option value="">未选择预设</option>{(draft.presets ?? []).map((preset) => <option value={preset.id} key={preset.id}>{preset.name}</option>)}</select></label><div className="actions-row"><button type="button" onClick={() => { setNewPresetName(""); setIsCreatingPreset(true); }}><Plus size={15} />另存新预设</button><button type="button" onClick={updatePreset} disabled={!selectedPresetId}><Save size={15} />更新预设</button><button type="button" onClick={deletePreset} disabled={!selectedPresetId}><Trash2 size={15} />删除预设</button></div>{isCreatingPreset && <div className="preset-create-row"><input autoFocus value={newPresetName} onChange={(event) => setNewPresetName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") createPreset(); if (event.key === "Escape") setIsCreatingPreset(false); }} placeholder="输入预设名称" aria-label="新预设名称" /><button type="button" className="primary-button" onClick={createPreset} disabled={!newPresetName.trim()}><CheckCircle2 size={15} />确认</button><button type="button" onClick={() => setIsCreatingPreset(false)}>取消</button></div>}<label>站点<select value={draft.provider} onChange={(event) => update({ provider: event.target.value })}>{providers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>模型<select value={draft.model} onChange={(event) => update({ model: event.target.value })}>{(active?.models ?? []).map((model) => <option key={model} value={model}>{model}</option>)}</select></label><label>画幅<select value={draft.aspectRatio} onChange={(event) => update({ aspectRatio: event.target.value })}><option>16:9</option><option>9:16</option><option>1:1</option></select></label><label>时长<input type="number" min={1} max={60} value={draft.durationSeconds} onChange={(event) => update({ durationSeconds: Number(event.target.value) })} /></label><label>质量<select value={draft.quality} onChange={(event) => update({ quality: event.target.value })}><option value="standard">标准</option><option value="high">高</option></select></label></div></section>;
 }
 
 function BasicConfigForm({
@@ -1181,6 +1248,14 @@ function BasicConfigForm({
             onChange={(event) => updateImageConcurrency(Number(event.target.value))}
           />
           <small>控制后端同时执行的生图请求数量。超出的请求会等待，不丢任务。</small>
+        </label>
+        <label>
+          正式图选择规则
+          <select value={draft.assetImageSelectionRule ?? "first"} onChange={(event) => setDraft((current) => ({ ...current, assetImageSelectionRule: event.target.value as "first" | "latest" }))}>
+            <option value="first">每个版本第一张候选自动正式</option>
+            <option value="latest">最新生成或导入的候选自动正式</option>
+          </select>
+          <small>原正式图仍保留在候选集中，只更新正式图指针。</small>
         </label>
         <div className="actions-row">
           <button className="primary-button" onClick={saveConfig}>

@@ -72,3 +72,14 @@ class SeriesAssetReferenceImageUploadRequest(BaseModel):
     versionId: str
     filename: str
     dataUrl: str
+
+
+class SeriesAssetPromptRequest(BaseModel):
+    revision: int = 0
+    kind: str
+    assetId: str
+    versionId: str
+
+
+class SeriesAssetImageGenerateRequest(SeriesAssetPromptRequest):
+    presetId: str = ""

@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { AppNav, TopBar, buildRunningTopTasks } from "./components/AppShellParts";
-import { AssetReviewView, countAssetBundleRows } from "./components/AssetReviewView";
+import { countAssetBundleRows } from "./components/AssetReviewView";
 import { PipelineConfigView, ToolDrawer } from "./components/ConfigViews";
 import { DevLogPanel, createDevLog, type DevLogEntry, type DevLogLevel } from "./components/DevLogPanel";
 import { DeleteProjectDialog, ProjectNameDialog, ProjectRootDialog, RemoveRootDialog } from "./components/ProjectManagementView";
@@ -238,7 +238,7 @@ function App() {
   const isCollapsed = isNavCollapsed === "true";
   const [llmConfig, setLlmConfig] = useState<LlmExecutorConfig>(() => loadLlmExecutorConfig());
   const [backendHealth, setBackendHealth] = useState<BackendHealth | null>(null);
-  const [generalConfig, setGeneralConfig] = useState<BackendSettings["general"]>({ imageConcurrency: 2 });
+  const [generalConfig, setGeneralConfig] = useState<BackendSettings["general"]>({ imageConcurrency: 2, assetImageSelectionRule: "first" });
   const [backendRulepacks, setBackendRulepacks] = useState<BackendRulepack[]>([]);
   const [backendPromptLibrary, setBackendPromptLibrary] = useState<BackendPromptLibrary>({ groups: [] });
   const [backendLlmProviders, setBackendLlmProviders] = useState<LlmProviderCatalog[]>([]);
@@ -1398,23 +1398,6 @@ function App() {
               }}
             />
           )}
-          {activePage === "assets" && (
-            <AssetReviewView
-              projectId={activeProject.projectId}
-              bundle={assetReviewBundle}
-              isDirty={isAssetReviewDirty}
-              runningExtractKinds={runningAssetExtractKinds}
-              onChange={updateAssetReviewBundle}
-              onSave={(bundle) => void handleSaveAssetReview(bundle)}
-              onExtractChapterAssets={(kind, mode) => void handleExtractChapterAssets(kind, mode)}
-              onImageEvent={(level, message, detail) => {
-                appendLog("asset-image", level, message, detail);
-                showToast(message);
-                void refreshBackendStatus();
-              }}
-              onTaskRefresh={() => void refreshBackendStatus()}
-            />
-          )}
           {activePage === "planning" && (
             <StoryPlanningView
               projectId={activeProject.projectId}
@@ -1455,14 +1438,14 @@ function App() {
               onSelectScene={setSelectedWorkflowSceneId}
             />
           )}
-          {["series", "series-analysis", "series-assets", "series-continuity", "series-episodes"].includes(activePage) && (
+          {["series", "series-analysis", "assets", "series-assets", "series-continuity", "series-episodes"].includes(activePage) && (
             <SeriesWorkspaceView
               key={activeProject.projectId || "empty-series-workspace"}
               project={activeProject}
               analysis={analysis}
               onBackToProjects={() => setActivePage("projects")}
               onOpenGlobalStage={setActivePage}
-              initialWorkspaceStage={activePage === "series-analysis" ? "analysis" : activePage === "series-assets" ? "assets" : activePage === "series-continuity" ? "continuity" : activePage === "series-episodes" ? "episodes" : "overview"}
+              initialWorkspaceStage={activePage === "series-analysis" ? "analysis" : activePage === "assets" || activePage === "series-assets" ? "assets" : activePage === "series-continuity" ? "continuity" : activePage === "series-episodes" ? "episodes" : "overview"}
               onNavigateShellPage={setActivePage}
               onPipelineChange={setSeriesPipeline}
               onEnterEpisode={(episodeId) => { setSelectedEpisodeId(episodeId); setActivePage("episode"); }}
@@ -1480,7 +1463,7 @@ function App() {
               onSelectEpisode={setSelectedEpisodeId}
               onOpenStage={(stage) => {
                 if (stage === "script") setActivePage("script");
-                else if (stage === "assets") setActivePage("assets");
+                else if (stage === "assets") setActivePage("series-assets");
                 else if (stage === "storyboard") setActivePage("storyboard");
                 else if (stage === "video") setActivePage("video");
               }}

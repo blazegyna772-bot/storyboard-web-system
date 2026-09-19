@@ -31,9 +31,14 @@ def get_image_semaphore(limit: int) -> asyncio.Semaphore:
     return _image_semaphore
 
 
-async def generate_image_bytes(prompt: str, reference_images: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
+async def generate_image_bytes(prompt: str, reference_images: list[dict[str, str]] | None = None, parameter_override: dict[str, Any] | None = None, task_context: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     task_id = f"IMG-{uuid4().hex[:10]}"
     settings = get_settings().image
+    if parameter_override:
+        settings = settings.model_copy(update={key: value for key, value in parameter_override.items() if key in {"provider", "model", "baseUrl", "runtimeBaseUrl", "aspectRatio", "imageSize", "quality", "size", "requestTimeout", "downloadTimeout"}})
+        profile = get_settings().image.profiles.get(settings.provider)
+        if profile:
+            settings.apiKey = profile.apiKey
     if not settings.apiKey.strip():
         raise ImageProviderError("生图 API Key 未配置")
     model = get_model_catalog(settings.provider, settings.model)
@@ -55,6 +60,7 @@ async def generate_image_bytes(prompt: str, reference_images: list[dict[str, str
         "startedAt": started_at,
         "endedAt": "",
         "message": "生图任务执行中",
+        **(task_context or {}),
     })
     append_image_log({
         "taskId": task_id,

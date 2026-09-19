@@ -19,6 +19,8 @@ export interface SeriesAssetVersion {
   sources?: unknown[];
   reference_images?: SeriesAssetReferenceImage[];
   selected_reference_image?: string;
+  image_prompt?: string;
+  image_preset_id?: string;
   [key: string]: unknown;
 }
 
@@ -52,6 +54,20 @@ export function saveSeriesAssetCatalog(projectId: string, catalog: SeriesAssetCa
   return backendRequest<SeriesAssetCatalog>(`/api/projects/${encodeURIComponent(projectId)}/assets/series-catalog`, {
     method: "PUT",
     body: JSON.stringify({ revision: catalog.revision, assets: catalog.assets, changeNote }),
+  });
+}
+
+export function generateSeriesAssetPrompt(projectId: string, catalog: SeriesAssetCatalog, kind: AssetKind, assetId: string, versionId: string) {
+  return backendRequest<SeriesAssetCatalog>(`/api/projects/${encodeURIComponent(projectId)}/assets/series-catalog/prompt`, {
+    method: "POST",
+    body: JSON.stringify({ revision: catalog.revision, kind, assetId, versionId }),
+  });
+}
+
+export function generateSeriesAssetImage(projectId: string, catalog: SeriesAssetCatalog, kind: AssetKind, assetId: string, versionId: string, presetId = "") {
+  return backendRequest<SeriesAssetCatalog>(`/api/projects/${encodeURIComponent(projectId)}/assets/series-catalog/images/generate`, {
+    method: "POST",
+    body: JSON.stringify({ revision: catalog.revision, kind, assetId, versionId, presetId }),
   });
 }
 
